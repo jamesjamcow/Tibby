@@ -17,6 +17,7 @@ export interface MouthDeps {
   micCloseMs?: number; // push-to-talk: silence after the last final user transcript before the mic closes
   micMaxMs?: number; // push-to-talk: the mic closes this long after a press even if nobody spoke
   commandMaxMs?: number; // push-to-talk: the mic closes this long after the command started, even if the room keeps talking
+  responseMaxMs?: number; // a response with no response.done this long after it began counts as over
 }
 
 type State = "asleep" | "starting" | "live";
@@ -60,6 +61,19 @@ export class Mouth {
   private statusCalls = new Map<string, { callId: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
   private lastBargeAt = 0;
+  /** speech_started while Bobby was audible (maybe his own voice from the speaker): barge_in only if words follow. */
+  private bargeHeldAt = 0;
+  /** When Bobby last stopped speaking. */
+  private quietAt = 0;
+  private micClosedAt = 0;
+  // ---- one response at a time (sessions with respond(), i.e. OpenAI Realtime) ----
+  /** A response is active, or we asked for one and it hasn't finished yet. */
+  private busy = false;
+  private busyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What our last response.create was for, in case the server turns it down. */
+  private lastCreate: "line" | "reply" | null = null;
+  /** A reply to start once the active response is done. skipIfSpoke: not if that response already spoke. */
+  private replyWanted: { skipIfSpoke: boolean } | null = null;
   private readonly now: () => number;
 
   constructor(private readonly d: MouthDeps) {
@@ -91,9 +105,10 @@ export class Mouth {
         onUserTranscript: (t) => this.onUserTranscript(t),
         onAgentResponse: (t) => this.onAgentResponse(t),
         onModeChange: (m) => this.onModeChange(m),
-        onError: (m) => this.d.log(`voice error: ${m}`),
+        onError: (m) => this.onVoiceError(m),
         onToolCall: (name, args, callId) => this.onToolCall(name, args, callId),
         onSpeechStarted: () => this.onSpeechStarted(),
+        onResponse: (e) => this.onResponse(e),
       });
       if (this.state !== "starting") {
         await s.end(); // slept while starting
@@ -159,6 +174,7 @@ export class Mouth {
           this.lastHeard = text;
           this.d.send({ type: "heard", text });
           this.session!.sendUserMessage(text);
+          this.markBusy("reply"); // sendUserMessage asks for a response
         }
         return;
       // ---- protocol v2 (mind/PROTOCOL-V2.md) ----
@@ -216,7 +232,7 @@ export class Mouth {
         if (!w) return;
         clearTimeout(w.timer);
         this.statusCalls.delete(String(msg.re));
-        this.session!.toolResult(w.callId, JSON.stringify({ status: text || "Nothing running." }), true);
+        this.toolReply(w.callId, JSON.stringify({ status: text || "Nothing running." }), true, false);
         return;
       }
       default:
@@ -233,8 +249,9 @@ export class Mouth {
   private onToolCall(name: string, args: Record<string, unknown>, callId: string): void {
     if (this.state !== "live" || !this.session) return;
     this.armBackstop();
-    const s = this.session;
-    const reply = (o: object, respond: boolean) => s.toolResult(callId, JSON.stringify(o), respond);
+    // A reply asked for here comes after the response that called the tool, and only if that
+    // response said nothing yet: the model often acknowledges before it calls the tool.
+    const reply = (o: object, respond: boolean, skipIfSpoke = true) => this.toolReply(callId, JSON.stringify(o), respond, skipIfSpoke);
     const text = typeof args.text === "string" ? args.text.trim() : "";
     this.d.log(`tool ${name}(${JSON.stringify(args)})`);
     switch (name) {
@@ -271,7 +288,7 @@ export class Mouth {
         const id = `st${++this.statusSeq}`;
         const timer = setTimeout(() => {
           this.statusCalls.delete(id);
-          reply({ status: "unknown right now" }, true);
+          reply({ status: "unknown right now" }, true, false);
         }, 2000);
         this.statusCalls.set(id, { callId, timer });
         this.d.send({ type: "status", id });
@@ -290,13 +307,125 @@ export class Mouth {
     }
   }
 
-  /** The user started talking while a task runs: the Mind pauses it at the next step. */
+  /** The user started talking while a task runs: the Mind pauses it at the next step. While Bobby
+   *  is audible the "speech" may be his own voice from the speaker, so it counts only once real
+   *  words are transcribed. */
   private onSpeechStarted(): void {
-    if (this.state !== "live" || this.activeTasks.size === 0 || this.pendingConfirm || this.pendingAsk) return;
+    if (!this.canBarge()) return;
+    if (this.bobbyAudible()) {
+      this.bargeHeldAt = this.now();
+      return;
+    }
+    this.bargeIn();
+  }
+
+  private canBarge(): boolean {
+    return this.state === "live" && this.activeTasks.size > 0 && !this.pendingConfirm && !this.pendingAsk;
+  }
+
+  private bargeIn(): void {
+    this.bargeHeldAt = 0;
+    if (!this.canBarge()) return;
     const now = this.now();
     if (now - this.lastBargeAt < 2000) return;
     this.lastBargeAt = now;
     this.d.send({ type: "barge_in" });
+  }
+
+  /** Bobby is speaking, about to, or stopped under a second ago (echo tail). */
+  private bobbyAudible(): boolean {
+    return this.mode === "speaking" || this.settle !== null || this.busy || this.now() - this.quietAt < 1_000;
+  }
+
+  // ---------- one response at a time ----------
+
+  /** Sessions with respond() never answer on their own; the Mouth starts every response. */
+  private get gated(): boolean {
+    return typeof this.session?.respond === "function";
+  }
+
+  private toolReply(callId: string, output: string, respond: boolean, skipIfSpoke: boolean): void {
+    const s = this.session;
+    if (!s) return;
+    if (!this.gated) return s.toolResult(callId, output, respond);
+    s.toolResult(callId, output, false);
+    if (respond) this.wantReply(skipIfSpoke);
+  }
+
+  /** Let the model answer: now if no response is active, else once it is done. */
+  private wantReply(skipIfSpoke: boolean): void {
+    if (!this.gated || this.state !== "live") return;
+    if (!this.busy) return this.startReply();
+    this.replyWanted = { skipIfSpoke: (this.replyWanted?.skipIfSpoke ?? true) && skipIfSpoke };
+  }
+
+  private startReply(): void {
+    this.replyWanted = null;
+    this.session!.respond!();
+    this.markBusy("reply");
+  }
+
+  private markBusy(kind: "line" | "reply"): void {
+    if (!this.gated) return;
+    this.busy = true;
+    this.lastCreate = kind;
+    this.armBusy();
+  }
+
+  private armBusy(): void {
+    if (this.busyTimer) clearTimeout(this.busyTimer);
+    this.busyTimer = setTimeout(() => {
+      this.busyTimer = null;
+      this.d.log("no response.done in time: treating the response as over");
+      this.busy = false;
+      this.afterResponse(false);
+    }, this.d.responseMaxMs ?? 15_000);
+  }
+
+  private onResponse(e: { phase: "created" | "done"; id: string; status?: string; spoke?: boolean }): void {
+    if (!this.gated || this.state !== "live") return;
+    if (e.phase === "created") {
+      this.busy = true;
+      this.armBusy();
+      return;
+    }
+    this.busy = false;
+    if (this.busyTimer) clearTimeout(this.busyTimer);
+    this.busyTimer = null;
+    // Our line was cut off before a word played (the user started talking): say it once they're done.
+    if (e.status === "cancelled" && this.lastCreate === "line") this.requeueCurrent();
+    this.lastCreate = null;
+    this.afterResponse(!!e.spoke);
+  }
+
+  private afterResponse(spoke: boolean): void {
+    const w = this.replyWanted;
+    this.replyWanted = null;
+    if (w && !(w.skipIfSpoke && spoke)) return this.startReply();
+    this.pump();
+  }
+
+  private onVoiceError(m: string): void {
+    this.d.log(`voice error: ${m}`);
+    if (!this.gated || this.state !== "live" || !/active response/i.test(m)) return;
+    // Our response.create came while another response was active and was dropped: retry after it.
+    this.busy = true;
+    this.armBusy();
+    if (this.lastCreate === "line") this.requeueCurrent();
+    else if (this.lastCreate === "reply") this.replyWanted = { skipIfSpoke: false };
+    this.lastCreate = null;
+  }
+
+  /** The line sent to the agent hasn't started: put it back at the front of the queue. */
+  private requeueCurrent(): void {
+    const c = this.current;
+    if (!c || c.started) return;
+    this.current = null;
+    if (this.sayTimer) clearTimeout(this.sayTimer);
+    this.sayTimer = null;
+    const { started: _s, dispatchedAt: _d, ...item } = c;
+    this.queue.unshift(item as Item);
+    this.armStale();
   }
 
   /** Stop audio now and drop queued lines; every say still gets its say_done. */
@@ -320,6 +449,12 @@ export class Mouth {
     this.statusCalls.clear();
     this.pendingConfirm = null;
     this.pendingAsk = null;
+    this.busy = false;
+    if (this.busyTimer) clearTimeout(this.busyTimer);
+    this.busyTimer = null;
+    this.replyWanted = null;
+    this.lastCreate = null;
+    this.bargeHeldAt = 0;
     this.finishCurrent(true);
     this.dropQueue();
     this.flushHeld();
@@ -352,8 +487,12 @@ export class Mouth {
       this.typedTurns.splice(i, 1);
       return;
     }
+    // Real words after speech that started while Bobby talked: that was the user, not his echo.
+    if (this.bargeHeldAt && this.now() - this.bargeHeldAt < 15_000) this.bargeIn();
     if (!this.listening) {
       this.d.log(`mic closed: not sent as heard: ${t}`);
+      // The tail of a command the mic's time cap cut off still gets an answer; later room talk doesn't.
+      if (this.now() - this.micClosedAt < 3_000) this.wantReply(false);
       return; // push-to-talk: one command per press
     }
     this.armBackstop();
@@ -363,6 +502,9 @@ export class Mouth {
     this.micTimer = setTimeout(() => this.closeMic(), this.d.micCloseMs ?? 1_800);
     // ...and at most this long after it started, however much the room keeps talking.
     if (!this.commandCap) this.commandCap = setTimeout(() => this.closeMic(), this.d.commandMaxMs ?? 6_000);
+    // With respond() the model answers only real words, and after the active response (onResponse
+    // puts back a line the user cut off).
+    if (this.gated) return this.wantReply(false);
     // The user spoke before our line started: the agent's next turn answers the user, not
     // the line. Put the line back at the front and send it again once that answer is over.
     const c = this.current;
@@ -413,6 +555,7 @@ export class Mouth {
       }
       this.setSayTimer(this.d.sayMaxMs ?? 30_000);
     } else if (mode === "listening") {
+      this.quietAt = this.now();
       if (c && c.started) {
         this.finishCurrent(true);
         // A question was just read out: (re)open the mic so its time limits start now, not when
@@ -435,11 +578,13 @@ export class Mouth {
   /** Send the next queued line to the agent when nothing is being spoken. */
   private pump(): void {
     if (this.state !== "live" || this.current || this.mode === "speaking") return;
+    if (this.busy || this.replyWanted) return; // one response at a time; a reply to the user goes first
     this.dropStale();
     const next = this.queue.shift();
     if (!next) return;
     this.current = { ...next, started: false, dispatchedAt: this.now() };
     this.session!.speak(next.kind === "correct" ? `Quick correction: ${next.text}` : next.text);
+    this.markBusy("line");
     // A say must start within sayStaleMs of arriving, or it is dropped as stale.
     let ms = this.d.sayStartTimeoutMs ?? 8_000;
     if (next.kind === "say") ms = Math.min(ms, Math.max(0, next.queuedAt + this.staleMs() - this.now()));
@@ -501,6 +646,7 @@ export class Mouth {
     this.clearMicTimer();
     if (!this.listening) return;
     this.listening = false;
+    this.micClosedAt = this.now();
     this.session?.setMicMuted(true);
     this.d.log("mic closed");
   }

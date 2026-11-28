@@ -24,7 +24,6 @@ export function openAIVoice(apiKey: string, opts: RealtimeOptions, log: (l: stri
     pc.addTrack(track, mic);
     const dc: any = pc.createDataChannel("oai-events");
     let ending = false;
-    const onEvent = translator(cb, log);
     const queue: string[] = [];
     let open = false;
     const send = (e: object) => {
@@ -32,6 +31,7 @@ export function openAIVoice(apiKey: string, opts: RealtimeOptions, log: (l: stri
       if (open) dc.send(s);
       else queue.push(s);
     };
+    const onEvent = translator(cb, log, send);
     dc.addEventListener("open", () => {
       open = true;
       for (const s of queue.splice(0)) dc.send(s);
@@ -65,6 +65,8 @@ export function openAIVoice(apiKey: string, opts: RealtimeOptions, log: (l: stri
         send(ev.toolOutput(callId, output));
         if (respond) send(ev.respond());
       },
+      // create_response is off (realtime.ts): the Mouth starts each reply itself, one at a time.
+      respond: () => send(ev.respond()),
       interrupt: () => {
         send(ev.cancel());
         send(ev.clearAudio());
