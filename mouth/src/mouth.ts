@@ -67,6 +67,8 @@ export class Mouth {
   private quietAt = 0;
   /** What Bobby said lately, to tell his echo from the speaker apart from the user. */
   private recentSpoken: { text: string; at: number }[] = [];
+  /** When speech last started while Bobby was audible: only such speech can be his echo. */
+  private speechOverBobbyAt = 0;
   private micClosedAt = 0;
   // ---- one response at a time (sessions with respond(), i.e. OpenAI Realtime) ----
   /** A response is active, or we asked for one and it hasn't finished yet. */
@@ -313,6 +315,7 @@ export class Mouth {
    *  is audible the "speech" may be his own voice from the speaker, so it counts only once real
    *  words are transcribed. */
   private onSpeechStarted(): void {
+    if (this.state === "live" && this.bobbyAudible()) this.speechOverBobbyAt = this.now();
     if (!this.canBarge()) return;
     if (this.bobbyAudible()) {
       this.bargeHeldAt = this.now();
@@ -339,11 +342,12 @@ export class Mouth {
     return this.mode === "speaking" || this.settle !== null || this.busy || this.now() - this.quietAt < 1_000;
   }
 
-  /** The whole of a recent line, or 4+ of its words in a row. Never while the user is answering. */
+  /** Speech that started while Bobby was audible and is the whole of a recent line, or 4+ of its
+   *  words in a row. A short answer that shares words with the question ("go ahead") is not echo. */
   private isEcho(t: string): boolean {
-    if (this.pendingConfirm || this.pendingAsk) return false;
     const n = norm(t);
     const now = this.now();
+    if (now - this.speechOverBobbyAt > 15_000) return false;
     const long = n.split(" ").length >= 4;
     return n.length > 0 && this.recentSpoken.some((x) => now - x.at < 10_000 && (x.text === n || (long && x.text.includes(n))));
   }
@@ -467,6 +471,8 @@ export class Mouth {
     this.replyWanted = null;
     this.lastCreate = null;
     this.bargeHeldAt = 0;
+    this.recentSpoken = [];
+    this.speechOverBobbyAt = 0;
     this.finishCurrent(true);
     this.dropQueue();
     this.flushHeld();
@@ -491,17 +497,17 @@ export class Mouth {
   private onUserTranscript(text: string): void {
     const t = text.trim();
     if (!/[\p{L}\p{N}]/u.test(t)) return; // "..." and other noise-only transcripts
+    // Bobby's own line picked up from the speaker: not the user.
+    if (this.isEcho(t)) {
+      this.d.log(`echo of Bobby, ignored: ${t}`);
+      return;
+    }
     this.lastHeard = t;
     if (this.pendingAsk) this.pendingAsk.heard = `${this.pendingAsk.heard} ${t}`.trim();
     // A typed test turn may be echoed back as a transcript: it was already sent as heard.
     const i = this.typedTurns.findIndex((x) => x.text === t && this.now() - x.at < 10_000);
     if (i >= 0) {
       this.typedTurns.splice(i, 1);
-      return;
-    }
-    // Bobby's own line picked up from the speaker: not the user.
-    if (this.isEcho(t)) {
-      this.d.log(`echo of Bobby, ignored: ${t}`);
       return;
     }
     // Real words after speech that started while Bobby talked: that was the user, not his echo.

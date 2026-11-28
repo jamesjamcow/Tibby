@@ -454,3 +454,20 @@ test("an answer that repeats words of the question is not echo", async () => {
   s.v.cb.onUserTranscript("go ahead");
   assert.equal(s.of("heard").length, 1);
 });
+
+test("echo: only speech that started over Bobby; it never becomes heard; history ends with the session", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "ask_request", to: "mouth", id: "m8", task: "", question: "Which Alex should I text?", options: [] });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onAgentResponse("Which Alex should I text?");
+  s.v.cb.onUserTranscript("which alex should i text");
+  assert.equal(s.of("heard").length, 0, "the question heard back is not an answer");
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 0, text: "" }, "c1");
+  assert.equal(s.of("ask_reply")[0].heard, "", "nor part of the answer's transcript");
+  await s.m.sleep();
+  await s.m.wake();
+  s.v.cb.onUserTranscript("which alex should i text");
+  assert.equal(s.of("heard").length, 1, "a fresh wake: the user's own words");
+});
