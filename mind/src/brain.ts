@@ -15,6 +15,7 @@ import { escapeRe, findContact, parseContactBook, parseContacts as parseContacts
 import { InMemoryStore, Memory, type KeyValueStore } from "./memory";
 import { RecipeBook } from "./recipes";
 import { closeOverlay, firstTargetVisible, runScript } from "./script";
+import { AppInventory, appsFromHands, spokenApp } from "./apps";
 import { SkillBook, buildSkill, cleanMeta, fallbackMeta, forgetIntent, readDemo, screenNews, teachEnd, teachInput, teachIntent, type TeachMode } from "./teach";
 
 export type HubLike = {
@@ -41,6 +42,8 @@ export type BrainOptions = {
   now?: () => Date;
   /** How taught skills run: script first, then the model with the demo as a guide (default). */
   teachMode?: TeachMode;
+  /** `MIND_APPS`: the phone's installed apps, for a Hands that doesn't send the list (see apps.ts). */
+  apps?: string;
 };
 
 /** A demo being watched: what was said, and everything Hands has reported so far. */
@@ -92,6 +95,8 @@ type Task = {
   asksUsed: number;
   correctedOnce: boolean;
   correctedName?: boolean;
+  /** Apps this task tried that aren't on the phone; each one costs a fresh decision. */
+  missingApps?: string[];
   cancelSignal: Promise<void>;
   fireCancel: () => void;
   callId?: string;
@@ -104,6 +109,10 @@ const CANCELLED: unique symbol = Symbol("cancelled");
 const DONE_RE =
   /\b(all (done|set)|(it|that|this)('?s| is| has been) (done|sent|finished|on its way)|i('?m| am) (done|finished)|i('?ve| have)? (just |already )?(sent|finished|replied|completed)|(message|email|reply|text) (is|was|has been) sent)\b|^\W*(done|sent|finished)\W*$/i;
 const MAX_ESCALATIONS = 2;
+/** How often one task may be decided again because the app it chose isn't on the phone. */
+const MAX_REROUTES = 2;
+/** The phone's app list is asked for again at a wake when it is older than this. */
+const APPS_FRESH_MS = 10 * 60_000;
 const SUBGOAL_BUDGET = 10;
 /** A screen read this recent still says what the phone shows, for the router. */
 const SCREEN_FRESH_MS = 3000;
@@ -175,6 +184,11 @@ export class Brain {
   private lastHeardRaw = "";
   private bargeTimer: ReturnType<typeof setTimeout> | null = null;
   shortcuts = new ShortcutIndex();
+  /** What is installed on this phone, as far as the Mind knows. */
+  apps: AppInventory;
+  private appsAskedAt = 0;
+  /** Hands answered `apps` at least once, so asking again is worth it. */
+  private handsListsApps = false;
   memory: Memory;
   recipes: RecipeBook;
   skills: SkillBook;
@@ -189,7 +203,13 @@ export class Brain {
 
   constructor(private o: BrainOptions) {
     this.book = Array.isArray(o.contacts) ? o.contacts : Object.entries(o.contacts).map(([name, phone]) => ({ name, phone }));
-    this.routerSys = routerSystem(o.hints, this.shortcuts.catalogue());
+    this.apps = new AppInventory(o.apps);
+    if (this.apps.complete) o.log(`mind: apps: ${this.apps.list().length} from MIND_APPS`);
+    this.routerSys = this.buildRouterSys();
+    // The app list is the last part of the router's instructions: when it changes, the rest stays cached.
+    this.apps.onChange = () => {
+      this.routerSys = this.buildRouterSys();
+    };
     this.systems = { exec: execSystem(o.hints), escalate: escalateSystem(o.hints), check: checkSystem() };
     const store = o.storage ?? new InMemoryStore();
     this.memory = new Memory(store, o.log);
@@ -197,7 +217,7 @@ export class Brain {
     this.skills = new SkillBook(store, this.shortcuts, o.log, o.teachMode ?? "hybrid");
     // A taught skill is a new line in the router's catalogue.
     this.skills.onChange = () => {
-      this.routerSys = routerSystem(o.hints, this.shortcuts.catalogue());
+      this.routerSys = this.buildRouterSys();
     };
     void this.memory.loaded.then(() => {
       this.facts = [...this.memory.facts.slice(-10), ...this.facts].slice(-40);
@@ -229,6 +249,10 @@ export class Brain {
     });
   }
 
+  private buildRouterSys(): string {
+    return routerSystem(this.o.hints, this.shortcuts.catalogue(), this.apps.block());
+  }
+
   /** A thing the Mind knows happened: kept for corrections and the router, persisted in memory. */
   private addFact(f: string) {
     this.facts.push(f);
@@ -250,7 +274,7 @@ export class Brain {
 
   private contactsCtx() {
     const learned = this.memory.contacts.filter((c) => !this.book.some((b) => b.name === c.name));
-    return { contacts: [...this.book, ...learned], now: this.now };
+    return { contacts: [...this.book, ...learned], now: this.now, apps: this.apps };
   }
 
   stop() {
@@ -367,7 +391,7 @@ export class Brain {
         }
         if (!m.hands) for (const id of [...this.handsWaits]) this.o.hub.cancelWait(id);
         if (!m.hands && this.teaching?.phase === "watching") void this.endTeach(this.teaching.actions > 0);
-        if (!handsWas && m.hands) void this.askCaps();
+        if (!handsWas && m.hands) void this.askCaps().then(() => this.askApps());
         if (!m.caller && this.current?.callId) this.o.hub.cancelWait(this.current.callId);
         break;
       }
@@ -461,11 +485,36 @@ export class Brain {
     const r = await wait;
     if (r && r.type === "caps_result") {
       this.caps = r;
+      if (Array.isArray(r.apps)) this.takeApps(r.apps);
       this.o.log(`mind: hands caps: sdk ${r.sdk ?? "?"}, ${r.oem ?? "?"} ${r.model ?? ""}, launcher ${r.launcher ?? "?"}, locked ${r.locked ?? "?"}`);
     } else this.o.log("mind: hands sent no caps (older Hands); carrying on without");
   }
 
+  /**
+   * Asks Hands which apps are installed (PROTOCOL-V2.md, "Installed apps"). A Hands that doesn't
+   * know the request sends nothing back; the Mind then works from MIND_APPS and what it sees.
+   */
+  private async askApps() {
+    if (!this.peers.hands || this.stopped) return;
+    this.appsAskedAt = Date.now();
+    const id = this.o.hub.nextId();
+    const wait = this.o.hub.waitFor(id, 2500);
+    this.send({ type: "apps", to: "hands", id });
+    const r = await wait;
+    if (r && r.type === "apps_result" && Array.isArray(r.apps)) this.takeApps(r.apps);
+    else if (!this.handsListsApps) this.o.log(`mind: hands sent no app list; ${this.apps.complete ? "using MIND_APPS" : "installed apps are unknown until they are seen or tried"}`);
+  }
+
+  private takeApps(list: unknown) {
+    const apps = appsFromHands(list);
+    if (!apps.length) return;
+    this.handsListsApps = true;
+    this.apps.setFromHands(apps);
+    this.o.log(`mind: apps: ${apps.length} from hands`);
+  }
+
   private onNotification(m: Msg) {
+    this.apps.noteSeen(typeof m.app === "string" ? m.app : undefined);
     const n: Notif = { app: String(m.app ?? ""), title: String(m.title ?? ""), text: String(m.text ?? ""), at: Number(m.at) || Date.now() };
     this.notifications.push(n);
     if (this.notifications.length > 30) this.notifications.shift();
@@ -482,6 +531,8 @@ export class Brain {
     this.sleepAt = 0;
     this.lastActivity = Date.now();
     this.peers.mouth = true;
+    // Apps come and go: a list that is getting old is fetched again while the user starts talking.
+    if (this.handsListsApps && Date.now() - this.appsAskedAt > APPS_FRESH_MS) void this.askApps();
     const count = Math.min(this.undigested, 8);
     const fresh = count > 0 ? this.notifications.slice(-count) : [];
     this.undigested = 0;
@@ -759,7 +810,7 @@ export class Brain {
         return this.utter(text, raw, amend, { q, answer, assumed: a.kind === "none" });
       }
       case "amend": {
-        const t = Array.isArray(d.tasks) && d.tasks[0] ? this.planFromRouter(d.tasks[0]) : null;
+        const t = Array.isArray(d.tasks) && d.tasks[0] ? this.planFromRouter(d.tasks[0], raw) : null;
         if (!t) break;
         if (this.current && !this.current.cancelled) {
           this.o.log(`mind: amend task ${this.current.id}: ${t.goal}`);
@@ -771,7 +822,7 @@ export class Brain {
       }
       case "tasks":
       default: {
-        const tasks = (Array.isArray(d.tasks) ? d.tasks : []).map((x: any) => this.planFromRouter(x)).filter(Boolean) as TaskPlan[];
+        const tasks = (Array.isArray(d.tasks) ? d.tasks : []).map((x: any) => this.planFromRouter(x, text)).filter(Boolean) as TaskPlan[];
         if (!tasks.length) {
           this.whisper(String(d.whisper ?? ""));
           break;
@@ -782,14 +833,26 @@ export class Brain {
     }
   }
 
-  private planFromRouter(t: any): TaskPlan | null {
-    const slots: Record<string, string> = {};
+  /** One task as the router described it -> a plan. `said` is what the user said. */
+  private planFromRouter(t: any, said = ""): TaskPlan | null {
+    let slots: Record<string, string> = {};
     for (const s of Array.isArray(t.slots) ? t.slots : []) if (s?.name) slots[String(s.name)] = String(s.value ?? "");
-    const id = String(t.shortcut_id ?? "").trim();
+    let id = String(t.shortcut_id ?? "").trim();
+    const cannot = String(t.cannot ?? "").trim();
+    if (t.intent || t.where) this.o.log(`mind: router: wants "${t.intent ?? ""}" -> ${cannot ? "nothing here can" : id || t.app || "the screen"} (${t.where ?? ""})`);
+    // Nothing on this phone does it: the reason is spoken, and no screen is driven looking for a way.
+    if (cannot && !String(t.app ?? "").trim() && !(id && this.shortcuts.get(id))) {
+      return { kind: "phone", title: String(t.title || "Task"), goal: String(t.goal || ""), subgoals: [], failSay: cannot, said };
+    }
     if (id && this.shortcuts.get(id)) {
+      const use = this.shortcuts.checked(id, slots, said);
+      if (use.id !== id) this.o.log(`mind: ${id} -> ${use.id}: the user's words didn't ask for ${id}`);
+      const rerouted = use.id !== id;
+      ({ id, slots } = use);
       const p = this.shortcuts.plan(id, slots, this.contactsCtx());
-      // An alarm's line says the day it really rings, which the router can't know.
-      if (!("error" in p)) return { ...p, ...(t.done_say && id !== "alarm.set" ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
+      // An alarm's line says the day it really rings, which the router can't know; a shortcut the
+      // router didn't choose has its own line too.
+      if (!("error" in p)) return { ...p, said, ...(t.done_say && !rerouted && id !== "alarm.set" ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
       this.o.log(`mind: shortcut ${id} rejected its slots (${p.error}); using the router's sub-goals`);
       if (id === "call.ai" || id === "phone.dial" || id === "sms.send") {
         // No number: say so instead of driving the screen.
@@ -800,12 +863,15 @@ export class Brain {
     const subgoals: SubgoalSpec[] = (Array.isArray(t.subgoals) ? t.subgoals : []).map(subgoalFromModel).filter((s: SubgoalSpec) => s.goal);
     const app = String(t.app ?? "").trim();
     if (app && !subgoals.some((s) => s.direct?.some((a) => a.do === "launch"))) {
+      // The name is settled against what is installed; act() opens it, or reports it missing.
+      const hit = this.apps.find(app);
+      const label = hit?.label ?? spokenApp(app);
       subgoals.unshift({
-        goal: `Open ${app}`,
-        done_when: { app: packageFor(app) ?? app, describe: `${app} is on screen` },
+        goal: `Open ${label}`,
+        done_when: { app: hit?.pkg ?? packageFor(app) ?? app, describe: `${label} is on screen` },
         risk: "safe",
-        direct: [{ do: "launch", app }],
-        say: `Opening ${app}.`,
+        direct: [{ do: "launch", app: hit?.pkg ?? app }],
+        say: `Opening ${label}.`,
       });
     }
     if (!subgoals.length) subgoals.push({ goal: String(t.goal || t.title || ""), done_when: { describe: String(t.goal || "") }, risk: "safe" });
@@ -817,6 +883,7 @@ export class Brain {
       goal,
       subgoals,
       slots,
+      said,
       ...(t.done_say ? { doneSay: String(t.done_say) } : {}),
       recipient: who ? { name: who.name, known: true } : undefined,
     } as TaskPlan;
@@ -826,6 +893,33 @@ export class Brain {
   private async freshScreen() {
     if (this.current || !this.peers.hands) return;
     await this.readScreen({ ms: ROUTER_SCREEN_MS }).catch(() => null);
+  }
+
+  /**
+   * The app a task chose isn't on this phone. The router decides again, knowing that: another
+   * installed app that does the job, a web search, or a plain sentence saying what is missing.
+   */
+  private async withoutApp(task: Task, name: string): Promise<{ plan: TaskPlan } | { say: string }> {
+    const label = spokenApp(name, this.apps);
+    const missing = (task.missingApps ??= []);
+    missing.push(label);
+    const say = this.apps.complete ? `${label} isn't installed on this phone.` : `I couldn't find ${label} on this phone.`;
+    this.addFact(`${label} is not installed on this phone.`);
+    const said = task.plan.said;
+    if (!said || missing.length > MAX_REROUTES) return { say };
+    this.o.log(`mind: ${label} isn't on this phone; deciding "${said}" again without it`);
+    const input = `${this.routerInput(said)}\n\nBobby started on this as "${task.plan.title}" (${task.plan.goal}), but ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not on this phone. Decide that part again, as one task, following "Where a request goes": another installed app that does the same job, else "web.search" when looking it up would give the user what they want, else route "chat" with "whisper" saying plainly what is missing.`;
+    this.stats.route += 1;
+    const r = await Promise.race([
+      this.o.model({ purpose: "route", role: "router", system: this.routerSys, user: input, schema: ROUTER_SCHEMA, timeoutMs: 12_000, maxTokens: 2500 }),
+      task.cancelSignal.then(() => null),
+    ]);
+    const d = r?.json;
+    if (!d) return { say };
+    const first = Array.isArray(d.tasks) ? d.tasks[0] : null;
+    const plan = first && (d.route === "tasks" || d.route === "amend") ? this.planFromRouter(first, said) : null;
+    if (plan && !plan.failSay) return { plan };
+    return { say: String(d.whisper ?? "").trim() || say };
   }
 
   private routerInput(heard: string, clar?: Clarified): string {
@@ -953,6 +1047,22 @@ export class Brain {
       if (task.cancelled || this.stopped || (!r.ok && r.cancelled)) return this.finishCancelled(task);
       if (this.applyAmend(task)) continue;
       if (!r.ok) {
+        if (r.missingApp) {
+          const next = await this.withoutApp(task, r.missingApp);
+          if (task.cancelled || this.stopped) return this.finishCancelled(task);
+          if ("plan" in next) {
+            task.plan = next.plan;
+            task.stepStatus = {};
+            this.o.log(`mind: task ${task.id} is now "${next.plan.title}" (${next.plan.shortcut ?? "grounded"}): ${next.plan.subgoals.map((x) => x.goal).join(" | ")}`);
+            this.watch({ type: "task", task: task.id, title: next.plan.title, status: "started" });
+            this.publishPlan(task);
+            this.taskUpdate(task, "running");
+            task.idx = -1;
+            continue;
+          }
+          this.setStep(task, n, "failed");
+          return this.finishTask(task, "failed", next.say);
+        }
         if (r.replan?.length) {
           task.plan.subgoals.splice(task.idx, 1, ...r.replan);
           this.publishPlan(task);
@@ -1400,6 +1510,7 @@ export class Brain {
   }
 
   private remember(s: Msg) {
+    this.apps.noteSeen(typeof s.app === "string" ? s.app : undefined);
     this.lastScreen = { ...s, readAt: Date.now() };
     this.handsHash = typeof s.hash === "string" ? s.hash : "";
   }
@@ -1434,6 +1545,14 @@ export class Brain {
         return { ok: false, error: "protected", why: `the field already holds "${held.slice(0, 60)}"; append to it or make a new one`, screen: this.lastScreen };
       }
     }
+    const asked = a.do === "launch" ? String(a.app ?? "") : "";
+    if (asked) {
+      // Every launch is settled against what is installed: the model's name becomes the package,
+      // or the link that opens an app with no icon. A name the list doesn't have is still tried:
+      // the phone is the authority on what it has, and a miss costs under a second.
+      const how = this.apps.opener(asked);
+      if (how) a = how.do === "open" ? how : { ...a, app: how.app };
+    }
     const id = this.o.hub.nextId();
     const wait = this.waitHands(id);
     this.stats.acts += 1;
@@ -1452,6 +1571,9 @@ export class Brain {
     }
     this.o.log(`mind: act ${what} -> ${!r ? "no reply" : r.ok ? "ok" : `${r.error}${r.why ? ` (${r.why})` : ""}`} in ${Date.now() - t0} ms${r?.screen?.app ? `, then ${appLabel(r.screen.app)} with ${Array.isArray(r.screen.nodes) ? r.screen.nodes.length : 0} nodes` : ""}`);
     if (!r) return { ok: false, error: "timeout", screen: null };
+    if (asked && a.do === "launch" && !r.ok && r.error === "not_found") this.apps.noteMissing(asked);
+    // Hands found an app by this name: remember which one, under the name that found it.
+    if (asked && r.ok && typeof r.app === "string") this.apps.noteSeen(r.app, asked);
     let screen: Msg | null = null;
     if (r.screen && typeof r.screen === "object") {
       this.remember({ type: "screen_result", ...r.screen });

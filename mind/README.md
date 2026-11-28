@@ -14,7 +14,8 @@ const mind = startMind({ hubUrl: "ws://127.0.0.1:8765", token, env, log, hints, 
 
 1. **Input.** A v2 Mouth sends `request{text, heard}` from the voice model's tool call (no debounce). A v1 Mouth sends `heard`, collected per side-button press (1.5 s debounce, kept for v1 only). "stop"/"cancel" is caught by a regex before anything else.
 2. **Local shortcut match** (`src/shortcuts.ts`). "send an email to Hamza saying I'm late", "text Alex I'm late", "call Mom", "set an alarm for 7:30", "remind me to call the dentist at 7:30 tomorrow" (a labelled alarm), "directions to UW Place" (route preview), "navigate to the airport" (turn-by-turn), "find the nearest Tim Hortons" (search, then the nearest non-sponsored result opened and checked), "open Spotify", and chains of them ("X, then Y, then Z") match by regex with their slots filled. A confident match starts at once with **no model call**.
-3. **Router** (`MIND_ROUTER_MODEL`) otherwise: `{route, tasks:[{shortcut_id, slots, app, subgoals:[{goal, done_when, risk}]}]}`. Routes: chat, tasks, amend, cancel, status, sleep, ask.
+3. **Router** (`MIND_ROUTER_MODEL`) otherwise: `{route, tasks:[{intent, where, cannot, shortcut_id, slots, app, subgoals:[{goal, done_when, risk}]}]}`. Routes: chat, tasks, amend, cancel, status, sleep, ask.
+   **App or search** (`src/apps.ts`, "Where a request goes" in `src/prompts.ts`). The router is shown the apps this phone has and works from what the user wants to where it is best done: something they taught, else an installed app made for it, else a search (the web, or the map for places), else a plain sentence naming what the phone lacks. The list comes from Hands (`apps_result`), else `MIND_APPS`, else what the Mind has seen. Every `launch` is settled against it ("Google Maps" opens the app labelled "Maps"; an app with no icon opens from its link). A `launch` that finds nothing means the app isn't there: the router decides that task again without it, twice at most, and the screen executor is never sent looking. Finding places is `maps.search` (`geo:`); `maps.navigate` is refused in code unless the user's words ask to be taken there.
 4. **Queue** (`src/brain.ts`). Tasks run one at a time in order. Each sub-goal runs: skip if `done_when` already holds → confirm if irreversible → the shortcut's direct `open`/`tap` acts → a saved recipe → the grounded executor. `done_when` is checked in code (app in front, text present/absent, field value), with a cheap model check only when code can't tell. Facts noted along the way (scratchpad) carry to later sub-goals.
 5. **Executor** (`src/exec.ts`, `MIND_EXEC_MODEL`). Compact screen without coordinates; up to 4 actions per call, each with an `expect`; sent one at a time with `then_screen:true`, later ones by stable selector, `fast:true` when not narrated; stops at the first mismatch and asks again with the mismatch in the history.
 6. **Escalation** (`MIND_ESCALATE_MODEL`, with a screenshot) after 2 mismatches in a row or on an unreadable tree; may act (pixels allowed), re-plan the sub-goal, or give up with a spoken reason. At most 2 per task.
@@ -57,6 +58,8 @@ npm run story:sim                # the demo against the fakes with simulated mod
 npm run story                    # same with the real models (needs OPENAI_API_KEY)
 npm run story -- --sim --v1      # with a v1 Mouth (heard/say)
 npm run story -- --sim --only email   # one part: digest | email | recipe | shortcut | chain | call | ask | stop
+npm run apps                     # a phone on USB: its installed apps -> MIND_APPS in the root .env (read-only on the phone)
+npm run route:eval               # the REAL router model on 23 requests x phones with different apps; a few cents (needs OPENAI_API_KEY)
 npm run teach:bench              # teaching: pixels vs script vs guided vs hybrid on the pretend phone (table in TEACHING.md)
 npm run teach:phone              # teaching on a real phone/emulator over adb: a lesson in Google Contacts, then "add a contact called ..."
 ```
@@ -76,6 +79,7 @@ By hand, in four terminals: `npm run hub`, `npm run mind`, `npm run caller`, `np
 | `MIND_TEACH_MODEL`, `MIND_TEACH_EFFORT` | `config.env` | The one call that names a taught skill and finds its slots. Defaults: the escalation model, `low`. |
 | `MIND_TEACH_MODE` | `config.env` | How taught skills run: `hybrid` (default), `script`, `guided`, `pixels`. The others exist for `npm run teach:bench`. |
 | `MIND_ASK_MAX` | `config.env` | Most questions Bobby may ask per request before it starts, and again per task while it runs. Default `1`; `0` never asks (he guesses, as before). |
+| `MIND_APPS` | `config.env` | The phone's installed apps, for a Hands that doesn't send them: `Maps=com.google.android.apps.maps,Weather=com.sec.android.daemonapp\|samsungweather://` (label, package, and a link after the bar for an app with no icon). Written by `npm run apps`; not a secret. Ignored once Hands answers `apps`. |
 | `MIND_OPENAI_BASE_URL` | `config.env` | Optional API base (default `https://api.openai.com/v1`). |
 | `CONTACTS` | `config.env` | `Name=+14155550123,Sam=+1415...\|sam@example.com` (number, email or both). |
 | `HUB_TOKEN`, `HINTS_DIR` | laptop runner only | Hub token; hints folder (default `../stage/hints`). |

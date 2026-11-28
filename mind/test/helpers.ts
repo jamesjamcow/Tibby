@@ -37,6 +37,12 @@ export async function setup(
     contacts?: string;
     env?: Record<string, string>;
     legacy?: boolean;
+    /** Apps the pretend phone lacks ("weather", "uber", "maps"). */
+    without?: string[];
+    /** The pretend Hands can't list its apps, like the real one today. */
+    noAppList?: boolean;
+    /** Installed apps with no icon in the app drawer ("weather"): they open only from their link. */
+    noIcon?: string[];
     latency?: Partial<Record<string, number>>;
     /** Wrap the model door, e.g. to change the phone while it "thinks". */
     model?: (hub: ReturnType<typeof startFakeHub>, inner: ModelFn) => ModelFn;
@@ -48,7 +54,7 @@ export async function setup(
 ) {
   const lines: string[] = [];
   const log = (s: string) => lines.push(s);
-  const hub = startFakeHub({ port: 0, log, speed: 0, legacy: opts.legacy });
+  const hub = startFakeHub({ port: 0, log, speed: 0, legacy: opts.legacy, without: opts.without, noAppList: opts.noAppList, noIcon: opts.noIcon });
   await hub.ready;
   const port = hub.port;
   const ai: FakeOpenAI = fakeOpenAI({ latency: opts.latency });

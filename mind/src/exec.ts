@@ -56,7 +56,7 @@ export type SubgoalRun = {
 
 export type SubgoalResult =
   | { ok: true; trace: TraceStep[]; how: "already" | "direct" | "grounded" | "recipe" | "script" }
-  | { ok: false; cancelled?: boolean; reason: string; say: string; replan?: SubgoalSpec[]; degrade?: boolean };
+  | { ok: false; cancelled?: boolean; reason: string; say: string; replan?: SubgoalSpec[]; degrade?: boolean; /** The app this step needs isn't on the phone. */ missingApp?: string };
 
 const MAX_BATCH = 4;
 /** A screen that is still loading is read again this many times, this far apart, before a done check. */
@@ -131,12 +131,20 @@ export class Executor {
       if (i === 0 && spec.say) this.d.narrate(spec.say);
       const res = await this.d.act(a, { fast: i > 0 });
       if (!res.ok) {
+        // An app that isn't on the phone can't be found by looking harder at the screen.
+        if (a.do === "launch" && res.error === "not_found" && a.app) {
+          this.d.log(`exec: ${a.app} is not on this phone`);
+          return { ok: false, reason: `${a.app} is not installed`, say: "", missingApp: a.app };
+        }
         const degrade = res.error === "bad_request" || (a.do === "open" && res.error === "not_found");
         this.d.log(`exec: direct ${a.do} failed (${res.error}${res.why ? `/${res.why}` : ""})${degrade ? ", falling back to the screen" : ""}`);
         return { ok: false, reason: `direct ${a.do} failed: ${res.error}`, say: "", degrade: true };
       }
       screen = res.screen;
       app = res.app;
+      // Hands opened the app it knows by that name and says which one is in front. Its package is
+      // the check from here on: the Mind's own idea of the name ("Weather") may not match the id.
+      if (a.do === "launch" && spec.done_when.app && app && !/launcher|systemui|^android$/i.test(app)) spec.done_when = { ...spec.done_when, app };
     }
     const ctx: DoneCtx = { goal: spec.goal, task: run.taskGoal };
     let why = await this.isDone(spec.done_when, screen, app, ctx);
@@ -168,6 +176,7 @@ export class Executor {
     let modelFails = 0;
     let blind = 0;
     let escalatedHere = 0;
+    let launchMisses = 0;
     // A run the user steered isn't a recipe: next time the screen may offer different choices.
     let asked = false;
     const done = (): SubgoalResult => ({ ok: true, trace: asked ? [] : trace, how: "grounded" });
@@ -329,7 +338,11 @@ export class Executor {
         steps += 1;
         const expect = toCheck(a.expect);
         let why: string | null;
-        if (!res.ok) why = `failed: ${res.error ?? "unknown"}${res.why ? ` (${res.why})` : ""}`;
+        if (!res.ok && a.do === "launch" && res.error === "not_found") {
+          // One more look for another way; after that it is a missing app, not a hard screen.
+          if (++launchMisses >= 2) return { ok: false, reason: `${a.app} is not installed`, say: "", missingApp: String(a.app) };
+          why = `failed: there is no app called "${a.app}" on this phone. Use an app that is installed, or give up`;
+        } else if (!res.ok) why = `failed: ${res.error ?? "unknown"}${res.why ? ` (${res.why})` : ""}`;
         else {
           why = checkScreen(expect, res.screen, res.app);
           if (why === "unknown") why = null;

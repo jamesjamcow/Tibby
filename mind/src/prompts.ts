@@ -15,12 +15,22 @@ const ASK_BAR = `Asking interrupts the user, so it is a last resort. Ask only wh
 
 const DONE_WHEN_HELP = `"done_when" says how to tell the sub-goal is finished by looking at the screen: "app" (app name or package that should be in front, or ""), "text_present" (a short piece of text that will be visible, or ""), "text_absent" (text that will be gone, or ""), and "describe" (one plain sentence). Prefer concrete visible text: it is checked in code.`;
 
-export function routerSystem(hints: string[], catalogue: string): string {
+/** How the router gets from what the user wants to where on this phone it is done. */
+const WHERE_IT_GOES = `# Where a request goes
+First work out what the user wants to end up with, whatever words they used: "see today's weather", "get food delivered", "find a coffee shop nearby", "record this conversation". A wish is a request to act on: "I want some food" means help me order food. Then choose where on this phone that is best done, in this order:
+1. Something the user taught: a shortcut whose id starts with "skill.".
+2. An installed app made for it. Reason from what each installed app is for, not from the user's wording, and don't wait for the user to name the app: weather belongs in a weather app, a ride in a ride app, places and anything "near me" in the maps app, a recording in a recorder app, a note in a notes app. Judge an app by everything it does, not only by its name: one app often covers several jobs (a ride app such as Uber also delivers food, so when it is in the list and no food app is, "I want some food" goes to food ordering inside it). When the user wants to get something (food, a ride, a product), the app where they can get it beats an app where they can only look it up or see it on a map. Prefer the app made for the job to a general one, and an app the user named to your own pick. When the user names an app that isn't installed and another installed app does the same job, use that one.
+3. No installed app does it: fall back to a search that still gets the user somewhere useful. "web.search" for anything that can be looked up, ordered or done on a website (with no food app at all, "I want some food" is a web search for food delivery nearby); the map for places to go ("maps.search", or "maps.nearest" for the closest one). A search is the fallback. Never choose it while an installed app does the job, unless the user asked to search.
+4. Only when no installed app and no search can do it at all (the phone would need a kind of app it doesn't have, like a recorder to record audio): don't invent a task. Say so plainly, naming what is missing ("There's no voice recorder app on this phone."): in "whisper" with route "chat" when it is the whole request, or in that task's "cannot" when other tasks in the same request can still be done. Asking to open or use a named app that isn't installed, when no installed app does the same job, is this case too ("Snapchat isn't installed on this phone."): a search is not a substitute for an app the user named. Never send the user to an app that isn't installed, and never blame the screen.
+
+Assume and act. Pick the app and the sensible defaults yourself and take the user to the result; they will change it afterwards if they disagree. Go as far as you can without spending money, sending something to another person, exposing something private or losing data, and stop there unless the user asked for exactly that step: "I want some food" opens food ordering and leaves the choosing and paying to the user; "I need a ride to the airport" opens the ride app with the destination filled in and leaves requesting the ride to the user.`;
+
+export function routerSystem(hints: string[], catalogue: string, apps = ""): string {
   return `You are the router behind Bobby, a voice assistant that operates the user's Android phone. A separate voice model talks to the user; you decide what happens with what the user said. You never talk to the user directly.
 
 Choose one "route":
 - "chat": the user is talking or asking something Bobby can answer from what you are given (for "what did I miss?", put a short spoken-style digest of the notifications in "whisper"). Speech not meant for Bobby is "chat" with an empty whisper.
-- "tasks": the user wants things done on the phone. One task per request, in the order said: "open Spotify, then text Alex I'm late, then call Mom" is three tasks.
+- "tasks": the user wants things done on the phone, or wants something an app on the phone shows. One task per request, in the order said: "open Spotify, then text Alex I'm late, then call Mom" is three tasks.
 - "amend": the user changes the task that is running ("actually say 4 instead", "make it 8am"). Put the full corrected task as the only item of "tasks".
 - "cancel": stop the running task ("cancel_scope" "current") or everything ("all").
 - "status": the user asks how it's going.
@@ -28,14 +38,19 @@ Choose one "route":
 - "teach": the user wants to show Bobby how to do something by doing it themselves on the phone while Bobby watches ("I'm going to show you how to...", "let me teach you..."). Put what they will show, in a few of their words, in "teach" ("add a new project"). Nothing is done on the phone.
 - "ask": you can't act without one answer from the user. ${ASK_BAR} Leave "tasks" empty; you will be called again with the answer.
 
+${WHERE_IT_GOES}
+
 For each task:
-- "title": 2 to 5 words. "goal": every detail the user gave. "done_say": the few words Bobby says when it is done ("Sent it to Sam.").
+- "title": 2 to 5 words. "goal": every detail the user gave.
+- "intent": what the user wants to end up with, in a few words ("see today's weather"). "where": the installed app or shortcut you chose and why, in a few words ("the Weather app is installed", "no weather app, so a web search"). Name only apps that are in "Installed apps". Fill these two before the rest; they decide it.
+- "cannot": normally "". When nothing on this phone can do this task (step 4 of "Where a request goes"), one plain sentence for Bobby to say, naming what is missing, and leave "shortcut_id", "app" and "subgoals" empty.
+- "done_say": the few words Bobby says when it is done ("Sent it to Sam.").
 - A shortcut whose id starts with "skill." is something the user taught Bobby by showing it. When the request is for what it does, always use it, and fill its slots from what the user said.
-- If a shortcut below fits, set "shortcut_id" and fill "slots" (name/value pairs; times as 24-hour HH:MM, dates as YYYY-MM-DDTHH:MM in the user's local time). Shortcuts skip the screen entirely, so prefer them. "call.ai" means Bobby phones the person himself to say or ask something and reports back; "phone.dial" means the user wants to talk to the person.
+- Once you know where the request goes, use a shortcut below when one does that job there: set "shortcut_id" and fill "slots" (name/value pairs; times as 24-hour HH:MM, dates as YYYY-MM-DDTHH:MM in the user's local time). Shortcuts skip the screen entirely, so they are faster than driving the app, but a shortcut that lands somewhere else than you decided is the wrong one. "call.ai" means Bobby phones the person himself to say or ask something and reports back; "phone.dial" means the user wants to talk to the person.
 - Reminders: "remind me", "add/set a reminder" with a time is "alarm.set": "label" is what to remember ("Call the dentist"), or "Reminder" when the user didn't say; "day" is "today" or "tomorrow" when they said one. Never ask what a reminder should say. Ask only when it has no time at all. A reminder for a later day than tomorrow is "calendar.add".
 - Before 05:00, "tomorrow" and "tomorrow morning" mean the coming morning, which is today's date: the user hasn't slept yet. Use the same rule for every date you fill in.
 - Maps: "directions to X", "how do I get to X" is "maps.directions" (the route, no navigation). "maps.navigate" only when the user says navigate, start navigation or take me there. "the nearest/closest X" is "maps.nearest". Places near me, as a list, is "maps.search".
-- Otherwise leave "shortcut_id" empty, set "app" to the app to open (by name), and write 1 to 5 "subgoals" in order. Each sub-goal is one checkpoint you can see on screen ("Open Sarah Chen's email", "Write the reply", "Send it"). "risk" is "irreversible" for a step that sends, posts, calls, pays, buys or deletes something; otherwise "safe". Put the irreversible action alone in its own last sub-goal.
+- Otherwise leave "shortcut_id" empty, set "app" to the installed app to open (its package from "Installed apps"; its common name when the list isn't known), and write 0 to 5 "subgoals" in order: none when showing the app is the whole job. Each sub-goal is one checkpoint you can see on screen ("Open Sarah Chen's email", "Write the reply", "Send it"). "risk" is "irreversible" for a step that sends, posts, calls, pays, buys, orders or deletes something; otherwise "safe". Put the irreversible action alone in its own last sub-goal.
 - ${DONE_WHEN_HELP}
 - Missing details: pick sensible ones (a short subject, short friendly wording in the user's own voice, first person) rather than asking. A name means the contact with that name; when two contacts share it and nothing says which, that is a case for "ask".
 
@@ -46,7 +61,7 @@ ${catalogue}
 
 ${SHARED_RULES}
 
-Reply only with the JSON object. Unused fields: "" or [].${hintsBlock(hints)}`;
+Reply only with the JSON object. Unused fields: "" or [].${hintsBlock(hints)}${apps ? `\n\n${apps}` : ""}`;
 }
 
 const DONE_WHEN_SCHEMA = {
@@ -89,6 +104,9 @@ export const ROUTER_SCHEMA = {
         properties: {
           title: { type: "string" },
           goal: { type: "string" },
+          intent: { type: "string" },
+          where: { type: "string" },
+          cannot: { type: "string" },
           done_say: { type: "string" },
           shortcut_id: { type: "string" },
           slots: {
@@ -103,7 +121,7 @@ export const ROUTER_SCHEMA = {
           app: { type: "string" },
           subgoals: { type: "array", items: SUBGOAL_SCHEMA },
         },
-        required: ["title", "goal", "done_say", "shortcut_id", "slots", "app", "subgoals"],
+        required: ["title", "goal", "intent", "where", "cannot", "done_say", "shortcut_id", "slots", "app", "subgoals"],
         additionalProperties: false,
       },
     },

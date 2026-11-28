@@ -20,6 +20,12 @@ export type FakeHubOptions = {
   random?: () => number;
   /** The pretend phone behaves like v1 Hands (no open, hash, then_screen, caps). */
   legacy?: boolean;
+  /** Apps the pretend phone doesn't have (keys of its app table: "weather", "uber", "maps"). */
+  without?: string[];
+  /** Like the real Hands today: `apps` gets no answer, so the Mind isn't told what is installed. */
+  noAppList?: boolean;
+  /** Installed apps with no icon in the app drawer (see the pretend phone). */
+  noIcon?: string[];
 };
 
 export type FakeHub = {
@@ -39,7 +45,7 @@ export type FakeHub = {
 export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
   const port = opts.port ?? 8765;
   const log = opts.log ?? ((s: string) => console.log(s));
-  const phone = new Phone({ log, speed: opts.speed, flaky: opts.flaky, random: opts.random, legacy: opts.legacy });
+  const phone = new Phone({ log, speed: opts.speed, flaky: opts.flaky, random: opts.random, legacy: opts.legacy, without: opts.without, noAppList: opts.noAppList, noIcon: opts.noIcon });
   const wire: FakeHub["wire"] = [];
   const watched: any[] = [];
   const conns: Partial<Record<(typeof SINGLE_ROLES)[number], WS>> = {};
@@ -119,6 +125,9 @@ export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
     } else if (m.type === "caps") {
       const c = phone.caps();
       if (c) fromHands({ type: "caps_result", re: m.id, ...c });
+    } else if (m.type === "apps") {
+      const apps = phone.apps();
+      if (apps) fromHands({ type: "apps_result", re: m.id, apps });
     } else if (m.type === "observe") {
       const r = phone.observe(m.on !== false, fromHands);
       if (r) {

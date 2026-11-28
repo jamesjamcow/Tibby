@@ -9,10 +9,12 @@
 import type { HandsAct, SubgoalSpec, TaskPlan } from "./types";
 import { findContact, leadingContact, type Contact } from "./contacts";
 import { APP_LABELS } from "./screen";
+import type { AppInventory } from "./apps";
 
 export type SlotDef = { name: string; required: boolean; desc: string };
 
-export type ShortcutCtx = { contacts: Contact[]; now: Date };
+/** `apps` is what is installed on this phone, when the Mind knows (see apps.ts). */
+export type ShortcutCtx = { contacts: Contact[]; now: Date; apps?: AppInventory };
 
 export type LocalMatch = { id: string; slots: Record<string, string>; confidence: "high" | "low" };
 
@@ -26,6 +28,11 @@ export type Shortcut = {
   match?: (text: string, ctx: ShortcutCtx) => LocalMatch | null;
   /** Builds the task: sub-goals with direct acts and done_when checks. */
   plan: (slots: Record<string, string>, ctx: ShortcutCtx) => TaskPlan | { error: string };
+  /**
+   * A check in code on the router's choice of this shortcut, given what the user actually said.
+   * Returns another shortcut to use instead, or null to go ahead.
+   */
+  instead?: (said: string, slots: Record<string, string>) => { id: string; slots: Record<string, string> } | null;
 };
 
 // ---------- helpers ----------
@@ -624,6 +631,11 @@ const directions: Shortcut = {
   },
 };
 
+/** The user asked to be taken somewhere: the only words that may start turn-by-turn navigation. */
+export const NAVIGATION_WORDS = /\b(?:navigat\w*|take me|drive (?:me )?to|driving to|walk (?:me )?to|get me to|guide me|bring me to|head to)\b/i;
+/** The user asked for the way, which is the route preview. */
+const ROUTE_WORDS = /\b(?:directions?|route|way to|how (?:do|can) (?:i|we) get to)\b/i;
+
 const navigate: Shortcut = {
   id: "maps.navigate",
   intent: 'Start turn-by-turn navigation to a place right away. Only when the user says "navigate", "start navigation" or "take me to"; for "directions" use maps.directions.',
@@ -634,6 +646,14 @@ const navigate: Shortcut = {
     if (!m) return null;
     const place = placeOf(m[1]);
     return place ? { id: "maps.navigate", slots: { place }, confidence: "high" } : null;
+  },
+  // Starting navigation is a bigger step than showing a route or places, so the user has to have
+  // asked for it, whatever the router chose.
+  instead(said, s): { id: string; slots: Record<string, string> } | null {
+    if (NAVIGATION_WORDS.test(said)) return null;
+    const place = s.place ?? "";
+    if (ROUTE_WORDS.test(said)) return { id: "maps.directions", slots: { place } };
+    return { id: "maps.search", slots: { query: place } };
   },
   plan(s) {
     const place = placeOf(s.place ?? "");
@@ -748,11 +768,13 @@ const mapsSearch: Shortcut = {
 
 const search: Shortcut = {
   id: "web.search",
-  intent: "Search the web for something.",
+  intent: "Search the web in the browser. The fallback when no installed app does what the user wants, and what to use when they ask to search, google or look something up online.",
   slots: [{ name: "query", required: true, desc: "search words" }],
   keywords: ["search", "google", "look up"],
   match(text) {
-    const m = /^(?:please\s+)?(?:search(?: the web| google)?(?: for)?|google|look up)\s+(.+)$/i.exec(text);
+    // Only when the user names the web. "Search for X" and "look up X" may belong in an app: the router's call.
+    const m = /^(?:please\s+)?(?:search (?:the web|the internet|online|google)(?: for)?|google|look up online)\s+(.+)$/i.exec(text) ??
+      /^(?:please\s+)?(?:search for|look up)\s+(.+?)\s+(?:online|on the web|on the internet|on google)$/i.exec(text);
     return m ? { id: "web.search", slots: { query: clean(m[1]) }, confidence: "high" } : null;
   },
   plan(s) {
@@ -766,7 +788,9 @@ const search: Shortcut = {
           goal: `Search the web for "${s.query}"`,
           done_when: { text_present: [s.query], describe: "Search results are showing" },
           risk: "safe",
-          direct: [{ do: "open", action: "android.intent.action.WEB_SEARCH", extras: { query: s.query } }],
+          // A link, not WEB_SEARCH: every browser and the Google app answer WEB_SEARCH, so phones with
+          // more than one show Android's app chooser. A link goes straight to the default browser.
+          direct: [{ do: "open", uri: `https://www.google.com/search?q=${enc(s.query)}` }],
           say: `Searching for ${s.query}.`,
         },
       ],
@@ -779,19 +803,25 @@ const search: Shortcut = {
 
 const openApp: Shortcut = {
   id: "app.open",
-  intent: "Open an app by name.",
-  slots: [{ name: "app", required: true, desc: "app name" }],
+  intent: "Open an installed app by name, and nothing more.",
+  slots: [{ name: "app", required: true, desc: "the app's name or package, from the installed apps" }],
   keywords: ["open", "launch", "start", "go to"],
-  match(text) {
+  match(text, ctx) {
     const m = /^(?:please\s+)?(?:open|launch|start|go to|bring up)\s+(?:the\s+|my\s+)?(.+?)(?:\s+app)?$/i.exec(text);
     if (!m) return null;
     const app = clean(m[1]);
+    // An app this phone has is opened at once. One it lacks goes to the router, which may know an
+    // installed app that does the same job. With no list, only well-known names are trusted.
+    const hit = ctx.apps?.find(app);
+    if (hit) return { id: "app.open", slots: { app: hit.label }, confidence: "high" };
+    if (ctx.apps?.complete) return null;
     return KNOWN_APPS.has(app.toLowerCase()) ? { id: "app.open", slots: { app: cap(app) }, confidence: "high" } : null;
   },
-  plan(s) {
+  plan(s, ctx) {
     if (!s.app) return err("no app");
-    const label = KNOWN_APPS.has(s.app.toLowerCase()) ? [...Object.values(APP_LABELS)].find((l) => l.toLowerCase() === s.app.toLowerCase()) ?? cap(s.app) : cap(s.app);
-    const pkg = packageFor(label);
+    const hit = ctx.apps?.find(s.app);
+    const label = hit?.label ?? (KNOWN_APPS.has(s.app.toLowerCase()) ? [...Object.values(APP_LABELS)].find((l) => l.toLowerCase() === s.app.toLowerCase()) ?? cap(s.app) : cap(s.app));
+    const pkg = hit?.pkg ?? packageFor(label);
     return {
       kind: "phone",
       title: `Open ${label}`,
@@ -801,7 +831,7 @@ const openApp: Shortcut = {
           goal: `Open ${label}`,
           done_when: { app: pkg ?? label, describe: `${label} is on screen` },
           risk: "safe",
-          direct: [{ do: "launch", app: label }],
+          direct: [{ do: "launch", app: hit?.pkg ?? label }],
           say: `Opening ${label}.`,
         },
       ],
@@ -881,6 +911,10 @@ export class ShortcutIndex {
     if (!s) return { error: `unknown shortcut ${id}` };
     return s.plan(slots, ctx);
   }
+  /** The router chose `id`: the shortcut's own check on what was said may send it elsewhere. */
+  checked(id: string, slots: Record<string, string>, said: string): { id: string; slots: Record<string, string> } {
+    return this.byId.get(id)?.instead?.(said, slots) ?? { id, slots };
+  }
   /**
    * Local pre-match on a whole utterance. Splits chains ("X, then Y"); returns one plan per part
    * only when every part matched with high confidence and built a plan. Otherwise null: the
@@ -897,7 +931,7 @@ export class ShortcutIndex {
       const plan = this.plan(m.id, m.slots, ctx);
       if ("error" in plan) return null;
       matches.push(m);
-      plans.push(plan);
+      plans.push({ ...plan, said: p });
     }
     return { matches, plans };
   }
