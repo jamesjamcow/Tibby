@@ -150,15 +150,16 @@ const tappable = (s: Msg | null): any[] => (Array.isArray(s?.nodes) ? s!.nodes :
 /**
  * A tap in a sheet or dialog that closed with it: Android drops the click event of a window that
  * is already gone (Maps' "Sort by" sheet). The sheet `a` sat over the
- * page `under`; `after` is that page again. The choice is the one control of the sheet whose words
- * now show on the page and weren't there before ("Relevance" became "Distance").
+ * page `under`; `after` is what showed once it closed (that page again, re-sorted, or where the
+ * choice led). The choice is the one control of the sheet whose words now show and weren't on the
+ * page under it ("Relevance" became "Distance"). Closing it any other way shows nothing new.
  */
 function overlayChoice(a: Msg, under: Msg | null, after: Msg): any | null {
   if (!under) return null;
   const la = labelSet(a);
   const lu = labelSet(under);
   const ls = labelSet(after);
-  if (overlap(la, ls) > 0.5 || overlap(lu, ls) < 0.5) return null;
+  if (overlap(la, ls) > 0.5) return null;
   const old = [...lu];
   const hits = tappable(a).filter((n) => partsOf(n).some((p) => ls.has(p) && !old.some((u) => u.includes(p))));
   return hits.length === 1 ? hits[0] : null;
@@ -283,16 +284,22 @@ export function readDemo(events: Msg[], opts: { launcher?: string; initial?: Msg
     opts.initial ?? null,
     opts.launcher,
   );
+  /** A screen has come since the last action: a scroll before one is the app moving by itself. */
+  let settled = true;
   for (const e of sorted) {
     if (e.kind === "screen") {
       const s = e.screen;
       if (!s || typeof s !== "object" || isOwn(String(s.app ?? ""))) continue;
       if (s.hash) screens.set(String(s.hash), s);
       last = s;
+      settled = true;
       if (acts.length) acts[acts.length - 1].post = s;
       continue;
     }
     if (!["tap", "long_press", "type", "scroll", "key"].includes(String(e.kind))) continue;
+    // A list scrolling as the page a tap opened comes up: the page belongs to the tap.
+    if (e.kind === "scroll" && !settled) continue;
+    if (e.kind !== "scroll") settled = false;
     acts.push({ e, pre: (e.hash && screens.get(String(e.hash))) || last, post: null });
   }
   for (let i = 0; i < acts.length; i++) if (!acts[i].post) acts[i].post = acts[i + 1]?.pre ?? last;
@@ -431,8 +438,10 @@ export function changeBetween(pre: Msg | null, post: Msg | null, typed: string[]
     const k = lc(x.label);
     if (seen.has(k) || before.some((b) => b.includes(k))) continue;
     seen.add(k);
-    const holdsTyped = typed.some((t) => t.length >= 2 && k.includes(lc(t)));
-    if (holdsTyped && x.label.length <= 80) ranked.push({ label: x.label, rank: 0 });
+    const held = typed.find((t) => t.length >= 2 && k.includes(lc(t)));
+    // Holding what was typed, and nothing else that changes from one search to the next (an
+    // address, a distance): "Results for socks", not "Tim Hortons · 247 King St N".
+    if (held && x.label.length <= 80 && !/\d/.test(k.replace(lc(held), ""))) ranked.push({ label: x.label, rank: 0 });
     else if (!looksLive(x.label)) ranked.push({ label: x.label, rank: x.active ? 1 : 2 });
   }
   ranked.sort((a, b) => a.rank - b.rank);
@@ -440,7 +449,9 @@ export function changeBetween(pre: Msg | null, post: Msg | null, typed: string[]
   if (ranked.length) c.text_present = (strong.length ? strong : ranked).slice(0, 2).map((x) => x.label);
   else if (!c.app) {
     const after = screenLabels(post).map((x) => lc(x.label));
-    const gone = screenLabels(pre).find((x) => !looksLive(x.label) && !after.some((l) => l.includes(lc(x.label))));
+    // Gone at the end, and still there on every screen on the way: otherwise it holds halfway.
+    const kept = also.filter((s): s is Msg => !!s).map(labelSet);
+    const gone = screenLabels(pre).find((x) => !looksLive(x.label) && !after.some((l) => l.includes(lc(x.label))) && kept.every((k) => k.has(lc(x.label))));
     if (gone) c.text_absent = [gone.label];
   }
   return c;

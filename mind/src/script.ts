@@ -187,8 +187,8 @@ export async function runScript(
       const dirs = (!step.seek ? ["up"] : step.seek === "any" ? ["up", "down"] : [step.seek]).filter((dir) => canScroll(screen, dir));
       if (!node && !step.optional && !overlayExit(screen) && dirs.length) {
         const most = step.seek ? MAX_SEEK : MAX_LOOK;
-        const shown = new Set(screenWords(screen));
         seek: for (const dir of dirs) {
+          const shown = new Set(screenWords(screen));
           for (let k = 0; k < most; k++) {
             const r = await d.act({ do: "swipe", dir }, { fast: true });
             if (!r.ok) break;

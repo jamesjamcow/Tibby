@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSkill, fallbackMeta, readDemo, screenNews } from "../src/teach";
+import { buildSkill, changeBetween, fallbackMeta, readDemo, screenNews } from "../src/teach";
 import { runScript, type ScriptDeps } from "../src/script";
 import { checkScreen } from "../src/screen";
 import type { Msg, ScriptStep } from "../src/types";
@@ -191,4 +191,39 @@ test("while watching, a screen that changed is the user still at it; one that on
   assert.equal(screenNews(home, scr("x", [{ text: "Launcher" }], "com.sec.android.app.launcher")), true, "another app");
   const ticked = scr("h-tick", [...home.nodes.map(({ n, ...x }: any) => x), { key: "kclock", text: "5:02" }]);
   assert.equal(screenNews(home, ticked), false, "one label changed");
+});
+
+test("asked for another place: the search's check holds on its results, whatever their addresses", () => {
+  const demo = readDemo(frames(false), { initial: home });
+  const meta = { ...fallbackMeta(demo, { name: "find the nearest place" }), slots: [{ name: "place", required: true, desc: "the place", example: "Tim Hortons" }] };
+  const enter = buildSkill(demo, meta, { heard: "" }).parts[0].steps[2];
+  const fill = (x: any) => JSON.parse(JSON.stringify(x).replaceAll("{{place}}", "Starbucks"));
+  const starbucks = results("h-sb", "Relevance", row("k1", "Starbucks · Coffee shop · 10 Regina St", 1100), row("k2", "Starbucks · Coffee shop · 55 Erb St W", 1400));
+  assert.equal(checkScreen(fill(enter.expect), starbucks), null, JSON.stringify(enter.expect));
+});
+
+test("sorting can bring other cards into view: the choice is still read off the chip", () => {
+  const other = results("h-distance", "Distance", row("kfar1", "Tim Hortons · Coffee shop · 1 Weber St", 1100), row("kfar2", "Tim Hortons · Coffee shop · 2 Erb St", 1400));
+  const fr = frames(false).map((f) => (f.screen?.hash === "h-distance" ? { ...f, screen: other } : f));
+  assert.ok(words(readDemo(fr, { initial: home })).includes("tap:Distance"));
+});
+
+test("a list scrolling as the opened page comes up: the page is still the tap's", () => {
+  let seq = 0;
+  const f = (o: any): Msg => ({ type: "observed", seq: ++seq, ...o });
+  const demo = readDemo(
+    [f({ kind: "tap", app: MAPS, hash: "h-distance", node: univ }), f({ kind: "scroll", app: MAPS, hash: "h-distance", dir: "up" }), f({ kind: "screen", screen: place })],
+    { initial: byDistance },
+  );
+  assert.equal(demo.steps.length, 1);
+  assert.equal(demo.steps[0].post?.hash, "h-place");
+});
+
+test("an end check by absence must not already hold on a screen on the way", () => {
+  const start = scr("a", [{ text: "Search here" }, { text: "Explore" }]);
+  const middle = scr("b", [{ text: "Explore" }, { text: "Results" }]);
+  const end = scr("c", [{ text: "Explore" }, { text: "Results" }]);
+  assert.deepEqual(changeBetween(start, end, []).text_present, ["Results"]);
+  const c = changeBetween(start, end, [], [middle]);
+  assert.equal(c.text_absent, undefined, JSON.stringify(c));
 });
