@@ -118,6 +118,39 @@ test("progress: silent is context, when_idle queues, interrupt hushes first; no 
   assert.equal(s.of("say_started").length, 0);
 });
 
+test("a progress line stuck behind a line that never started is dropped once stale, not spoken minutes late", async () => {
+  // Device session 2026-11-28: "Getting directions..." hit a voice error and never started; once
+  // timers ran again, "Directions are up." from a task done 7 minutes earlier was spoken.
+  let t = 1_000;
+  const v = new ToolVoice();
+  const m = new Mouth({ send: () => {}, voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0, now: () => t, sayStartTimeoutMs: 20, lineStaleMs: 15_000 });
+  made.push(m);
+  await m.wake();
+  m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Getting directions.", priority: "when_idle" });
+  m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Directions are up.", priority: "when_idle" });
+  assert.deepEqual(v.spoken, ["Getting directions."], "the second waits for the first");
+  t += 7 * 60_000; // the first never starts speaking
+  await new Promise((r) => setTimeout(r, 40)); // its start timeout gives up on it
+  assert.deepEqual(v.spoken, ["Getting directions."], "the stale line is not spoken");
+  assert.deepEqual(v.context, ["UPDATE: Directions are up."], "but the voice model still knows it");
+  m.onHub({ type: "progress", to: "mouth", task: "t2", text: "Opening Reminders.", priority: "when_idle" });
+  assert.deepEqual(v.spoken, ["Getting directions.", "Opening Reminders."], "a fresh line is spoken at once");
+});
+
+test("a progress line delayed less than lineStaleMs is still spoken", async () => {
+  let t = 1_000;
+  const v = new ToolVoice();
+  const m = new Mouth({ send: () => {}, voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0, now: () => t });
+  made.push(m);
+  await m.wake();
+  v.cb.onModeChange("speaking"); // Bobby is chatting with the user
+  m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Here's the nearest Tim Hortons.", priority: "when_idle" });
+  t += 10_000;
+  v.cb.onModeChange("listening");
+  assert.deepEqual(v.spoken, ["Here's the nearest Tim Hortons."]);
+  assert.deepEqual(v.context, []);
+});
+
 test("barge_in: speech while a task runs (not while confirming), at most every 2 s", async () => {
   const s = await live();
   s.v.cb.onSpeechStarted!();
