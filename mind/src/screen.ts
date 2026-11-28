@@ -20,6 +20,17 @@ export const APP_LABELS: Record<string, string> = {
   "com.google.android.youtube": "YouTube",
   "com.android.vending": "Play Store",
   "com.google.android.googlequicksearchbox": "Google",
+  "com.instagram.android": "Instagram",
+  "com.facebook.orca": "Messenger",
+  "com.facebook.katana": "Facebook",
+  "com.snapchat.android": "Snapchat",
+  "com.discord": "Discord",
+  "org.telegram.messenger": "Telegram",
+  "com.twitter.android": "X",
+  "com.zhiliaoapp.musically": "TikTok",
+  "com.reddit.frontpage": "Reddit",
+  "com.google.android.apps.photos": "Photos",
+  "com.ubercab.eats": "Uber Eats",
 };
 
 export function appLabel(pkg: string | undefined): string {
@@ -76,6 +87,88 @@ export function describeScreen(r: { [k: string]: any }): string {
   const lines = [head, ...shown.map((x) => x.line)];
   if (dropped > 0) lines.push(`… ${dropped} more nodes not shown (plain text first)`);
   return lines.join("\n");
+}
+
+/** Longest single piece of text the router sees (a long message or post is kept whole up to here). */
+const ROUTER_TEXT_MAX = 600;
+/** Router screen budget: lines and characters. Over it, the top lines and the newest (bottom) lines are kept. */
+const ROUTER_LINES_MAX = 220;
+const ROUTER_CHARS_MAX = 14_000;
+const ROUTER_HEAD_KEEP = 12;
+
+/**
+ * Everything the user can read on a screen, for the router: one line per piece of text, top to
+ * bottom (then left to right), with no node numbers or pixels. Text that sits against one edge
+ * is tagged `[left]` or `[right]`, which in a chat tells the other person's messages from the
+ * user's own. A picture's own description is `(image: ...)`, a text field shows what is typed
+ * in it. Status-bar clocks and repeated lines are dropped. On a very long screen the top lines
+ * (who or what the screen is about) and the bottom lines (the newest messages) are kept.
+ */
+export function describeForRouter(r: { [k: string]: any } | null | undefined): string {
+  if (!r) return "(no screen)";
+  if (r.locked) return "(the phone is locked)";
+  const nodes: any[] = Array.isArray(r.nodes) ? r.nodes : [];
+  const width = Array.isArray(r.size) && Number(r.size[0]) > 0 ? Number(r.size[0]) : 0;
+  const height = Array.isArray(r.size) && Number(r.size[1]) > 0 ? Number(r.size[1]) : 0;
+  /** A control, not something to read: a Button class, or a small tappable icon (Compose sends those as plain Views). */
+  const isButton = (nd: any, b: number[], cls: string, label: string) =>
+    !!nd.tap && label.length <= 40 && (/button/i.test(cls) || (width > 0 && height > 0 && b[2] - b[0] <= width * 0.13 && b[3] - b[1] <= height * 0.08));
+  const rows: { top: number; left: number; line: string }[] = [];
+  nodes.forEach((nd, i) => {
+    const b: number[] = Array.isArray(nd.bounds) && nd.bounds.length === 4 ? nd.bounds.map(Number) : [0, i, 0, i];
+    const text = clip(String(nd.text ?? ""), ROUTER_TEXT_MAX);
+    const desc = clip(String(nd.desc ?? ""), ROUTER_TEXT_MAX);
+    const hint = clip(String(nd.hint ?? ""), 80);
+    // The status-bar clock is not something the user is looking at.
+    if (!desc && /^\d{1,2}:\d{2}(?:\s?[ap]m)?$/i.test(text) && b[1] < 100) return;
+    const cls = String(nd.cls ?? "").split(".").pop() ?? "";
+    let line = "";
+    if (nd.edit) {
+      if (nd.password) line = `(text field${hint ? `: ${hint}` : ""}, password)`;
+      else line = text && text !== hint ? `(text field, holds: "${text}")` : `(text field${hint || desc ? `: ${hint || desc}` : ""}, empty)`;
+    } else if (/image/i.test(cls) && !text) {
+      if (!desc) return;
+      line = isButton(nd, b, cls, desc) ? `(button: ${desc})` : `(image: ${desc})`;
+    } else {
+      const label = text || desc;
+      if (!label) return;
+      line = text && desc && desc !== text && !desc.includes(text) ? `${text} (${desc})` : desc.length > text.length && desc.includes(text) ? desc : label;
+      if (isButton(nd, b, cls, label)) line = `(button: ${label})`;
+    }
+    if (width && !nd.edit && !line.startsWith("(button")) {
+      const w = b[2] - b[0];
+      const cx = (b[0] + b[2]) / 2;
+      if (w > 0 && w <= width * 0.8) {
+        if (cx < width * 0.42) line = `[left] ${line}`;
+        else if (cx > width * 0.58) line = `[right] ${line}`;
+      }
+    }
+    if (nd.selected) line += " (selected)";
+    if (nd.checked === true) line += " (on)";
+    rows.push({ top: b[1], left: b[0], line });
+  });
+  // Reading order. Chat lists are often laid out bottom-up in the tree; the screen is not.
+  const order = rows.map((x, i) => ({ ...x, i })).sort((a, b) => a.top - b.top || a.left - b.left || a.i - b.i);
+  const lines: string[] = [];
+  for (const x of order) if (lines[lines.length - 1] !== x.line) lines.push(x.line);
+  const head = `App: ${appLabel(r.app)} (${r.app ?? "?"})`;
+  if (lines.length === 0) return `${head}\n(no readable text on screen: a picture, video, map or game)`;
+  let shown = lines;
+  let dropped = 0;
+  const size = (ls: string[]) => ls.reduce((n, l) => n + l.length + 1, 0);
+  if (lines.length > ROUTER_LINES_MAX || size(lines) > ROUTER_CHARS_MAX) {
+    const top = lines.slice(0, ROUTER_HEAD_KEEP);
+    const tail: string[] = [];
+    let room = ROUTER_CHARS_MAX - size(top);
+    for (let i = lines.length - 1; i >= ROUTER_HEAD_KEEP && tail.length < ROUTER_LINES_MAX - ROUTER_HEAD_KEEP; i--) {
+      room -= lines[i].length + 1;
+      if (room < 0) break;
+      tail.unshift(lines[i]);
+    }
+    dropped = lines.length - top.length - tail.length;
+    shown = [...top, `… ${dropped} lines in between not shown`, ...tail];
+  }
+  return [head, ...shown].join("\n");
 }
 
 /** A short fingerprint of a screen, to notice when an action changed nothing. */

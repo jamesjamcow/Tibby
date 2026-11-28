@@ -35,7 +35,7 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
       json = r(user, body);
       if (json) break;
     }
-    if (!json) json = role === "route" ? route(user, system) : role === "escalate" ? escalate(user, images) : role === "check" ? check(user) : role === "teach" ? teach(user) : exec(user);
+    if (!json) json = role === "route" ? route(user, system) : role === "escalate" ? escalate(user, images) : role === "check" ? check(user) : role === "teach" ? teach(user) : role === "look" ? look(body) : exec(user);
     const text = JSON.stringify(json);
     const out = {
       status: "completed",
@@ -57,9 +57,19 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
   };
 }
 
+// ---------- look ----------
+
+/** The fake phone's screenshot is "FAKEJPEG <where>": the look step "sees" that. */
+function look(body: any): any {
+  const img = (body?.input?.[1]?.content ?? []).find((p: any) => p.type === "input_image");
+  const raw = String(img?.image_url ?? "").replace(/^data:image\/jpeg;base64,/, "");
+  const where = Buffer.from(raw, "base64").toString("utf8").replace(/^FAKEJPEG\s*/, "");
+  return where ? { seen: `The screenshot shows ${where}.`, found: true } : { seen: "", found: false };
+}
+
 // ---------- router ----------
 
-const NONE = { question: "", options: [] as string[], whisper: "", teach: "", say: "", cancel_scope: "", tasks: [] as any[] };
+const NONE = { question: "", options: [] as string[], whisper: "", teach: "", look: "", say: "", cancel_scope: "", tasks: [] as any[] };
 const dw = (o: Partial<{ app: string; text_present: string; text_absent: string; describe: string }>) => ({ app: "", text_present: "", text_absent: "", describe: "", ...o });
 
 export function replyToSarahTask(n: string) {

@@ -197,8 +197,8 @@ test("the router hears what the phone shows now, not an app from an old screen r
     t.hub.phone.reset();
     t.mouth!.request("what's the weather like");
     assert.ok(await until(() => seen.length === 1, 4000), "routed");
-    assert.match(seen[0], /Phone shows: Home screen/);
-    assert.doesNotMatch(seen[0], /Phone shows: Spotify/);
+    assert.match(seen[0], /The screen the user is looking at:\n<<<[^\n]*\nApp: Home screen/);
+    assert.doesNotMatch(seen[0], /App: Spotify/);
   } finally {
     await t.close();
   }
