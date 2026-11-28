@@ -416,7 +416,7 @@ function matchReminder(text: string): LocalMatch | null {
   const rest = m[1];
   const kept: string[] = [];
   // Leading ("for tomorrow at 7:30 to ...") it is the schedule; after other words it is the text.
-  const sched = rest.replace(LABEL_DAY, (x, off: number) => (off === 0 ? x : `\u0000${kept.push(x) - 1}\u0000`));
+  const sched = rest.replace(LABEL_DAY, (x, off: number) => (off === 0 && /^for\s/i.test(x) && !/'s$/i.test(x) ? x : `\u0000${kept.push(x) - 1}\u0000`));
   // "at 7" first: "remind me to pay for 2 tickets at 7" is 7, not 2.
   const at = TIME_AT.exec(sched) ?? TIME_BARE.exec(sched) ?? TIME_FOR.exec(sched);
   // No time, or a day an alarm can't hold: the router asks for the time or uses the calendar.

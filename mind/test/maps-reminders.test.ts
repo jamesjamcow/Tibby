@@ -81,6 +81,7 @@ test("a reminder with a time is a labelled alarm; without a time the router asks
     ["remind me to pay for 2 tickets at 7 pm", { time: "19:00", label: "Pay for 2 tickets", day: "" }],
     ["remind me at 9 pm to pack for tomorrow", { time: "21:00", label: "Pack for tomorrow", day: "" }],
     ["add a reminder for 7 tomorrow", { time: "7:00", label: "Reminder", day: "tomorrow" }],
+    ["remind me about tomorrow's meeting at 7 pm", { time: "19:00", label: "Tomorrow's meeting", day: "" }],
     ["set a reminder for tomorrow at 7:30 am to water the plants", { time: "7:30", label: "Water the plants", day: "tomorrow" }],
   ];
   for (const [said, slots] of cases) {
