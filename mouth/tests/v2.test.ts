@@ -494,3 +494,14 @@ test("echo: judged per utterance; repeating an offered option is an answer", asy
   s.v.cb.onUserTranscript("Waterloo Winter Term Notes");
   assert.equal(s.of("heard").length, 2, "the option the user picked");
 });
+
+test("echo: a clipped echo of a pending question is still echo", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "ask_request", to: "mouth", id: "m9", task: "", question: "Which page should I open? Notes or Groceries?", options: ["Notes", "Groceries"] });
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onAgentResponse("Which page should I open? Notes or Groceries?");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onUserTranscript("which page should I open");
+  assert.equal(s.of("heard").length, 0);
+  assert.equal(s.v.responds, 0);
+});

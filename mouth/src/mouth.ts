@@ -57,7 +57,7 @@ export class Mouth {
   private activeTasks = new Set<string>();
   private pendingConfirm: { id: string; summary: string; task: string } | null = null;
   /** A question from the Mind waiting for the user. `heard` is the raw transcript since it was asked. */
-  private pendingAsk: { id: string; task: string; heard: string } | null = null;
+  private pendingAsk: { id: string; task: string; heard: string; options?: string[] } | null = null;
   private statusCalls = new Map<string, { callId: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
   private lastBargeAt = 0;
@@ -208,7 +208,7 @@ export class Mouth {
         const question = String(msg.question ?? "");
         const options = Array.isArray(msg.options) ? msg.options.map(String) : [];
         if (!question) return;
-        this.pendingAsk = { id: msg.id, task: String(msg.task ?? ""), heard: "" };
+        this.pendingAsk = { id: msg.id, task: String(msg.task ?? ""), heard: "", options: options.map(norm) };
         const numbered = options.map((o, i) => `${i + 1}) ${o}`).join("; ");
         this.session!.sendContextualUpdate(
           `QUESTION id=${msg.id}: ${question}${numbered ? ` Options: ${numbered}.` : ""} When the user replies, call answer with id "${msg.id}", the number of the option they chose (0 if they said something else) and what they said.`,
@@ -344,12 +344,13 @@ export class Mouth {
 
   /** Speech that started while Bobby was audible and is the whole of a recent line, or 4+ of its
    *  words in a row. A short answer that shares words with the question ("go ahead") is not echo,
-   *  and while a question waits only the whole line is: the user may repeat an option. */
+   *  and neither is one of the offered options. */
   private isEcho(t: string): boolean {
     if (!this.speechOverBobby) return false;
     const n = norm(t);
+    if (this.pendingAsk?.options?.includes(n)) return false;
     const now = this.now();
-    const long = n.split(" ").length >= 4 && !this.pendingConfirm && !this.pendingAsk;
+    const long = n.split(" ").length >= 4;
     return n.length > 0 && this.recentSpoken.some((x) => now - x.at < 10_000 && (x.text === n || (long && x.text.includes(n))));
   }
 
