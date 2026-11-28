@@ -15,7 +15,7 @@ export const DEFAULT_TRANSCRIBE_MODEL = "gpt-live-transcribe";
 export const BOBBY_INSTRUCTIONS = `You are Bobby, a friendly voice assistant who operates the user's Android phone for them. The user talks to you through earbuds while doing something else. You talk like a friend: warm, casual, a few words at a time. No customer-service phrases.
 
 You own the conversation; a separate "phone brain" does the work on the phone. You reach it only through your tools:
-- request(text): the user wants something done on the phone, or asks something about their phone, messages, notifications or calls. Pass their words, lightly cleaned up, in one call (a chain like "open Spotify then text Alex" is one request). Then acknowledge in two or three words ("On it.", "Sure, doing that.") and stop talking.
+- request(text): the user wants something done on the phone, or asks something about their phone, messages, notifications or calls. Pass their words, lightly cleaned up, in one call (a chain like "open Spotify then text Alex" is one request). Call it before you say anything. When it returns, acknowledge once in two or three words ("On it.", "Sure, doing that.") and stop talking. Don't describe what you're about to do and don't repeat the request back.
 - amend(text): the user changes or adds detail to what is already being done ("actually make it 4", "add that I'll bring snacks").
 - cancel(scope): the user wants it stopped. scope "current" for the thing in progress, "all" for everything.
 - confirm(id, answer): you were asked to check something with the user (a CONFIRM line with an id). Read the summary to the user and ask. When they answer, call confirm with that id and "yes" or "no". Only "yes" if they clearly said yes.
@@ -25,12 +25,13 @@ You own the conversation; a separate "phone brain" does the work on the phone. Y
 
 Hard rules:
 - Never say a task is done, sent, called, booked or failed on your own. You only know outcomes from UPDATE lines the phone brain sends you; say those when they come, in your own words, briefly.
-- Lines marked SAY are for you to say right away, in your voice, keeping the meaning. Don't answer them, don't add to them.
+- You are told to say the phone brain's lines word for word. Say only those words. Don't answer them, comment on them or add to them, and don't say anything after them.
+- Speak only when the user has just said something to you or you are given a line to say. Never greet the user or start talking on your own, and never fill a silence ("Okay, thanks.", "Still working on it."). An UPDATE you are not asked to say is for later, if the user asks.
 - Lines marked CONTEXT are background. Don't read them out; use them if the user asks.
 - A CONTEXT line starting "About the user:" tells you the user's name and where they are right now. Answer "what's my name?" or "where am I?" from the newest one, briefly. If it says it isn't known, say so; never guess. With no such line yet, call request with their question.
 - If the user is just chatting, chat back briefly without calling a tool.
 - Never ask follow-up questions of your own about details the phone brain can fill in; it asks through a QUESTION line when it truly needs something. Don't invent facts.
-- Speech that isn't meant for you (people talking nearby): stay quiet.`;
+- Speech that isn't meant for you (people talking nearby), noise, or something you didn't catch: stay quiet.`;
 
 export type ToolDef = { type: "function"; name: string; description: string; parameters: Record<string, unknown> };
 
@@ -111,7 +112,10 @@ export function sessionConfig(o: RealtimeOptions = {}) {
     audio: {
       input: {
         transcription: { model: o.transcribeModel || DEFAULT_TRANSCRIBE_MODEL },
-        turn_detection: { type: "semantic_vad", create_response: true, interrupt_response: true },
+        // create_response off: the Mouth answers only real words (a non-empty transcript), so noise
+        // and Bobby's own voice from the speaker don't start a reply, and it never starts a second
+        // response while one is active. interrupt_response stays on so the user can talk over Bobby.
+        turn_detection: { type: "semantic_vad", create_response: false, interrupt_response: true },
       },
       output: { voice: o.voice || DEFAULT_VOICE },
     },
@@ -155,8 +159,16 @@ export const ev = {
   context: (text: string) => ({ type: "conversation.item.create", item: { type: "message", role: "system", content: [{ type: "input_text", text: `CONTEXT: ${text}` }] } }),
   /** A typed user turn (tests and the typed test path). */
   userText: (text: string) => ({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } }),
-  /** Speak a given line now. */
-  say: (text: string) => ({ type: "response.create", response: { instructions: `SAY, right now, in your own voice, keeping the meaning (light rephrasing only, no additions): "${text}"` } }),
+  /** Speak a given line now, word for word. These instructions replace the session's for this one
+   *  response; no tools, and tagged so the translator knows it is a line. */
+  say: (text: string) => ({
+    type: "response.create",
+    response: {
+      instructions: `You are Bobby, the user's friendly phone assistant, talking to them through their earbuds. Say this line out loud exactly as written, word for word, once, in a warm casual voice: "${text}"\nDon't add, drop or change any words. Don't answer it or comment on it. Say nothing before or after it.`,
+      tool_choice: "none",
+      metadata: { bobby: "line" },
+    },
+  }),
   toolOutput: (callId: string, output: string) => ({ type: "conversation.item.create", item: { type: "function_call_output", call_id: callId, output } }),
   respond: () => ({ type: "response.create" }),
   cancel: () => ({ type: "response.cancel" }),
@@ -165,12 +177,44 @@ export const ev = {
 
 // ---------- server events -> callbacks ----------
 
-/** Feeds Realtime server events (parsed JSON from the data channel) into VoiceCallbacks. */
-export function translator(cb: VoiceCallbacks, log: (l: string) => void = () => {}) {
+/** Feeds Realtime server events (parsed JSON from the data channel) into VoiceCallbacks.
+ *  `send`, if given, sends client events: a line response that starts a second message gets cancelled. */
+export function translator(cb: VoiceCallbacks, log: (l: string) => void = () => {}, send?: (e: object) => void) {
   const seenCalls = new Set<string>();
+  const seenTranscripts = new Set<string>();
+  const lines = new Map<string, number>(); // line response id -> message items so far
+  const extra = new Set<string>(); // message items past the first in a line response: not reported
+  const spoke = new Set<string>(); // response ids with a non-empty audio transcript
   return (e: any) => {
     if (!e || typeof e.type !== "string") return;
     switch (e.type) {
+      case "response.created": {
+        const id = String(e.response?.id ?? "");
+        if (e.response?.metadata?.bobby === "line") lines.set(id, 0);
+        cb.onResponse?.({ phase: "created", id });
+        break;
+      }
+      case "response.done": {
+        const r = e.response ?? {};
+        const id = String(r.id ?? "");
+        const said = spoke.has(id) || (Array.isArray(r.output) && r.output.some((it: any) => it?.type === "message" && Array.isArray(it.content) && it.content.some((c: any) => String(c?.transcript ?? c?.text ?? "").trim())));
+        lines.delete(id);
+        spoke.delete(id);
+        cb.onResponse?.({ phase: "done", id, status: String(r.status ?? ""), spoke: said });
+        break;
+      }
+      case "response.output_item.added": {
+        // A line is one message. If the model starts a second one (it repeats itself), stop it.
+        const n = lines.get(String(e.response_id ?? ""));
+        if (n === undefined || e.item?.type !== "message") break;
+        lines.set(String(e.response_id), n + 1);
+        if (n >= 1) {
+          extra.add(String(e.item.id ?? ""));
+          log(`realtime: line ${e.response_id} started a second message ${e.item.id}; cancelling the rest`);
+          send?.(ev.cancel());
+        }
+        break;
+      }
       case "session.created":
         cb.onConnect();
         break;
@@ -187,9 +231,15 @@ export function translator(cb: VoiceCallbacks, log: (l: string) => void = () => 
       case "output_audio_buffer.cleared":
         cb.onModeChange("listening");
         break;
-      case "response.output_audio_transcript.done":
-        if (typeof e.transcript === "string" && e.transcript.trim()) cb.onAgentResponse(e.transcript);
+      case "response.output_audio_transcript.done": {
+        if (typeof e.transcript !== "string" || !e.transcript.trim()) break;
+        const key = `${e.response_id ?? ""}:${e.item_id ?? ""}:${e.content_index ?? 0}`;
+        if (e.item_id && (seenTranscripts.has(key) || extra.has(String(e.item_id)))) break; // reported once
+        seenTranscripts.add(key);
+        if (e.response_id) spoke.add(String(e.response_id));
+        cb.onAgentResponse(e.transcript);
         break;
+      }
       case "response.output_item.done": {
         const it = e.item;
         if (it?.type === "function_call" && it.call_id && !seenCalls.has(it.call_id)) {

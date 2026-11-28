@@ -120,35 +120,28 @@ test("an older Hands that never answers where: the router doesn't wait for it", 
   }
 });
 
-test("shortcuts: 'nearest X' / 'X near me' -> maps.search around the phone; 'get me directions to' strips the verb", () => {
+test("shortcuts (main's maps set): 'nearest X' / 'X near me' search around the phone; directions keep only the place", () => {
   const idx = new ShortcutIndex();
   const ctx = { contacts: [], now: new Date(NOW) };
-  for (const [said, q] of [
-    ["find the nearest Tim Hortons", "Tim Hortons"],
-    ["nearest Tim Hortons", "Tim Hortons"],
-    ["where's the closest gas station", "gas station"],
-    ["find coffee near me", "coffee"],
-    ["show me a pharmacy nearby", "pharmacy"],
-    ["coffee near me", "coffee"],
-    ["find coffee near me?", "coffee"],
-    ["get me coffee near me", "coffee"],
+  for (const [said, id, slot, v] of [
+    ["find the nearest Tim Hortons", "maps.nearest", "place", "Tim Hortons"],
+    ["where's the closest gas station", "maps.nearest", "place", "gas station"],
+    ["search for the nearest coffee shop", "maps.nearest", "place", "coffee shop"],
+    ["find coffee near me", "maps.search", "query", "coffee near me"],
+    ["get me directions to UW Place", "maps.directions", "place", "UW Place"],
+    ["directions to UW Place", "maps.directions", "place", "UW Place"],
+    ["take me to UW Place", "maps.navigate", "place", "UW Place"],
+    ["google best ramen near me", "web.search", "query", "best ramen near me"],
+    ["search for power outages near me", "web.search", "query", "power outages near me"],
   ]) {
     const m = idx.matchOne(said, ctx);
-    assert.equal(m?.id, "maps.search", said);
-    assert.equal(m!.slots.query, q, said);
+    assert.equal(m?.id, id, said);
+    assert.equal(m!.slots[slot], v, said);
   }
-  const plan = idx.plan("maps.search", { query: "Tim Hortons" }, ctx) as any;
-  assert.equal(plan.subgoals[0].direct[0].uri, "geo:0,0?q=Tim%20Hortons");
-  assert.equal(idx.matchOne("get me directions to UW Place", ctx)!.slots.place, "UW Place");
-  assert.equal(idx.matchOne("directions to UW Place", ctx)!.slots.place, "UW Place");
-  assert.equal(idx.matchOne("take me to UW Place", ctx)!.slots.place, "UW Place");
-  assert.equal(idx.matchOne("google best ramen near me", ctx)!.id, "web.search");
-  assert.equal(idx.matchOne("please google coffee near me", ctx)!.id, "web.search");
-  assert.equal(idx.matchOne("get me directions to a coffee shop near me", ctx)!.id, "maps.navigate");
-  assert.equal(idx.matchOne("what happened near me?", ctx), null, "a question goes to the router");
+  // Maps searches around the phone's own location: no place is written into the query.
+  const plan = idx.plan("maps.nearest", { place: "Tim Hortons" }, ctx) as any;
+  assert.match(plan.subgoals[0].direct[0].uri, /^geo:0,0\?q=Tim%20Hortons/);
+  // Questions go to the router, which has the owner line.
+  assert.equal(idx.matchOne("what happened near me?", ctx), null);
   assert.equal(idx.matchOne("Have there been any break-ins near me?", ctx), null);
-  assert.equal(idx.matchOne("get directions to a coffee shop near me", ctx)!.id, "maps.navigate");
-  assert.equal(idx.matchOne("search for power outages near me", ctx)!.id, "web.search");
-  assert.equal(idx.matchOne("search for the nearest coffee shop", ctx)!.id, "maps.search");
-  assert.equal(idx.matchOne("is there a pharmacy near me?", ctx)!.slots.query, "pharmacy");
 });

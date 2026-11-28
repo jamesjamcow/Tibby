@@ -52,6 +52,73 @@ export function parseClock(h: string, m: string | undefined, ampm: string | unde
   return { h: hh, m: mm };
 }
 
+/** Before this hour "tomorrow" means the coming morning, today's date: the user hasn't slept yet. */
+export const NIGHT_ENDS_HOUR = 5;
+
+/** "today", "tomorrow" or "" from what the user said ("tonight" and "this morning" are today). */
+export function dayWord(text: string): "today" | "tomorrow" | "" {
+  if (/\btomorrow\b/i.test(text)) return "tomorrow";
+  if (/\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i.test(text)) return "today";
+  return "";
+}
+
+/** "a.m."/"p.m." from a part of the day the user named, when they gave no am/pm themselves. */
+function dayPart(text: string): string | undefined {
+  if (/\b(?:afternoon|evening|tonight|night)\b/i.test(text)) return "pm";
+  if (/\bmorning\b/i.test(text)) return "am";
+  return undefined;
+}
+
+/** A clock time in what the user said, AM/PM settled by "morning"/"tonight" when they gave none. */
+function clockIn(text: string, h: string, m: string | undefined, ampm: string | undefined) {
+  const t = parseClock(h, m, ampm ?? dayPart(text));
+  // "at 12 tonight" is midnight.
+  if (t && !ampm && t.h === 12 && /\b(?:tonight|night)\b/i.test(text)) t.h = 0;
+  return t;
+}
+
+/** A day other than today or tomorrow ("on Friday", "next week", "December 3rd"): an alarm can't hold it. */
+const OTHER_DAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:next|this) (?:week|month|weekend)\b|\bweekend\b|\bin \d+ (?:days|weeks)\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\b/i;
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const sameDate = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const longDate = (d: Date) => `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+
+/**
+ * When an alarm for h:m rings. Android's SET_ALARM only takes a time, and the Clock rings at its
+ * next h:m. `want` is the day the user asked for: "tomorrow" said before NIGHT_ENDS_HOUR is
+ * today's date (at 4:53, "7:30 tomorrow morning" is in under three hours); null when no day was said.
+ */
+export function alarmDays(now: Date, h: number, m: number, day: string): { ring: Date; want: Date | null } {
+  const at = (d: Date) => {
+    const x = new Date(d);
+    x.setHours(h, m, 0, 0);
+    return x;
+  };
+  const ring = at(now);
+  if (ring.getTime() <= now.getTime()) ring.setDate(ring.getDate() + 1);
+  let want: Date | null = null;
+  if (day === "tomorrow") {
+    want = at(now);
+    if (now.getHours() >= NIGHT_ENDS_HOUR) want.setDate(want.getDate() + 1);
+  } else if (day === "today") want = at(now);
+  return { ring, want };
+}
+
+/** "this morning", "tomorrow", "in the morning" (before dawn)... for what Bobby says. */
+export function whenWords(now: Date, d: Date): string {
+  const h = d.getHours();
+  if (sameDate(now, d)) {
+    if (now.getHours() < NIGHT_ENDS_HOUR && h < 12) return "in the morning";
+    return h < 12 ? "this morning" : h < 18 ? "this afternoon" : "tonight";
+  }
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
+  if (sameDate(next, d)) return h < 12 ? "tomorrow morning" : "tomorrow";
+  return `on ${longDate(d)}`;
+}
+
 const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, "forty-five": 45, sixty: 60 };
 
 export function parseDuration(n: string, unit: string): number | null {
@@ -333,47 +400,106 @@ const dial: Shortcut = {
   },
 };
 
+/** "remind me to X at 7", "add a reminder for 7:30 tomorrow morning", "set a reminder at 9pm: call Mom". */
+const REMIND = /^(?:please\s+)?(?:(?:can you\s+)?(?:add|set|create|make|put in|schedule)\s+(?:me\s+)?an?\s+reminder|remind me|reminder)\b[\s,:]*(.*)$/i;
+const TIME_AT = /\b(?:at|around)\s+(\d{1,2})(?::(\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?/i;
+const TIME_FOR = /^(?:for|by)\s+(\d{1,2})(?::(\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?/i;
+const TIME_BARE = /\b(\d{1,2}):(\d{2})(?!\d)\s*(a\.?m\.?|p\.?m\.?)?|\b(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/i;
+/** "pack for tomorrow" is what to remember, not when. */
+const LABEL_DAY = /\b(?:for|about|before|after|of)\s+(?:tomorrow|today|tonight)(?:'s)?\b/gi;
+const DAY_WORDS = /\b(?:(?:tomorrow|today|tonight|this)\s+)?(?:in the\s+)?(?:morning|afternoon|evening|night)\b|\btomorrow\b|\btoday\b|\btonight\b/gi;
+
+/** A reminder with a clock time is an alarm labelled with what to remember; null when it isn't a reminder. */
+function matchReminder(text: string): LocalMatch | null {
+  const m = REMIND.exec(text);
+  if (!m) return null;
+  const rest = m[1];
+  const kept: string[] = [];
+  // Leading ("for tomorrow at 7:30 to ...") it is the schedule; after other words it is the text.
+  const sched = rest.replace(LABEL_DAY, (x, off: number) => (off === 0 && /^for\s/i.test(x) && !/'s$/i.test(x) ? x : `\u0000${kept.push(x) - 1}\u0000`));
+  // "at 7" first: "remind me to pay for 2 tickets at 7" is 7, not 2.
+  const at = TIME_AT.exec(sched) ?? TIME_BARE.exec(sched) ?? TIME_FOR.exec(sched);
+  // No time, or a day an alarm can't hold: the router asks for the time or uses the calendar.
+  if (!at || OTHER_DAY.test(sched) || /\bin (?:an?|\d+|half an) (?:hour|minute|min)/i.test(sched)) return { id: "alarm.set", slots: {}, confidence: "low" };
+  const t = at[4] ? clockIn(sched, at[4], undefined, at[5]) : clockIn(sched, at[1], at[2], at[3]);
+  if (!t) return { id: "alarm.set", slots: {}, confidence: "low" };
+  const label = clean(
+    (sched.slice(0, at.index) + " " + sched.slice(at.index + at[0].length))
+      .replace(DAY_WORDS, " ")
+      .replace(/\u0000(\d+)\u0000/g, (_x, i) => kept[Number(i)])
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^(?:(?:to|that|about|saying|for|of|at|by)(?:\s+|$))+/i, "")
+      .replace(/(?:^|\s+)(?:to|at|for|on|by)$/i, "")
+      .replace(/^[,:\s]+|[,:\s]+$/g, ""),
+  );
+  return { id: "alarm.set", slots: { time: `${t.h}:${String(t.m).padStart(2, "0")}`, label: label ? cap(label) : "Reminder", day: dayWord(sched.replace(/\u0000\d+\u0000/g, " ")) }, confidence: "high" };
+}
+
 const alarm: Shortcut = {
   id: "alarm.set",
-  intent: "Set an alarm at a clock time.",
+  intent: 'Set an alarm at a clock time today or tomorrow. Every reminder with a time ("remind me to call Mom at 7", "add a reminder for 7:30") is this alarm, labelled with what to remember.',
   slots: [
     { name: "time", required: true, desc: "HH:MM, 24-hour" },
-    { name: "label", required: false, desc: "what it's for" },
+    { name: "label", required: false, desc: 'what it\'s for; for a reminder, what to remember ("Call the dentist"), else "Reminder"' },
+    { name: "day", required: false, desc: '"today" or "tomorrow", only when the user said one' },
   ],
-  keywords: ["alarm", "wake me"],
+  keywords: ["alarm", "wake me", "remind", "reminder"],
   match(text) {
+    const r = matchReminder(text);
+    if (r) return r;
     const m = /\b(?:alarm|wake me(?: up)?)\b.*?\b(?:for|at)\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?/i.exec(text);
     if (!m) return null;
-    const t = parseClock(m[1], m[2], m[3]);
+    const t = clockIn(text, m[1], m[2], m[3]);
     if (!t) return null;
-    const label = /\b(?:called|labell?ed|for (?!\d))\s*(.+)$/i.exec(text.slice(m.index + m[0].length))?.[1] ?? "";
-    return { id: "alarm.set", slots: { time: `${t.h}:${String(t.m).padStart(2, "0")}`, label: clean(label) }, confidence: "high" };
+    const after = text.slice(m.index + m[0].length);
+    const label = /\b(?:called|labell?ed|for (?!\d))\s*(.+)$/i.exec(after)?.[1] ?? "";
+    const day = dayWord(text);
+    return { id: "alarm.set", slots: { time: `${t.h}:${String(t.m).padStart(2, "0")}`, label: clean(label), ...(day ? { day } : {}) }, confidence: OTHER_DAY.test(text) ? "low" : "high" };
   },
-  plan(s) {
+  plan(s, ctx) {
     const m = /^(\d{1,2}):(\d{2})$/.exec((s.time ?? "").trim());
     if (!m) return err("no time");
     const h = Number(m[1]);
     const min = Number(m[2]);
+    if (h > 23 || min > 59) return err("no time");
     const h12 = h % 12 === 0 ? 12 : h % 12;
     const shown = [`${h12}:${m[2]}`, `${String(h).padStart(2, "0")}:${m[2]}`];
+    const label = (s.label ?? "").trim();
+    const day = /^(today|tomorrow)$/i.test((s.day ?? "").trim()) ? s.day.trim().toLowerCase() : "";
     const extras: Record<string, string | number | boolean> = { "android.intent.extra.alarm.HOUR": h, "android.intent.extra.alarm.MINUTES": min };
-    if (s.label) extras["android.intent.extra.alarm.MESSAGE"] = s.label;
+    if (label) extras["android.intent.extra.alarm.MESSAGE"] = label;
+    const { ring, want } = alarmDays(ctx.now, h, min, day);
+    // The Clock rings at the next h:m. Only "tomorrow" said after dawn for a time still to come
+    // today needs the alarm's own date changed; that is done on the screen.
+    const moveTo = want && want.getTime() > ring.getTime() ? want : null;
+    const when = whenWords(ctx.now, moveTo ?? ring);
+    const subgoals: SubgoalSpec[] = [
+      {
+        goal: `Set an alarm for ${s.time}`,
+        done_when: { app: "clock", text_present: shown, describe: `An alarm for ${shown[0]} is on` },
+        risk: "safe",
+        direct: [{ do: "open", action: "android.intent.action.SET_ALARM", extras }],
+        say: `Setting an alarm for ${shown[0]}.`,
+      },
+    ];
+    if (moveTo) {
+      subgoals.push({
+        goal: `Open the ${shown[0]} alarm in Clock and change its date to ${longDate(moveTo)} ("Set date" in the alarm editor, which shows the day as "Tomorrow-..."), then tap Save`,
+        done_when: { describe: `The ${shown[0]} alarm is saved for ${longDate(moveTo)}, not today` },
+        risk: "safe",
+        // The intent can only set a time, so the alarm already exists for today by now.
+        failSay: `The alarm is set for ${shown[0]} today: I couldn't move it to tomorrow, so change its date in Clock or ask me again.`,
+      });
+    }
     return {
       kind: "phone",
       title: `Alarm ${shown[0]}`,
-      goal: `Set an alarm for ${s.time}${s.label ? ` (${s.label})` : ""}`,
-      subgoals: [
-        {
-          goal: `Set an alarm for ${s.time}`,
-          done_when: { app: "clock", text_present: shown, describe: `An alarm for ${shown[0]} is on` },
-          risk: "safe",
-          direct: [{ do: "open", action: "android.intent.action.SET_ALARM", extras }],
-          say: `Setting an alarm for ${shown[0]}.`,
-        },
-      ],
+      goal: `Set an alarm for ${s.time} ${when}${label ? ` (${label})` : ""}`,
+      subgoals,
       shortcut: "alarm.set",
-      doneSay: `Alarm set for ${shown[0]}.`,
-      slots: { time: s.time, label: s.label ?? "" },
+      doneSay: `Alarm set for ${shown[0]} ${when}${label && label !== "Reminder" ? `: ${label}` : ""}.`,
+      slots: { time: s.time, label, day },
     };
   },
 };
@@ -415,13 +541,13 @@ const timer: Shortcut = {
 
 const calendar: Shortcut = {
   id: "calendar.add",
-  intent: "Add an event to the calendar (prefilled new event, then Save).",
+  intent: "Add an event to the calendar (prefilled new event, then Save). Also a reminder for a day after tomorrow.",
   slots: [
     { name: "title", required: true, desc: "event title" },
     { name: "start", required: true, desc: "local start, YYYY-MM-DDTHH:MM" },
     { name: "minutes", required: false, desc: "length in minutes, default 60" },
   ],
-  keywords: ["calendar", "event", "meeting", "schedule", "remind"],
+  keywords: ["calendar", "event", "meeting", "schedule"],
   plan(s) {
     const start = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s.start ?? "") ? new Date(s.start) : null;
     if (!s.title || !start || isNaN(start.getTime())) return err("missing title or start");
@@ -453,76 +579,169 @@ const calendar: Shortcut = {
   },
 };
 
-const navigate: Shortcut = {
-  id: "maps.navigate",
-  intent: "Start navigation (directions) to a place in Maps.",
+const MAPS = "com.google.android.apps.maps";
+/** How long Maps may take to load after an open before the check falls back to the screen. */
+const MAPS_SETTLE_MS = 6000;
+/** "UW Place on Google Maps, please" -> "UW Place". */
+const placeOf = (s: string) => clean(s.replace(/\s+(?:on|in|using|with)\s+(?:google\s+)?maps\b.*$/i, "").replace(/\s+(?:please|for me|from here|now)$/i, ""));
+
+const directions: Shortcut = {
+  id: "maps.directions",
+  intent: 'Show the route to a place in Maps (route preview with travel times; does not start navigation). For "directions to X", "how do I get to X", "show me the way to X".',
   slots: [{ name: "place", required: true, desc: "where to" }],
-  keywords: ["navigate", "directions", "take me", "drive to", "maps"],
+  keywords: ["directions", "route", "way to", "get to", "maps"],
   match(text) {
-    const m = /^(?:please\s+)?(?:navigate|(?:get me |give me |get |show me )?directions|take me|drive me|get me)\s+(?:to\s+)?(.+)$/i.exec(text);
-    return m ? { id: "maps.navigate", slots: { place: clean(m[1]) }, confidence: "high" } : null;
+    const m =
+      /^(?:please\s+)?(?:(?:can you\s+)?(?:get|give|show|find|pull up|bring up)(?:\s+me)?\s+)?(?:the\s+)?(?:directions|a route|the route|the way)\s+(?:to|for)\s+(.+)$/i.exec(text) ??
+      /^(?:please\s+)?how (?:do|can) (?:i|we) get to\s+(.+)$/i.exec(text);
+    if (!m) return null;
+    const place = placeOf(m[1]);
+    return place ? { id: "maps.directions", slots: { place }, confidence: "high" } : null;
   },
   plan(s) {
-    if (!s.place) return err("no place");
+    const place = placeOf(s.place ?? "");
+    if (!place) return err("no place");
     return {
       kind: "phone",
-      title: `Directions to ${s.place}`,
-      goal: `Start navigation to ${s.place}`,
+      title: `Directions to ${place}`,
+      goal: `Show the route to ${place} in Maps, without starting navigation`,
       subgoals: [
         {
-          goal: `Start navigation to ${s.place}`,
-          done_when: { app: "maps", describe: "Maps shows the route" },
+          goal: `Show the route to ${place} in Maps (don't tap Start)`,
+          // The route preview: the travel-mode tabs and the start field. A list of places to pick
+          // from instead (an ambiguous name) isn't the route: the screen takes over from there.
+          done_when: { app: "maps", text_present: ["Your location", "Driving mode", "Transit mode", "Walking mode"], describe: `Maps shows the route to ${place}, with travel times` },
           risk: "safe",
-          direct: [{ do: "open", uri: `google.navigation:q=${enc(s.place)}`, pkg: "com.google.android.apps.maps" }],
-          say: `Getting directions to ${s.place}.`,
+          direct: [{ do: "open", uri: `https://www.google.com/maps/dir/?api=1&destination=${enc(place)}`, pkg: MAPS }],
+          settleMs: MAPS_SETTLE_MS,
+          say: `Getting directions to ${place}.`,
         },
       ],
-      shortcut: "maps.navigate",
-      doneSay: "Directions are up.",
-      slots: { place: s.place },
+      shortcut: "maps.directions",
+      doneSay: `Here's the route to ${place}.`,
+      slots: { place },
     };
   },
 };
 
-const NEAR = String.raw`(?:near me|nearby|near here|around here|close by|close to me)`;
-const NEAREST_RE = new RegExp(String.raw`^(?:(?:find|show|get)(?:\s+me)?\s+|where'?s\s+|where is\s+|look for\s+|search for\s+)?(?:the\s+|a\s+)?(?:nearest|closest)\s+(.+?)(?:\s+${NEAR})?$`, "i");
-const NEAR_ME_RE = new RegExp(String.raw`^(?:(?:find|show|get)(?:\s+me)?\s+|look for\s+|any\s+|is there\s+)?(?:a\s+|an\s+|some\s+)?(.+?)\s+${NEAR}$`, "i");
-
-/** Places near the user: Maps searches around the phone's own location (geo:0,0). */
-const nearby: Shortcut = {
-  id: "maps.search",
-  intent: 'Find places near the user in Maps ("the nearest Tim Hortons", "coffee near me"). Not for directions.',
-  slots: [{ name: "query", required: true, desc: "what to find, e.g. Tim Hortons" }],
-  keywords: ["nearest", "closest", "near me", "nearby", "around here"],
+const navigate: Shortcut = {
+  id: "maps.navigate",
+  intent: 'Start turn-by-turn navigation to a place right away. Only when the user says "navigate", "start navigation" or "take me to"; for "directions" use maps.directions.',
+  slots: [{ name: "place", required: true, desc: "where to" }],
+  keywords: ["navigate", "navigation", "take me", "drive me"],
   match(text) {
-    const t = text.trim().replace(/[?.!\s]+$/, "").replace(/^please\s+/i, "");
-    // Web searches and directions keep their own shortcuts; questions ("what happened near me?") go to the router.
-    if (/^(?:google|look up|search (?:the web|google)|navigate|directions|(?:get|give|show)(?: me)? directions|take me|drive)\b/i.test(t)) return null;
-    if (/^(?:what|who|why|how|when|which|did|does|do|was|were|are|have|has|had|can|could|should|would|will|tell me)\b|^is\b(?! there\b)/i.test(t)) return null;
-    // "search for X near me" stays a web search; "search for the nearest X" is a place.
-    const m = NEAREST_RE.exec(t) ?? (/^search\b/i.test(t) ? null : NEAR_ME_RE.exec(t));
-    const q = m ? clean(m[1]).replace(/^(?:the|a|an|some)\s+/i, "") : "";
-    return q ? { id: "maps.search", slots: { query: q }, confidence: "high" } : null;
+    const m = /^(?:please\s+)?(?:navigate(?:\s+me)?|start (?:the\s+)?navigation|start navigating|take me|drive me)\s+to\s+(.+)$/i.exec(text);
+    if (!m) return null;
+    const place = placeOf(m[1]);
+    return place ? { id: "maps.navigate", slots: { place }, confidence: "high" } : null;
   },
   plan(s) {
-    if (!s.query) return err("no query");
+    const place = placeOf(s.place ?? "");
+    if (!place) return err("no place");
     return {
       kind: "phone",
-      title: `Find ${s.query} nearby`,
-      goal: `Show ${s.query} near the user in Maps`,
+      title: `Navigate to ${place}`,
+      goal: `Start navigation to ${place}`,
       subgoals: [
         {
-          goal: `Show ${s.query} near the user in Maps`,
-          done_when: { app: "maps", describe: `Maps shows ${s.query} nearby` },
+          goal: `Start navigation to ${place}`,
+          done_when: { app: "maps", describe: "Maps is navigating" },
           risk: "safe",
-          // 0,0 tells Maps to search around the phone's current location.
-          direct: [{ do: "open", uri: `geo:0,0?q=${enc(s.query)}`, pkg: "com.google.android.apps.maps" }],
-          say: `Looking for ${s.query} near you.`,
+          direct: [{ do: "open", uri: `google.navigation:q=${enc(place)}`, pkg: MAPS }],
+          say: `Starting navigation to ${place}.`,
+        },
+      ],
+      shortcut: "maps.navigate",
+      doneSay: "You're navigating.",
+      slots: { place },
+    };
+  },
+};
+
+/** "Tim Hortons near me" -> "Tim Hortons": the search adds "near me" itself. */
+const placeKind = (s: string) => placeOf(s.replace(/\s+(?:near(?:est to)? me|nearby|close by|around here|close to me|near here)$/i, "")).replace(/^(?:a|an|the|some)\s+/i, "");
+
+const nearest: Shortcut = {
+  id: "maps.nearest",
+  intent: 'Find the nearest place of a kind or chain ("the nearest Tim Hortons", "closest gas station") and open it in Maps.',
+  slots: [{ name: "place", required: true, desc: 'what to find, without "near me" ("Tim Hortons", "gas station")' }],
+  keywords: ["nearest", "closest"],
+  match(text) {
+    const m = /^(?:please\s+)?(?:(?:can you\s+)?(?:find|show|get|look for|search for|pull up)(?:\s+me)?\s+|where(?:'s| is)\s+|what(?:'s| is)\s+)?(?:the|a|my)?\s*(?:nearest|closest)\s+(.+)$/i.exec(text);
+    if (!m) return null;
+    const place = placeKind(m[1]);
+    return place ? { id: "maps.nearest", slots: { place }, confidence: "high" } : null;
+  },
+  plan(s) {
+    const place = placeKind(s.place ?? "");
+    if (!place) return err("no place");
+    return {
+      kind: "phone",
+      title: `Nearest ${place}`,
+      goal: `Find the nearest ${place} in Maps and open it`,
+      subgoals: [
+        {
+          goal: `Search Maps for ${place} near me`,
+          done_when: { app: "maps", text_present: [place], describe: `Maps shows search results for ${place}` },
+          risk: "safe",
+          direct: [{ do: "open", uri: `geo:0,0?q=${enc(`${place} near me`)}`, pkg: MAPS }],
+          settleMs: MAPS_SETTLE_MS,
+          say: `Looking for ${place} near you.`,
+        },
+        {
+          goal:
+            `In the results, open the nearest ${place}: sort by distance if Maps offers it (a "Sort by" or "Relevance" chip, then "Distance"), ` +
+            `otherwise compare the distances on the rows; skip results marked "Sponsored" or "Ad" and places that aren't ${place}; then tap that place's name`,
+          // Only the model can tell a place's own page from the results list (both show its name
+          // and a Directions button), so this check has no code part.
+          done_when: { describe: `The page of one ${place} place is open (its name, address or distance, and Directions), not the results list, and it is the nearest non-sponsored ${place} in the results` },
+          risk: "safe",
+          // Which row is nearest depends on where the user is: a replayed tap would reopen last time's.
+          noRecipe: true,
+        },
+      ],
+      shortcut: "maps.nearest",
+      doneSay: `Here's the nearest ${place}.`,
+      slots: { place },
+    };
+  },
+};
+
+const mapsSearch: Shortcut = {
+  id: "maps.search",
+  intent: 'Search Maps for places and show the results list ("coffee near me", "find pizza places nearby", "search Maps for hardware stores").',
+  slots: [{ name: "query", required: true, desc: "what to search for" }],
+  keywords: ["near me", "nearby", "maps"],
+  match(text) {
+    const m =
+      /^(?:please\s+)?(?:search|look up|find|look for)\s+(?:google\s+)?maps\s+for\s+(.+)$/i.exec(text) ??
+      /^(?:please\s+)?(?:search(?: for)?|look up|find|look for|show me)\s+(.+?)\s+(?:on|in)\s+(?:google\s+)?maps$/i.exec(text) ??
+      /^(?:please\s+)?(?:(?:find|show|get)(?:\s+me)?|look for|are there(?: any)?)\s+(.+?\s+(?:near me|nearby|around here|close by))$/i.exec(text);
+    if (!m) return null;
+    const query = clean(m[1]).replace(/^(?:a|an|the|some)\s+/i, "");
+    return query ? { id: "maps.search", slots: { query }, confidence: "high" } : null;
+  },
+  plan(s) {
+    const query = clean(s.query ?? "");
+    if (!query) return err("no query");
+    const shown = placeKind(query) || query;
+    return {
+      kind: "phone",
+      title: `Maps: ${shown}`,
+      goal: `Search Maps for ${query}`,
+      subgoals: [
+        {
+          goal: `Search Maps for ${query}`,
+          done_when: { app: "maps", text_present: [shown], describe: `Maps shows search results for ${query}` },
+          risk: "safe",
+          direct: [{ do: "open", uri: `geo:0,0?q=${enc(query)}`, pkg: MAPS }],
+          settleMs: MAPS_SETTLE_MS,
+          say: `Searching Maps for ${shown}.`,
         },
       ],
       shortcut: "maps.search",
-      doneSay: `Maps is showing ${s.query} near you.`,
-      slots: { query: s.query },
+      doneSay: `Here are the results for ${shown}.`,
+      slots: { query },
     };
   },
 };
@@ -627,7 +846,7 @@ const settings: Shortcut = {
   },
 };
 
-export const SHORTCUTS: Shortcut[] = [email, sms, callAi, dial, alarm, timer, calendar, nearby, navigate, search, settings, openApp];
+export const SHORTCUTS: Shortcut[] = [email, sms, callAi, dial, alarm, timer, calendar, directions, navigate, nearest, mapsSearch, search, settings, openApp];
 
 // ---------- the index ----------
 
