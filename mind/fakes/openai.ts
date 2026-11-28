@@ -4,7 +4,7 @@
 // Optional per-role latency simulates the network for `npm run story -- --sim`.
 // Tests can override any role with `override(role, (user, body) => json | null)`.
 
-export type FakeCall = { role: string; model: string; user: string; images: number; at: number; ms: number };
+export type FakeCall = { role: string; model: string; user: string; system: string; images: number; at: number; ms: number };
 
 type Rule = (user: string, body: any) => any | null;
 
@@ -28,13 +28,13 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
     const images = userParts.filter((p) => p.type === "input_image").length;
     const ms = opts.latency?.[role] ?? 0;
     if (ms) await sleep(ms);
-    calls.push({ role, model: String(body.model), user, images, at: Date.now(), ms });
+    const system = String(body?.input?.[0]?.content?.[0]?.text ?? "");
+    calls.push({ role, model: String(body.model), user, system, images, at: Date.now(), ms });
     let json: any = null;
     for (const r of overrides[role] ?? []) {
       json = r(user, body);
       if (json) break;
     }
-    const system = String(body?.input?.[0]?.content?.[0]?.text ?? "");
     if (!json) json = role === "route" ? route(user, system) : role === "escalate" ? escalate(user, images) : role === "check" ? check(user) : role === "teach" ? teach(user) : exec(user);
     const text = JSON.stringify(json);
     const out = {
@@ -86,6 +86,56 @@ function taughtSkills(system: string): { id: string; words: string[]; slots: str
     words: m[2].toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).filter((w) => w.length > 3 && !["taught", "user", "this", "that", "with"].includes(w)),
     slots: m[3].split(";").map((s) => s.trim().split(/[?\s]/)[0]).filter(Boolean),
   }));
+}
+
+/** What the router was told this phone has: the "- Label (package)" lines under "# Installed apps". */
+function installedApps(system: string): { apps: { label: string; pkg: string }[]; complete: boolean } {
+  const block = system.split("# Installed apps")[1] ?? "";
+  return {
+    apps: [...block.matchAll(/^- (.+) \(([\w.]+)\)$/gm)].map((m) => ({ label: m[1], pkg: m[2] })),
+    complete: /An app that is not in this list is not installed/.test(block),
+  };
+}
+
+const appTask = (title: string, intent: string, app: string, where: string, subgoals: any[] = [], done_say = "") => ({ title, goal: intent, intent, where, done_say, shortcut_id: "", slots: [], app, subgoals });
+const shortcutTask = (title: string, intent: string, id: string, slots: Record<string, string>, where: string, done_say = "") => ({ title, goal: intent, intent, where, done_say, shortcut_id: id, slots: Object.entries(slots).map(([name, value]) => ({ name, value })), app: "", subgoals: [] });
+
+/**
+ * A stand-in for the model's judgement of where a request goes: an installed app made for it,
+ * else a web search, else a plain "this phone has no such app". It reads the same list the real
+ * router is given, and the "not on this phone" line of a second decision.
+ */
+function whereItGoes(h: string, user: string, system: string): any | null {
+  const { apps, complete } = installedApps(system);
+  const gone = (/, but (.+?) (?:is|are) not on this phone/.exec(user)?.[1] ?? "").split(" and ").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const pick = (re: RegExp) => apps.find((a) => re.test(a.label) && !gone.includes(a.label.toLowerCase()));
+  /** With no list, the model names the usual app once; told it is missing, it moves on. */
+  const guess = (name: string) => (!complete && !gone.includes(name.toLowerCase()) ? name : null);
+  const tasks = (t: any) => ({ ...NONE, route: "tasks", say: "On it.", tasks: [t] });
+
+  if (/\bweather\b/.test(h)) {
+    const app = pick(/weather/i)?.pkg ?? guess("Weather");
+    if (app) return tasks(appTask("Show the weather", "see today's weather", app, "a weather app is installed", [], "Here's the weather."));
+    return tasks(shortcutTask("Search the weather", "see today's weather", "web.search", { query: "weather today" }, "no weather app, so a web search", "Here's today's weather."));
+  }
+  if (/\b(food|hungry|something to eat)\b/.test(h)) {
+    const app = pick(/uber eats|doordash|skip/i) ?? pick(/^uber$/i);
+    if (app) {
+      const food = { goal: "Open the food ordering section", done_when: dw({ text_present: "Restaurants near you", describe: "Restaurants to order from are listed" }), risk: "safe" };
+      return tasks(appTask("Order some food", "get food delivered", app.pkg, `${app.label} is installed and delivers food`, [food], "Here are places to order from."));
+    }
+    return tasks(shortcutTask("Find food delivery", "get food delivered", "web.search", { query: "food delivery near me" }, "no food app, so a web search"));
+  }
+  if (/\brecord/.test(h)) {
+    const app = pick(/recorder/i)?.pkg ?? guess("Voice Recorder");
+    if (app) return tasks(appTask("Record the conversation", "record audio", app, "the recorder app"));
+    return { ...NONE, route: "chat", whisper: "There's no voice recorder app on this phone." };
+  }
+  if (/\b(near me|nearby)\b/.test(h)) {
+    const query = h.replace(/^(?:find|show me|where(?:'s| is| are))\s+/, "").replace(/[.?!]+$/, "");
+    return tasks(shortcutTask("Find places nearby", "find places nearby", "maps.search", { query }, "places belong in the maps app"));
+  }
+  return null;
 }
 
 function route(user: string, system = ""): any {
@@ -144,6 +194,8 @@ function route(user: string, system = ""): any {
     const name = email[1][0].toUpperCase() + email[1].slice(1);
     return { ...NONE, route: "tasks", tasks: [{ title: `Email ${name}`, goal: email[2], done_say: `Sent it to ${name}.`, shortcut_id: "email.send", slots: [{ name: "to", value: name }, { name: "body", value: email[2] }, { name: "subject", value: "" }], app: "", subgoals: [] }] };
   }
+  const where = whereItGoes(h, user, system);
+  if (where) return where;
   const open = /^open (?:the )?(\w+)/.exec(h);
   if (open) {
     const app = open[1][0].toUpperCase() + open[1].slice(1);
@@ -274,6 +326,10 @@ function exec(user: string): any {
     const name = /Put (\w+)/.exec(goal)![1];
     const to = find(/hint="To"|^"To"/);
     if (to) return actReply([action({ do: "type", n: to.n, text: name, expect: { text_present: name } })], `Adding ${name}.`);
+  }
+  if (/food ordering section/i.test(goal)) {
+    const food = find(/^"Food"/);
+    if (food) return actReply([action({ n: food.n, expect: { text_present: "Restaurants near you" } })], "Opening food.");
   }
   const open = /^Open (\w+)$/.exec(goal);
   if (open) return actReply([action({ do: "launch", app: open[1], expect: { app: open[1] } })], `Opening ${open[1]}.`);

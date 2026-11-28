@@ -91,3 +91,17 @@ test("a 429 or 500 is retried once; a 401 is not", async () => {
   assert.match(r.error!, /401/);
   assert.equal(g.seen.length, 1);
 });
+
+test("a valid reply followed by stray tokens is still the reply; a broken one is asked for again", async () => {
+  // What the real router once sent: the whole answer, then junk and a second object.
+  const junk = `{"route":"chat","whisper":"a } in \\"text\\" is fine"}çylyk ⟂ {"route":"tasks"}`;
+  const f = fakeFetch([() => ({ body: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: junk }] }] } })]);
+  const model = makeModel({ apiKey: "k", log: () => {}, fetch: f.fn });
+  assert.deepEqual((await model({ purpose: "route", system: "S", user: "U", schema: SCHEMA })).json, { route: "chat", whisper: 'a } in "text" is fine' });
+  assert.equal(f.seen.length, 1, "no second call needed");
+  // Nothing usable: one retry, then the good answer.
+  const g = fakeFetch([() => ({ body: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: `{"route":"ta` }] }] } }), () => ok({ a: "second try" })]);
+  const m2 = makeModel({ apiKey: "k", log: () => {}, fetch: g.fn });
+  assert.deepEqual((await m2({ purpose: "route", system: "S", user: "U", schema: SCHEMA })).json, { a: "second try" });
+  assert.equal(g.seen.length, 2);
+});

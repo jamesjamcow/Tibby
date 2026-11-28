@@ -13,6 +13,7 @@ export { makeModel, modelOptionsFromEnv, DEFAULT_MODELS, DEFAULT_EFFORTS } from 
 export { describeScreen, describeCompact } from "./screen";
 export { InMemoryStore, type KeyValueStore } from "./memory";
 export { ShortcutIndex } from "./shortcuts";
+export { AppInventory, parseApps, type AppInfo } from "./apps";
 export { teachIntent, teachEnd, type Skill, type TeachMode } from "./teach";
 
 /** `ws://127.0.0.1:8765` + role and token, unless hubUrl already names the role. */
@@ -81,6 +82,7 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
     askMax: askMax(env.MIND_ASK_MAX, log),
     storage: config.storage,
     teachMode: teachMode(env.MIND_TEACH_MODE, log),
+    apps: env.MIND_APPS,
   });
   hub.start();
   log(

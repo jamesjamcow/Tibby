@@ -1,5 +1,11 @@
 # Merging bobby-mind into the final app
 
+## App or search, 2026-11-28: what changed for the app
+
+- **Nothing to change in `app/`.** One new optional setting, `MIND_APPS` (not a secret), reaches the Mind through `config.env` like the others: `cd mind && npm run apps` writes it to the root `.env` from a phone on USB, and `app/tools/push-config.mjs` sends it. It is about 2.6 KB for 72 apps, so the push takes a few deep links instead of one. Not yet tried on a phone.
+- **Hands:** the Mind now sends `{"type":"apps","to":"hands","id"}` when Hands appears. Today's Hands ignores it. When Hands answers (`PROTOCOL-V2.md`, "Installed apps"), `MIND_APPS` is no longer needed.
+- **Web search** is now `open` with an `https://www.google.com/search?q=` link instead of `WEB_SEARCH`. `https` is already in the Hands manifest's `<queries>`.
+
 ## v2 (OpenAI), 2026-11-24: what changed for the app
 
 - **No runtime dependency at all.** `@anthropic-ai/sdk` is gone; `src/model.ts` calls the OpenAI Responses API with the global `fetch`. The React Refresh shim in `app/index.ts` and the `@anthropic-ai/sdk` entries in `app/package.json` / `app/tsconfig.json` are no longer needed (harmless; remove when convenient).

@@ -18,6 +18,8 @@
     "story:sim": "tsx scripts/story.ts --sim",
     "teach:phone": "tsx scripts/teach-phone.ts",
     "teach:bench": "tsx scripts/teach-bench.ts",
+    "apps": "tsx scripts/apps.ts",
+    "route:eval": "tsx scripts/route-eval.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check": "bash check.sh"

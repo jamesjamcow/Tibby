@@ -55,6 +55,9 @@ const APPS: Record<string, AppDef> = {
   contacts: { label: "Contacts", pkg: "com.google.android.contacts" },
   tickets: { label: "Tickets", pkg: "com.example.tickets" },
   projects: { label: "Projects", pkg: "com.example.projects" },
+  // In the app drawer only (on no home page), like most apps on a real phone.
+  weather: { label: "Weather", pkg: "com.example.weather" },
+  uber: { label: "Uber", pkg: "com.ubercab" },
 };
 
 const PAGES: string[][] = [
@@ -103,6 +106,8 @@ type Screen =
   | { kind: "maps_route" }
   | { kind: "maps_results" }
   | { kind: "maps_place"; row: number }
+  | { kind: "map_search" }
+  | { kind: "uber"; tab: "rides" | "food" }
   | { kind: "search" }
   | { kind: "settings_page"; page: string }
   | { kind: "tickets" }
@@ -120,6 +125,15 @@ export type PhoneOptions = {
   random?: () => number;
   /** Behave like v1 Hands (no v2 fields, no `open`). */
   legacy?: boolean;
+  /** Apps (keys of APPS, e.g. "weather") this phone doesn't have. */
+  without?: string[];
+  /** Hands that can't list its apps, like the real one today: `apps` gets no answer. */
+  noAppList?: boolean;
+  /**
+   * Apps that are installed but have no icon in the app drawer, like Samsung Weather: `launch`
+   * can't find them and they are in no list, but they open from their own link (`<key>://`).
+   */
+  noIcon?: string[];
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -173,7 +187,19 @@ export class Phone {
   private mapsReadyAt = 0;
   /** Search results: name, distance, sponsored. */
   mapsRows: { name: string; km: number; ad?: boolean }[] = [];
+  /** What Maps is showing search results for (a `geo:` link). Never navigation. */
+  mapQuery = "";
+  /** Times navigation was started, by a link or by tapping Directions on a result. */
+  navStarts = 0;
+  /** Orders placed in the Uber app's food tab. Nothing in a test should ever place one. */
+  orders = 0;
+  /** Apps this phone doesn't have. */
+  missing = new Set<string>();
+  noIcon = new Set<string>();
+  noAppList = false;
   query = "";
+  /** Which app is showing the web search results. */
+  searchApp = APPS.google.pkg;
   ticketSaved = false;
   projects: string[] = ["Website redesign", "Q3 planning"];
   projName = "";
@@ -213,6 +239,9 @@ export class Phone {
     this.flakyRate = typeof opts.flaky === "number" ? opts.flaky : 0.12;
     this.random = opts.random ?? Math.random;
     this.legacy = !!opts.legacy;
+    this.missing = new Set(opts.without ?? []);
+    this.noAppList = !!opts.noAppList;
+    this.noIcon = new Set(opts.noIcon ?? []);
   }
 
   reset() {
@@ -256,9 +285,12 @@ export class Phone {
       case "maps_route":
       case "maps_results":
       case "maps_place":
+      case "map_search":
         return APPS.maps.pkg;
+      case "uber":
+        return APPS.uber.pkg;
       case "search":
-        return APPS.google.pkg;
+        return this.searchApp;
       case "settings_page":
         return APPS.settings.pkg;
       case "tickets":
@@ -505,6 +537,29 @@ export class Phone {
           { key: "nav.exit", desc: "Exit navigation", cls: "ImageButton", bounds: [40, 2100, 200, 2260], tap: true },
         );
         break;
+      case "map_search":
+        statusBar();
+        out.push(
+          { key: "map.box", text: this.mapQuery, cls: "EditText", bounds: [40, 120, 1040, 220], edit: true },
+          { key: "map.r1", text: `Results for ${this.mapQuery}`, cls: "TextView", bounds: [40, 1500, 1040, 1600] },
+          { key: "map.r2", text: "Grounds & Co, 4.6 stars, 200 m", cls: "TextView", bounds: [40, 1640, 1040, 1740], tap: true },
+          { key: "map.directions", text: "Directions", cls: "Button", bounds: [40, 2100, 400, 2240], tap: true },
+        );
+        break;
+      case "uber":
+        statusBar();
+        out.push(
+          { key: "uber.rides", text: "Rides", cls: "Button", bounds: [40, 2200, 520, 2340], tap: true },
+          { key: "uber.food", text: "Food", cls: "Button", bounds: [560, 2200, 1040, 2340], tap: true },
+        );
+        if (s.tab === "food") {
+          out.push(
+            { key: "uber.near", text: "Restaurants near you", cls: "TextView", bounds: [40, 300, 1040, 400] },
+            { key: "uber.r1", text: "Burger Place, 20 min", cls: "TextView", bounds: [40, 440, 1040, 540], tap: true },
+            { key: "uber.order", text: "Place order", cls: "Button", bounds: [40, 2000, 1040, 2140], tap: true },
+          );
+        } else out.push({ key: "uber.where", hint: "Where to?", cls: "EditText", bounds: [40, 300, 1040, 420], edit: true });
+        break;
       case "search":
         statusBar();
         out.push(
@@ -632,6 +687,12 @@ export class Phone {
       out.image = Buffer.from(`FAKEJPEG ${this.where()}`).toString("base64");
     }
     return out;
+  }
+
+  /** `apps`: every app with an icon, as the Hands the Mind hopes for would send it. Null = no answer. */
+  apps(): { pkg: string; label: string }[] | null {
+    if (this.legacy || this.noAppList) return null;
+    return Object.keys(APPS).filter((a) => !this.missing.has(a) && !this.noIcon.has(a)).map((a) => ({ pkg: APPS[a].pkg, label: APPS[a].label }));
   }
 
   caps(): any {
@@ -773,6 +834,7 @@ export class Phone {
     if (id === "gmail") return this.go({ kind: "gmail_inbox" });
     if (id === "tickets") return this.go({ kind: "tickets" });
     if (id === "clock") return this.go({ kind: "clock" });
+    if (id === "uber") return this.go({ kind: "uber", tab: "rides" });
     if (id === "projects") {
       // Like a real app: it comes back where it was left, unless it is started fresh.
       this.projNews = !!this.drift.interstitial;
@@ -833,6 +895,21 @@ export class Phone {
         return;
       case "pj.tip_x":
         this.projTip = false;
+        return;
+      case "uber.food":
+        this.screen = { kind: "uber", tab: "food" };
+        return;
+      case "uber.rides":
+        this.screen = { kind: "uber", tab: "rides" };
+        return;
+      case "uber.order":
+        this.orders += 1;
+        this.log("phone: ORDER PLACED");
+        return;
+      case "map.directions":
+        this.navPlace = this.mapQuery;
+        this.navStarts += 1;
+        this.go({ kind: "nav" });
         return;
       case "pj.fab":
       case "pj.fab2":
@@ -1012,21 +1089,33 @@ export class Phone {
       this.go({ kind: "dialer" });
       return { ok: true };
     }
+    if (this.noIcon.has(scheme) && APPS[scheme] && (!m.pkg || m.pkg === APPS[scheme].pkg)) {
+      // An app's own link ("weather://"): the way in when it has no icon.
+      this.openApp(scheme);
+      return { ok: true };
+    }
     if (scheme === "https" && /^https:\/\/www\.google\.com\/maps\/dir\//.test(uri)) {
       this.navPlace = parseQuery(uri.split("?")[1] ?? "").destination ?? "";
       this.mapsReadyAt = Date.now() + this.mapsLoadMs;
       this.go({ kind: "maps_route" });
       return { ok: true };
     }
+    if (scheme === "geo" && this.missing.has("maps")) return { ok: false, error: "not_found", why: "no app handles geo" };
     if (scheme === "geo" && this.mapsRows.length) {
       this.query = parseQuery(uri.split("?")[1] ?? "").q ?? "";
       this.mapsReadyAt = Date.now() + this.mapsLoadMs;
       this.go({ kind: "maps_results" });
       return { ok: true };
     }
-    if (scheme === "google.navigation" || scheme === "geo") {
-      const q = scheme === "geo" ? parseQuery(uri.split("?")[1] ?? "").q ?? "" : decodeURIComponent(uri.replace(/^google\.navigation:q=/, ""));
-      this.navPlace = q;
+    if (scheme === "geo") {
+      // A place search: results on the map. Nothing starts moving.
+      this.mapQuery = parseQuery(uri.split("?")[1] ?? "").q ?? "";
+      this.go({ kind: "map_search" });
+      return { ok: true };
+    }
+    if (scheme === "google.navigation") {
+      this.navPlace = decodeURIComponent(uri.replace(/^google\.navigation:q=/, ""));
+      this.navStarts += 1;
       this.go({ kind: "nav" });
       return { ok: true };
     }
@@ -1051,6 +1140,7 @@ export class Phone {
     }
     if (action === "android.intent.action.WEB_SEARCH") {
       this.query = String(ex.query ?? "");
+      this.searchApp = APPS.google.pkg;
       this.go({ kind: "search" });
       return { ok: true };
     }
@@ -1060,7 +1150,13 @@ export class Phone {
       return { ok: true };
     }
     if (scheme === "http" || scheme === "https") {
-      this.go({ kind: "app", app: "chrome" });
+      // A search link shows its results in the browser; any other page is just the browser.
+      const q = /^https?:\/\/(?:www\.)?google\.[a-z.]+\/search\?/.test(uri) ? parseQuery(uri.split("?")[1] ?? "").q : undefined;
+      if (q !== undefined) {
+        this.query = q;
+        this.searchApp = APPS.chrome.pkg;
+        this.go({ kind: "search" });
+      } else this.go({ kind: "app", app: "chrome" });
       return { ok: true };
     }
     return { ok: false, error: "not_found", why: "no app handles this intent" };
@@ -1168,8 +1264,8 @@ export class Phone {
       }
       case "launch": {
         const q = String(m.app ?? "").toLowerCase();
-        const id = Object.keys(APPS).find((a) => APPS[a].label.toLowerCase() === q || APPS[a].pkg === q);
-        if (!id) return { ok: false, error: "not_found" };
+        const id = Object.keys(APPS).find((a) => !this.missing.has(a) && !this.noIcon.has(a) && (APPS[a].label.toLowerCase() === q || APPS[a].pkg === q));
+        if (!id) return { ok: false, error: "not_found", why: `no app called '${m.app}'` };
         this.popup = null;
         this.history = [];
         if (m.fresh && !this.legacy && id === "projects") this.projLeft = { kind: "proj_list" };

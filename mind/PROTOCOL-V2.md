@@ -59,6 +59,20 @@ The Mind uses these Hands v2 additions and degrades when they are missing.
 | `act` `do:"type"` with `"mode":"append"` | The executor adds to a field that already holds the user's text (a note, a page) instead of replacing it. Hands appends after what the field holds (a newline in a multi-line field, a space otherwise). `"mode":"replace"` or no `mode` replaces, as before. The Mind refuses, in code, a `type` without `append` into a field holding text it didn't write unless the task asks to change that text. After a declined confirmation the Mind also types `""` (or the field's text without Bobby's part) into fields still holding what Bobby wrote, so no draft is left. | An old Hands ignores `mode` and replaces: the Mind's refusal still keeps it from typing over the user's text without asking. |
 | `act` `do:"wait"` | Before a done check on a screen that is still loading (fewer than 4 useful nodes), the Mind waits 700 ms on the phone and checks the screen `then_screen` returns, up to 3 times. | - |
 
+## Installed apps (Mind ↔ Hands): what the Mind needs, not built in Hands yet
+
+The Mind decides where a request goes from what the user wants and which apps the phone has (`src/apps.ts`). Hands is the only part that can know the list. Today it doesn't send one, so the Mind works from `MIND_APPS` (a laptop snapshot, `npm run apps`) and from what it sees. The Mind already sends the request below and reads either answer; a Hands that doesn't know it stays silent and nothing waits on it.
+
+| Request / field | What the Mind does with it | Without it (today's Hands) |
+|---|---|---|
+| `{"type":"apps","to":"hands","id":"m5"}` → `{"type":"apps_result","re":"m5","apps":[{"pkg":"com.ubercab","label":"Uber"},{"pkg":"com.sec.android.daemonapp","label":"Weather","uri":"samsungweather://"}]}` | Asked when Hands appears and again at a `wake` when the last answer is over 10 minutes old. `label` is the name under the icon. The list is shown to the router and every `launch` is resolved against it: the Mind sends `launch` with the package. | No reply in 2.5 s: `MIND_APPS` if set, else apps are learned as they come to the front, send a notification or fail to launch. |
+| `caps_result.apps`, same shape | Read as well, so Hands can answer in whichever is easier. | - |
+| An app with no icon in the app drawer | Samsung Weather on the S21 is installed, shows a widget, and has no launcher activity until the user turns on "Show Weather on Apps screen". `launch` can't open it and it is in no launcher query. Hands should list such apps (widget providers are a good source: `AppWidgetManager.getInstalledProviders()`), and either make `launch <package>` open them (any exported activity that answers MAIN or a VIEW link) or send the link that does as `uri`. The Mind then sends `{"do":"open","uri":"samsungweather://","pkg":"com.sec.android.daemonapp"}`. | The link comes from `MIND_APPS` (`Weather=com.sec.android.daemonapp\|samsungweather://`). |
+| `launch` by a longer name | `launch "Google Maps"` is `not_found` on a phone whose icon says "Maps". The Mind now settles names itself against the list (vendor words dropped, well-known packages), so this only bites with no list. Hands' `LaunchRanker` could accept a query that ends with the label. | The model's first name can miss; the Mind then decides again without that app. |
+| `act_result` for `launch` `not_found` | Treated as "this app isn't on the phone": the task is decided again by the router with that fact (another installed app, a web search, or a plain spoken reason), at most twice. Never handed to the screen executor. | Same. |
+
+Not needed any more: `WEB_SEARCH`. On a phone with two browsers and the Google app it opens Android's app chooser, so the Mind sends `{"do":"open","uri":"https://www.google.com/search?q=..."}` (the default browser) instead. Finding places is `{"do":"open","uri":"geo:0,0?q=coffee%20shops%20near%20me","pkg":"com.google.android.apps.maps"}`; only a request to be taken somewhere ("navigate to", "take me to") sends `google.navigation:q=`.
+
 ## Teaching by showing (Mouth, Mind, Hands)
 
 The user says they'll show Bobby something, does it on the phone, and says done; the Mind keeps it as a skill. How it works and how it was chosen: `mind/TEACHING.md`.
@@ -114,3 +128,4 @@ A lesson is published as a `task` ("Learning: add a new project", then "Learned:
 4. `act_result.screen` is assumed to reset `n` validity the same way a `screen_result` does.
 5. Teaching adds `teach` (Mouth → Mind), `observe` / `observe_result` / `observed` (Mind ↔ Hands) and `fresh` on `launch`. All three parts implement them on this branch; please fold them into the contract.
 6. `type` gains `"mode":"append"` (Mind → Hands), so adding to a note doesn't wipe it. Mind and Hands implement it; please fold it into the contract.
+7. Installed apps: please add `apps` / `apps_result` (or `caps_result.apps`) to Hands and the contract, including apps with no launcher icon. See "Installed apps" above.

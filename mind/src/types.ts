@@ -43,7 +43,7 @@ export type MindConfig = {
   hubUrl: string;
   token: string;
   /** OPENAI_API_KEY, MIND_ROUTER_MODEL, MIND_EXEC_MODEL, MIND_ESCALATE_MODEL, MIND_*_EFFORT,
-   *  MIND_CONFIRM, MIND_ASK_MAX, CONTACTS, plus optional MIND_* tuning knobs. */
+   *  MIND_CONFIRM, MIND_ASK_MAX, MIND_APPS, CONTACTS, plus optional MIND_* tuning knobs. */
   env: Record<string, string | undefined>;
   log: (line: string) => void;
   /** Per-app navigation notes. May be empty. */
@@ -252,4 +252,6 @@ export type TaskPlan = {
   doneSay?: string;
   /** Set when the task can't run at all (e.g. no number): Bobby says this instead. */
   failSay?: string;
+  /** The user's words this task came from, so it can be decided again when its app turns out to be missing. */
+  said?: string;
 };

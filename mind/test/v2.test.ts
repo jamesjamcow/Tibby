@@ -51,7 +51,7 @@ test("chained command -> 3 queued tasks run in order", async () => {
     assert.equal(t.ai.count("route") + t.ai.count("exec"), 0, "all three from the local shortcut index");
     // Each task's first act came after the previous task ended.
     const firstActs = t.acts().filter((a) => a.do === "launch" || a.do === "open").map((a) => a.app ?? a.uri);
-    assert.deepEqual(firstActs, ["Spotify", "smsto:+14155550123?body=I'm%20late", "tel:+14155550199"]);
+    assert.deepEqual(firstActs, ["com.spotify.music", "smsto:+14155550123?body=I'm%20late", "tel:+14155550199"]);
   } finally {
     await t.close();
   }

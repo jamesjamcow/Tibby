@@ -143,7 +143,7 @@ test("a free answer to a code question goes to the router with the question; onl
     assert.ok(await until(() => ended(t).length > 0, 6000), "the router's task ran");
     assert.match(seen, /\(options: Sam Lee; Sam Park\)\. The user answered: "oh you know what, just open Spotify instead"/);
     assert.equal(t.hub.phone.texts.length, 0, "no text to either Sam");
-    assert.ok(t.acts().some((a) => a.do === "launch" && a.app === "Spotify"));
+    assert.ok(t.acts().some((a) => a.do === "launch" && a.app === "com.spotify.music"), "launched by the package the phone listed");
   } finally {
     await t.close();
   }

@@ -119,7 +119,14 @@ export function makeModel(opts: ModelOptions): ModelFn {
           if (res.status === 429 || res.status >= 500) continue;
           return { json: null, stopReason: null, ms, error: lastErr, model };
         }
-        return parseResponse(text, req, ms, model, opts.log);
+        const reply = parseResponse(text, req, ms, model, opts.log);
+        // A reply that isn't the JSON asked for is rare and random (seen once in 46 router calls):
+        // asking again is nearly always enough.
+        if (reply.error === "bad_json" && attempt < retries) {
+          lastErr = "bad_json";
+          continue;
+        }
+        return reply;
       } catch (e: any) {
         clearTimeout(timer);
         lastErr = e?.name === "AbortError" ? "timeout" : String(e?.message ?? e);
@@ -160,9 +167,39 @@ export function parseResponse(raw: string, req: Pick<ModelRequest, "purpose">, m
     log(`model< ${req.purpose} ${ms} ms model=${res.model ?? model} ${usageStr}: ${oneLine(text, 1500)}`);
     return { json, stopReason: res.status ?? "completed", ms, usage, model };
   } catch {
+    // Seen with the real router: a complete, valid reply, then stray tokens or a second object.
+    // The first object is the answer.
+    const first = firstObject(text);
+    if (first) {
+      try {
+        const json = JSON.parse(first);
+        log(`model< ${req.purpose} ${ms} ms model=${res.model ?? model} ${usageStr} (ignored ${text.length - first.length} stray characters after the reply): ${oneLine(first, 1500)}`);
+        return { json, stopReason: res.status ?? "completed", ms, usage, model };
+      } catch {
+        // falls through
+      }
+    }
     log(`model< ${req.purpose} bad JSON after ${ms} ms: ${oneLine(text, 500)}`);
     return { json: null, stopReason: res.status ?? null, ms, error: "bad_json", usage, model };
   }
+}
+
+/** The first complete {...} at the start of `text`, or null. Braces inside strings don't count. */
+export function firstObject(text: string): string | null {
+  const t = text.trimStart();
+  if (!t.startsWith("{")) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inString) {
+      if (c === "\\") i += 1;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") depth += 1;
+    else if (c === "}" && --depth === 0) return i + 1 < t.length ? t.slice(0, i + 1) : null;
+  }
+  return null;
 }
 
 function stripUndef<T extends Record<string, any>>(o: T): Partial<T> {
