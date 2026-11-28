@@ -8,7 +8,7 @@
 import type { HandsAct, ModelFn, Msg, SubgoalSpec, TaskPlan, Timing } from "./types";
 import { ROUTER_SCHEMA, TEACH_SCHEMA, checkSystem, escalateSystem, execSystem, routerSystem, teachSystem } from "./prompts";
 import { appLabel, doneInCode, fingerprint, type DoneCtx } from "./screen";
-import { Executor, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
+import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
 import { escapeRe, findContact, parseContactBook, parseContacts as parseContactsV1, sharedFirstName, type Contact } from "./contacts";
@@ -1399,8 +1399,17 @@ export class Brain {
   }
 
   /** One act, with the screen after it (from then_screen, or read separately for old Hands). */
-  async act(a: HandsAct, opts: { fast: boolean }): Promise<ActResult> {
+  async act(a: HandsAct, opts: { fast: boolean; own?: boolean }): Promise<ActResult> {
     if (!this.peers.hands) return { ok: false, error: "no_hands", screen: null };
+    // Every path (executor, recipes, taught scripts) types through here: never over the user's text.
+    if (a.do === "type" && a.mode !== "append" && !opts.own) {
+      const goal = this.current?.plan.goal ?? "";
+      const held = holdsOthersText(a, this.lastScreen, this.current?.wrote ?? []);
+      if (held !== null && !(a.mode === "replace" && asksToChange(goal))) {
+        this.o.log(`mind: act type refused: the field holds the user's text`);
+        return { ok: false, error: "protected", why: `the field already holds "${held.slice(0, 60)}"; append to it or make a new one`, screen: this.lastScreen };
+      }
+    }
     const id = this.o.hub.nextId();
     const wait = this.waitHands(id);
     this.stats.acts += 1;
@@ -1412,8 +1421,10 @@ export class Brain {
     const task = this.current;
     if (task && a.do !== "wait") {
       task.acts += 1;
-      task.lastAct = actWords(a);
-      task.wrote.push(...wroteBy(a));
+      if (r?.ok) {
+        task.lastAct = actWords(a);
+        task.wrote.push(...wroteBy(a));
+      }
     }
     this.o.log(`mind: act ${what} -> ${!r ? "no reply" : r.ok ? "ok" : `${r.error}${r.why ? ` (${r.why})` : ""}`} in ${Date.now() - t0} ms${r?.screen?.app ? `, then ${appLabel(r.screen.app)} with ${Array.isArray(r.screen.nodes) ? r.screen.nodes.length : 0} nodes` : ""}`);
     if (!r) return { ok: false, error: "timeout", screen: null };
@@ -1441,15 +1452,16 @@ export class Brain {
   }
 
   private async finishCancelled(task: Task) {
-    if (this.current === task) this.current = null;
+    const last = task.lastAct;
     const running = Object.entries(task.stepStatus).find(([, s]) => s === "running");
     if (running) this.setStep(task, Number(running[0]), "failed");
     this.watch({ type: "task", task: task.id, title: task.plan.title, status: "cancelled" });
     this.taskUpdate(task, "cancelled");
     // Said no to sending: take back what Bobby wrote, so no draft is left behind.
+    // The task keeps the phone until then, so nothing queued starts mid-cleanup.
     const draft = task.declined && !this.stopped ? await this.clearDrafts(task) : "none";
+    if (this.current === task) this.current = null;
     this.send({ type: "cursor", to: "hands", show: false });
-    const last = task.history[task.history.length - 1] ?? task.lastAct;
     const kept = draft === "left" ? " The draft Bobby wrote is still on the screen." : draft === "unseen" ? " What Bobby wrote may still be in the app as a draft." : draft === "cleared" ? " Bobby cleared the draft it had written." : "";
     const fact = task.declined
       ? `Task "${task.plan.title}" was not finished: the user didn't confirm the last step, so nothing was sent.${kept}`
@@ -1484,29 +1496,37 @@ export class Brain {
     const ours = [...new Set(task.wrote.map((t) => t.trim()).filter((t) => t.length >= 2))];
     if (!ours.length) return "none";
     if (!this.peers.hands) return "left";
-    const holding = (s: Msg | null) => {
+    const holding = (s: Msg | null, skip = new Set<string>()) => {
       const nodes: any[] = Array.isArray(s?.nodes) ? s!.nodes : [];
       for (const nd of nodes) {
-        if (!nd.edit) continue;
+        const id = String(nd.key ?? nd.id ?? nd.n);
+        if (!nd.edit || skip.has(id)) continue;
         const v = String(nd.text ?? "").trim();
         if (!v || v === String(nd.hint ?? "").trim()) continue;
         const t = ours.find((o) => v === o || v.endsWith(o));
-        if (t) return { n: nd.n as number, rest: v === t ? "" : v.slice(0, v.length - t.length).trimEnd() };
+        if (t) return { n: nd.n as number, id, rest: v === t ? "" : v.slice(0, v.length - t.length).trimEnd() };
       }
       return null;
     };
     let screen = await this.readScreen();
     let any = false;
+    let failed = false;
+    // Each field once, one copy of Bobby's text taken off it: what was there before stays.
+    const done = new Set<string>();
     for (let i = 0; i < 3; i++) {
-      const h = holding(screen);
+      const h = holding(screen, done);
       if (!h) break;
       any = true;
-      const r = await this.act({ do: "type", text: h.rest, on: { n: h.n } }, { fast: true });
+      done.add(h.id);
+      const r = await this.act({ do: "type", text: h.rest, on: { n: h.n } }, { fast: true, own: true });
       screen = r.screen;
-      if (!r.ok) break;
+      if (!r.ok) {
+        failed = true;
+        break;
+      }
     }
     if (!any) return "unseen";
-    return holding(screen ?? (await this.readScreen())) ? "left" : "cleared";
+    return failed ? "left" : "cleared";
   }
 
   /** Stops the running task after its current action; "all" also empties the queue. */

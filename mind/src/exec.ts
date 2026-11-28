@@ -179,6 +179,7 @@ export class Executor {
         continue;
       }
       if (screen.locked) return { ok: false, reason: "locked", say: "Your phone is locked, so I can't do that. Unlock it and ask me again." };
+      if (settling(screen)) screen = (await this.settle(screen)) ?? screen;
       if (!(run.mustAct && steps === 0)) {
         const f = await finished(screen);
         if (f.done) return done();
@@ -288,7 +289,7 @@ export class Executor {
         const label = built.label;
         if (built.act.do === "type") {
           const held = holdsOthersText(built.act, i === 0 ? screen : current, run.wrote ?? []);
-          const asked = built.act.mode === "replace" && CHANGE_RE.test(run.taskGoal);
+          const asked = built.act.mode === "replace" && asksToChange(run.taskGoal);
           if (held !== null && built.act.mode !== "append" && !asked) {
             history.push(`${describe(a, screen)} -> refused: the field already holds "${clipText(held)}". Typing replaces it. To add, set mode "append"; to write something new, create a new note or page instead. Replace only when the user asked to change that text.`);
             batchOk = false;
@@ -453,8 +454,15 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   if (/search/i.test(`${nd.hint ?? ""} ${nd.desc ?? ""} ${nd.id ?? ""}`)) return null;
   const low = held.toLowerCase();
   const ours = wrote.map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 2);
-  if (ours.some((w) => low.includes(w) || w.includes(low))) return null;
+  // Bobby's own text, perhaps with the app's completion after it: not text with the user's in front.
+  if (ours.some((w) => low.startsWith(w) || w.startsWith(low))) return null;
   return held;
+}
+
+/** The task asks to change existing text (the words of a message or note it quotes don't count). */
+export function asksToChange(taskGoal: string): boolean {
+  const ask = taskGoal.replace(/["“][^"”]*["”]/g, " ").split(/\bsaying\b|\bthat says\b|\bwith the text\b|:/i)[0];
+  return CHANGE_RE.test(ask);
 }
 
 function describe(a: any, screen: Msg): string {

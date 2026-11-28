@@ -766,11 +766,13 @@ class HandsService : AccessibilityService() {
         gesture(Path().apply { moveTo(target.x.toFloat(), target.y.toFloat()) }, 60)
         settler.await(mark)
         node = focusedInput()
+        if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
         if (node == null) return if (commitViaInputMethod(text)) { settler.await(); null }
           else "not_editable" to "the target isn't a text field"
       }
     } else {
       node = focusedInput()
+      if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
       if (node == null) {
         // Web views (e.g. Gmail's reply body) hide their editor from the tree, but the
         // focused editor still has an input connection.
@@ -804,7 +806,7 @@ class HandsService : AccessibilityService() {
       if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
         // These insert at the caret: for append, put it after what the field holds first.
         val add = if (append) full.substring(held.length) else text
-        if (append) caretAt(held.length)
+        if (append && !caretAt(held.length)) return "not_editable" to "can't put the caret after the field's text"
         if (commitViaInputMethod(add) || paste(node, add)) { settler.await(mark); return null }
         return "not_editable" to "the field refused the text"
       }

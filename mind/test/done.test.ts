@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Executor, holdsOthersText, type ExecDeps, type SubgoalRun } from "../src/exec";
+import { Executor, asksToChange, holdsOthersText, type ExecDeps, type SubgoalRun } from "../src/exec";
 import { doneInCode, settling } from "../src/screen";
 import type { HandsAct, ModelRequest, Msg, SubgoalSpec } from "../src/types";
 import { setup, sleep, until } from "./helpers";
@@ -163,6 +163,34 @@ test("type into a field holding the user's own text is refused unless it appends
   assert.equal(t({ text: "Starbucks 555 Way" }), null, "Bobby typed it");
   assert.equal(t({ text: "", hint: "Title" }), null);
   assert.equal(t({ text: "Dinner with Sam" }), "Dinner with Sam");
+  assert.equal(t({ text: "Original draft\nStarbucks" }), "Original draft\nStarbucks", "Bobby's text after the user's is still the user's field");
+  assert.equal(asksToChange("Change the title to Lunch"), true);
+  assert.equal(asksToChange("Add a note to Notion saying update the budget"), false, "a note's words aren't the request");
+  assert.equal(asksToChange('Text Sam "please fix the sink"'), false);
+});
+
+test("every path types through one guard; a declined draft loses one copy of Bobby's text, not the user's", async () => {
+  const t = await setup({ v2: true });
+  try {
+    const p = t.hub.phone;
+    p.user.open("Projects");
+    p.user.tap("New project");
+    p.user.type("Thanks");
+    await t.brain.readScreen();
+    // A recipe or taught script replacing the user's text is refused at the dispatch.
+    const r = await t.brain.act({ do: "type", text: "Bobby's words", on: { text: "Project name" } }, { fast: true });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, "protected");
+    assert.equal(p.projName, "Thanks");
+    // Bobby appended "Thanks" to the user's "Thanks"; the user declined: one copy comes off.
+    p.user.type("Thanks\nThanks");
+    await t.brain.readScreen();
+    const out = await (t.brain as any).clearDrafts({ wrote: ["Thanks"] });
+    assert.equal(out, "cleared");
+    assert.equal(p.projName, "Thanks");
+  } finally {
+    await t.close();
+  }
 });
 
 test("a declined text clears the draft Bobby wrote, and says so", async () => {
