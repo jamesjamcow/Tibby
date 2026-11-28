@@ -403,8 +403,10 @@ const dial: Shortcut = {
 /** "remind me to X at 7", "add a reminder for 7:30 tomorrow morning", "set a reminder at 9pm: call Mom". */
 const REMIND = /^(?:please\s+)?(?:(?:can you\s+)?(?:add|set|create|make|put in|schedule)\s+(?:me\s+)?an?\s+reminder|remind me|reminder)\b[\s,:]*(.*)$/i;
 const TIME_AT = /\b(?:at|around)\s+(\d{1,2})(?::(\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?/i;
-const TIME_FOR = /\b(?:for|by)\s+(\d{1,2})(?::(\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?/i;
+const TIME_FOR = /^(?:for|by)\s+(\d{1,2})(?::(\d{2}))?(?!\d)\s*(a\.?m\.?|p\.?m\.?)?/i;
 const TIME_BARE = /\b(\d{1,2}):(\d{2})(?!\d)\s*(a\.?m\.?|p\.?m\.?)?|\b(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/i;
+/** "pack for tomorrow" is what to remember, not when. */
+const LABEL_DAY = /\b(?:for|about|before|after|of)\s+(?:tomorrow|today|tonight)(?:'s)?\b/gi;
 const DAY_WORDS = /\b(?:(?:tomorrow|today|tonight|this)\s+)?(?:in the\s+)?(?:morning|afternoon|evening|night)\b|\btomorrow\b|\btoday\b|\btonight\b/gi;
 
 /** A reminder with a clock time is an alarm labelled with what to remember; null when it isn't a reminder. */
@@ -412,22 +414,25 @@ function matchReminder(text: string): LocalMatch | null {
   const m = REMIND.exec(text);
   if (!m) return null;
   const rest = m[1];
+  const kept: string[] = [];
+  const sched = rest.replace(LABEL_DAY, (x) => `\u0000${kept.push(x) - 1}\u0000`);
   // "at 7" first: "remind me to pay for 2 tickets at 7" is 7, not 2.
-  const at = TIME_AT.exec(rest) ?? TIME_BARE.exec(rest) ?? TIME_FOR.exec(rest);
+  const at = TIME_AT.exec(sched) ?? TIME_BARE.exec(sched) ?? TIME_FOR.exec(sched);
   // No time, or a day an alarm can't hold: the router asks for the time or uses the calendar.
-  if (!at || OTHER_DAY.test(rest) || /\bin (?:an?|\d+|half an) (?:hour|minute|min)/i.test(rest)) return { id: "alarm.set", slots: {}, confidence: "low" };
-  const t = at[4] ? clockIn(rest, at[4], undefined, at[5]) : clockIn(rest, at[1], at[2], at[3]);
+  if (!at || OTHER_DAY.test(sched) || /\bin (?:an?|\d+|half an) (?:hour|minute|min)/i.test(sched)) return { id: "alarm.set", slots: {}, confidence: "low" };
+  const t = at[4] ? clockIn(sched, at[4], undefined, at[5]) : clockIn(sched, at[1], at[2], at[3]);
   if (!t) return { id: "alarm.set", slots: {}, confidence: "low" };
   const label = clean(
-    (rest.slice(0, at.index) + " " + rest.slice(at.index + at[0].length))
+    (sched.slice(0, at.index) + " " + sched.slice(at.index + at[0].length))
       .replace(DAY_WORDS, " ")
+      .replace(/\u0000(\d+)\u0000/g, (_x, i) => kept[Number(i)])
       .replace(/\s+/g, " ")
       .trim()
       .replace(/^(?:to|that|about|saying|for|of|at|by)(?:\s+|$)/i, "")
       .replace(/(?:^|\s+)(?:to|at|for|on|by)$/i, "")
       .replace(/^[,:\s]+|[,:\s]+$/g, ""),
   );
-  return { id: "alarm.set", slots: { time: `${t.h}:${String(t.m).padStart(2, "0")}`, label: label ? cap(label) : "Reminder", day: dayWord(rest) }, confidence: "high" };
+  return { id: "alarm.set", slots: { time: `${t.h}:${String(t.m).padStart(2, "0")}`, label: label ? cap(label) : "Reminder", day: dayWord(sched.replace(/\u0000\d+\u0000/g, " ")) }, confidence: "high" };
 }
 
 const alarm: Shortcut = {
@@ -482,6 +487,8 @@ const alarm: Shortcut = {
         goal: `Open the ${shown[0]} alarm in Clock and change its date to ${longDate(moveTo)} ("Set date" in the alarm editor, which shows the day as "Tomorrow-..."), then tap Save`,
         done_when: { describe: `The ${shown[0]} alarm is saved for ${longDate(moveTo)}, not today` },
         risk: "safe",
+        // The intent can only set a time, so the alarm already exists for today by now.
+        failSay: `The alarm is set for ${shown[0]} today: I couldn't move it to tomorrow, so change its date in Clock or ask me again.`,
       });
     }
     return {
@@ -602,7 +609,7 @@ const directions: Shortcut = {
           goal: `Show the route to ${place} in Maps (don't tap Start)`,
           // The route preview: the travel-mode tabs and the start field. A list of places to pick
           // from instead (an ambiguous name) isn't the route: the screen takes over from there.
-          done_when: { app: "maps", text_present: ["Your location", "Choose start", "Driving", "Transit", "Walking"], describe: `Maps shows the route to ${place}, with travel times` },
+          done_when: { app: "maps", text_present: ["Your location", "Driving mode", "Transit mode", "Walking mode"], describe: `Maps shows the route to ${place}, with travel times` },
           risk: "safe",
           direct: [{ do: "open", uri: `https://www.google.com/maps/dir/?api=1&destination=${enc(place)}`, pkg: MAPS }],
           settleMs: MAPS_SETTLE_MS,
@@ -622,7 +629,7 @@ const navigate: Shortcut = {
   slots: [{ name: "place", required: true, desc: "where to" }],
   keywords: ["navigate", "navigation", "take me", "drive me"],
   match(text) {
-    const m = /^(?:please\s+)?(?:navigate(?:\s+me)?|start (?:the\s+)?navigation|start navigating|take me|drive me)\s+(?:to\s+)?(.+)$/i.exec(text);
+    const m = /^(?:please\s+)?(?:(?:navigate(?:\s+me)?|start (?:the\s+)?navigation|start navigating)\s+(?:to\s+)?|(?:take|drive) me\s+to\s+)(.+)$/i.exec(text);
     if (!m) return null;
     const place = placeOf(m[1]);
     return place ? { id: "maps.navigate", slots: { place }, confidence: "high" } : null;
@@ -688,6 +695,8 @@ const nearest: Shortcut = {
           // and a Directions button), so this check has no code part.
           done_when: { describe: `The page of one ${place} place is open (its name, address or distance, and Directions), not the results list, and it is the nearest non-sponsored ${place} in the results` },
           risk: "safe",
+          // Which row is nearest depends on where the user is: a replayed tap would reopen last time's.
+          noRecipe: true,
         },
       ],
       shortcut: "maps.nearest",

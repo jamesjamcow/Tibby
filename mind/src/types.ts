@@ -185,6 +185,10 @@ export type SubgoalSpec = {
    * screen is re-read and done_when re-checked until then, before the screen-driven fallback.
    */
   settleMs?: number;
+  /** What Bobby says when this sub-goal fails, instead of the executor's line. */
+  failSay?: string;
+  /** Never saved or replayed as a recipe (the right taps change from run to run). */
+  noRecipe?: boolean;
   /** For irreversible sub-goals: the one-line summary the user confirms ("Email to Sam: 'I'm late'"). */
   confirm?: string;
   /** Bobby's line when this sub-goal starts. */

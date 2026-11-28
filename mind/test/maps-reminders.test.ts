@@ -43,6 +43,7 @@ test("only 'navigate' / 'start navigation' / 'take me to' start turn-by-turn nav
     const r = idx.matchOne(said, ctx)!;
     assert.deepEqual([r.id, r.slots.place], ["maps.navigate", "the airport"], said);
   }
+  assert.equal(idx.matchOne("take me a photo", ctx), null, "'take me' alone isn't navigation");
   const plan = idx.plan("maps.navigate", { place: "the airport" }, ctx) as any;
   assert.equal(plan.subgoals[0].direct[0].uri, "google.navigation:q=the%20airport");
 });
@@ -59,6 +60,7 @@ test("'find the nearest Tim Hortons' searches, then opens the nearest non-sponso
   assert.equal(plan.subgoals[0].direct[0].uri, "geo:0,0?q=Tim%20Hortons%20near%20me");
   assert.match(plan.subgoals[1].goal, /Sponsored/);
   assert.match(plan.subgoals[1].goal, /Distance/);
+  assert.equal(plan.subgoals[1].noRecipe, true, "last time's row is no guide to the nearest one now");
   // The results list also shows the name and "Directions": code can't tell it from the place.
   assert.equal(checkScreen(plan.subgoals[1].done_when, { app: "com.google.android.apps.maps", nodes: [{ text: "Tim Hortons" }, { text: "Directions" }] }), "unknown");
 
@@ -77,6 +79,8 @@ test("a reminder with a time is a labelled alarm; without a time the router asks
     ["set a reminder for 6:45 am: water the plants", { time: "6:45", label: "Water the plants", day: "" }],
     ["remind me tomorrow at 8:15 to move the car", { time: "8:15", label: "Move the car", day: "tomorrow" }],
     ["remind me to pay for 2 tickets at 7 pm", { time: "19:00", label: "Pay for 2 tickets", day: "" }],
+    ["remind me at 9 pm to pack for tomorrow", { time: "21:00", label: "Pack for tomorrow", day: "" }],
+    ["add a reminder for 7 tomorrow", { time: "7:00", label: "Reminder", day: "tomorrow" }],
   ];
   for (const [said, slots] of cases) {
     const r = idx.matchOne(said, ctx)!;
@@ -84,7 +88,7 @@ test("a reminder with a time is a labelled alarm; without a time the router asks
     assert.equal(r.confidence, "high", said);
     assert.deepEqual(r.slots, slots, said);
   }
-  for (const said of ["remind me to buy milk", "add a reminder", "remind me on Friday at 3pm to call Sam", "remind me in 20 minutes to check the oven"]) {
+  for (const said of ["remind me to buy milk for 2 people", "remind me to buy milk", "add a reminder", "remind me on Friday at 3pm to call Sam", "remind me in 20 minutes to check the oven"]) {
     const r = idx.matchOne(said, ctx);
     assert.ok(r && r.confidence === "low", `${said}: left to the router`);
   }
@@ -113,6 +117,7 @@ test("'tomorrow' before dawn is the coming morning; after dawn a time still to c
   assert.equal(p2.subgoals.length, 2);
   assert.match(p2.subgoals[1].goal, /Sunday, November 29/);
   assert.equal(p2.subgoals[1].direct, undefined, "the date is changed on the screen");
+  assert.match(p2.subgoals[1].failSay, /set for 7:30 today/, "a failed move says the alarm rings today");
   assert.equal(p2.doneSay, "Alarm set for 7:30 tomorrow morning.");
 
   // Evening: the next 7:30 is already tomorrow.
@@ -168,6 +173,7 @@ test("nearest Tim Hortons on the phone: not done on the results list, done once 
     const s = t.hub.phone.screen as any;
     assert.deepEqual([s.kind, s.row], ["maps_place", 2], "the 0.6 km Tim Hortons, not the sponsored McDonald's");
     assert.ok(t.ai.count("exec") >= 1, "the results list was looked at, not taken as done");
+    assert.ok(!t.lines.some((l) => /recipes: saved .*nearest/.test(l)), "the pick isn't saved for replay");
   } finally {
     await t.close();
   }
@@ -190,6 +196,23 @@ test("the router hears what the phone shows now, not an app from an old screen r
     assert.ok(await until(() => seen.length === 1, 4000), "routed");
     assert.match(seen[0], /Phone shows: Home screen/);
     assert.doesNotMatch(seen[0], /Phone shows: Spotify/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a routed alarm keeps its own done line (the day it really rings), not the router's", async () => {
+  const t = await setup({ v2: true });
+  t.ai.override("route", () => ({
+    route: "tasks", question: "", options: [], whisper: "", teach: "", say: "On it.", cancel_scope: "",
+    tasks: [{ title: "Reminder", goal: "Remind me to stretch at 7:30 tonight", done_say: "Reminder set for tomorrow morning.", shortcut_id: "alarm.set", slots: [{ name: "time", value: "19:30" }, { name: "label", value: "Stretch" }, { name: "day", value: "today" }], app: "", subgoals: [] }],
+  }));
+  try {
+    t.mouth!.request("could you get me to stretch at half seven tonight");
+    assert.ok(await until(() => ended(t).length > 0, 5000), "ended");
+    assert.equal(ended(t)[0].status, "done");
+    assert.match(ended(t)[0].text, /^Alarm set for 7:30 (tonight|tomorrow): Stretch\.$/);
+    assert.deepEqual(t.hub.phone.alarms.at(-1), { h: 19, m: 30, label: "Stretch" });
   } finally {
     await t.close();
   }

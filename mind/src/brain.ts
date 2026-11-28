@@ -781,7 +781,8 @@ export class Brain {
     const id = String(t.shortcut_id ?? "").trim();
     if (id && this.shortcuts.get(id)) {
       const p = this.shortcuts.plan(id, slots, this.contactsCtx());
-      if (!("error" in p)) return { ...p, ...(t.done_say ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
+      // An alarm's line says the day it really rings, which the router can't know.
+      if (!("error" in p)) return { ...p, ...(t.done_say && id !== "alarm.set" ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
       this.o.log(`mind: shortcut ${id} rejected its slots (${p.error}); using the router's sub-goals`);
       if (id === "call.ai" || id === "phone.dial" || id === "sms.send") {
         // No number: say so instead of driving the screen.
@@ -952,7 +953,7 @@ export class Brain {
         }
         this.setStep(task, n, "failed");
         if (!this.peers.hands) return this.finishTask(task, "failed", "I've lost touch with the phone, so I had to stop.");
-        return this.finishTask(task, "failed", r.say || "Sorry, I couldn't get that done.");
+        return this.finishTask(task, "failed", sg.failSay || r.say || "Sorry, I couldn't get that done.");
       }
       this.setStep(task, n, "done");
     }
@@ -996,7 +997,7 @@ export class Brain {
     } else if (sg.guide) run.mustAct = true;
     const appBefore = this.lastScreen?.app ?? "";
     const verBefore = String(this.lastScreen?.app_version ?? "");
-    const recipe = this.recipes.lookup(appBefore, sg, task.plan, verBefore);
+    const recipe = sg.noRecipe ? null : this.recipes.lookup(appBefore, sg, task.plan, verBefore);
     if (recipe) {
       const r = await this.recipes.replay(recipe, run, task.plan, { act: (a, o) => this.act(a, o), narrate: (t) => this.narrate(t), gate: () => this.gate(task), isDone: (dw, s) => this.exec.isDone(dw, s) });
       if (r.ok) {
@@ -1006,7 +1007,7 @@ export class Brain {
       if (r.cancelled) return r;
     }
     const r = await this.exec.runGrounded(run, task.history);
-    if (r.ok && r.trace.length) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore);
+    if (r.ok && r.trace.length && !sg.noRecipe) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore);
     return r;
   }
 
