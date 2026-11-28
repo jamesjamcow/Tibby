@@ -4,6 +4,8 @@ export type SettingsPage =
   | 'notificationAccess'
   | 'notifications'
   | 'microphone'
+  /** Android's location on/off page. The location permission itself is on the 'app' page. */
+  | 'locationServices'
   | 'app';
 
 export type Peers = {
@@ -26,6 +28,10 @@ export type HandsStatus = {
   notifications: boolean;
   /** Microphone permission (RECORD_AUDIO) is granted. */
   microphone: boolean;
+  /** Location permission (fine or approximate) is granted: the Mind knows roughly where the owner is. Optional. */
+  location: boolean;
+  /** Location is switched on in Android settings. */
+  locationOn: boolean;
   /** The hub is listening on 127.0.0.1:8765. */
   hubRunning: boolean;
   /** Whether a hub token has been configured. */

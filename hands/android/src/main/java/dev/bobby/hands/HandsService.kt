@@ -44,6 +44,8 @@ class HandsService : AccessibilityService() {
   private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "bobby-hands").apply { isDaemon = true } }
   /** `caps` answers even while an act (a long `wait`) holds the worker. */
   private val side = Executors.newSingleThreadExecutor { r -> Thread(r, "bobby-hands-caps").apply { isDaemon = true } }
+  /** `where` can take seconds (a fresh fix, then the geocoder): its own thread, so caps and observe don't wait. */
+  private val whereExec = Executors.newSingleThreadExecutor { r -> Thread(r, "bobby-hands-where").apply { isDaemon = true } }
   private val settler = Settler()
   private var cursor: CursorOverlay? = null
   /** Nodes from the latest `screen_result`; `{n}` targets refer to these. */
@@ -148,6 +150,7 @@ class HandsService : AccessibilityService() {
       "unlock_probe" -> worker.execute {
         reply(unlock?.probe(reId(o)) ?: JSONObject().put("type", "unlock_probe_result").put("error", "not ready"))
       }
+      "where" -> whereExec.execute { reply(Where.handle(this, reId(o))) }
       "caps" -> side.execute {
         val (w, h) = screenSize()
         reply(try { Caps.collect(this, reId(o), w, h) } catch (e: Exception) {

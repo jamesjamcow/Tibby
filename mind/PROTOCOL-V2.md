@@ -57,6 +57,18 @@ The Mind uses these Hands v2 additions and degrades when they are missing.
 | `screen_result` `"locked":true`, act `no_permission`/`locked` | Task fails with "Your phone is locked, so I can't do that." | - |
 | `{"type":"caps","to":"hands","id"}` → `caps_result` | Asked once when Hands appears; logged. | No reply within 1.5 s: carry on. |
 
+## Owner context (Mind, Hands)
+
+The Mind knows who the owner is and roughly where, for every request: the name comes from `MIND_OWNER_NAME` (else `CALLER_OWNER_NAME`), the place from Hands.
+
+| Message | Meaning |
+|---|---|
+| `{"type":"where","to":"hands","id":"m5"}` | Sent when Hands appears and at each `wake` (at most once a minute). |
+| `{"type":"where_result","re":"m5","ok":true,"lat":43.472,"lng":-80.545,"accuracy_m":20,"at":1790000000000,"age_s":5,"source":"fused","place":"Uptown, Waterloo, Ontario, Canada","locality":"Waterloo","admin":"Ontario","country":"Canada"}` | The newest last-known fix if it is under 2 minutes old and within 500 m, else a fresh one (4 s at most). `lat`/`lng` are rounded to 3 decimals (about 100 m). `place` is neighbourhood, city, province/state and country from Android's Geocoder (no street), missing when it has nothing. |
+| `{"type":"where_result","re":"m5","ok":false,"error":"no_permission"}` | `error`: `no_permission`, `off` (location switched off), `unavailable`. |
+
+`caps_result.features` lists `where`; an older Hands doesn't answer and the Mind carries on without a location. The Mind puts one line in the router's and executor's input ("About the user: name James; location Uptown, Waterloo, Ontario, Canada (phone location, a moment ago)"; 2-decimal coordinates only when there is no place name), and whispers the voice model a line at the first `wake` of each session and again when the place changes ("About the user: The user's name is James. They are in ..."). Coordinates never go into a whisper or the Mind's log, and the hub strips `lat`/`lng` from the `wire` copy the watch stream gets.
+
 ## Teaching by showing (Mouth, Mind, Hands)
 
 The user says they'll show Bobby something, does it on the phone, and says done; the Mind keeps it as a skill. How it works and how it was chosen: `mind/TEACHING.md`.
@@ -110,3 +122,4 @@ A lesson is published as a `task` ("Learning: add a new project", then "Learned:
 3. Should `confirm_request` and `ask_request` also go to `watch`, so the dashboard shows "waiting for your OK"? (The Mind already publishes `task_update` to the Mouth only.)
 4. `act_result.screen` is assumed to reset `n` validity the same way a `screen_result` does.
 5. Teaching adds `teach` (Mouth → Mind), `observe` / `observe_result` / `observed` (Mind ↔ Hands) and `fresh` on `launch`. All three parts implement them on this branch; please fold them into the contract.
+6. Owner context adds `where` / `where_result` (Mind ↔ Hands). Implemented on both sides; please fold it into the contract.

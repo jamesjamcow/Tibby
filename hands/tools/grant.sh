@@ -8,7 +8,8 @@
 # - accessibility service <app>/dev.bobby.hands.HandsService (added to the enabled list; any other
 #   dev.bobby.* HandsService is removed, because two hubs can't both bind port 8765)
 # - notification access <app>/dev.bobby.hands.HandsNotificationListener
-# - POST_NOTIFICATIONS and RECORD_AUDIO runtime permissions (skipped if the app doesn't ask for them)
+# - POST_NOTIFICATIONS, RECORD_AUDIO and ACCESS_FINE/COARSE_LOCATION runtime permissions
+#   (skipped if the app doesn't ask for them)
 # - best effort: battery-optimisation whitelist, background running, restricted settings
 # Run it after every install: reinstalling can switch the accessibility service off.
 # Exit 0 even when an optional grant fails (they are listed under "Needs the human");
@@ -83,6 +84,9 @@ grant() { # perm -> prints result word
 post_res="skipped (SDK < 33 needs no grant)"
 if [[ "${sdk:-0}" -ge 33 ]]; then post_res="$(grant android.permission.POST_NOTIFICATIONS)"; fi
 mic_res="$(grant android.permission.RECORD_AUDIO)"
+# Location for `where` (the Mind's owner context). Fine and coarse together, like the app asks.
+loc_res="$(grant android.permission.ACCESS_FINE_LOCATION)"
+coarse_res="$(grant android.permission.ACCESS_COARSE_LOCATION)"
 
 # ---- best effort extras (failures are only notes)
 sh_ cmd deviceidle whitelist "+$APP" >/dev/null || true
@@ -143,6 +147,18 @@ else
 fi
 ok "RECORD_AUDIO" "$mic_now"
 [[ "$mic_now" == "NOT granted" ]] && need "Microphone: Settings > Apps > $APP > Permissions > Microphone > Allow. (pm grant said: $mic_res)"
+
+loc_now="$(perm_state android.permission.ACCESS_FINE_LOCATION)"
+coarse_now="$(perm_state android.permission.ACCESS_COARSE_LOCATION)"
+ok "LOCATION (fine / coarse)" "$loc_now / $coarse_now"
+[[ "$coarse_now" == "NOT granted" ]] && need "Location (optional, for \"where am I\" and \"near me\"): Settings > Apps > $APP > Permissions > Location > Allow only while using the app. (pm grant said: $loc_res / $coarse_res)"
+loc_mode="$(sh_ settings get secure location_mode)"
+if [[ "$loc_mode" == "0" ]]; then
+  ok "location services" "OFF"
+  need "Location services are off: Settings > Location > On (optional, for \"where am I\")."
+else
+  ok "location services" "on"
+fi
 
 if sh_ dumpsys deviceidle whitelist | grep -q ",$APP,"; then ok "battery optimisation" "exempt"; else ok "battery optimisation" "not exempt (optional)"; fi
 

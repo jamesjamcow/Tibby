@@ -22,7 +22,8 @@ const mind = startMind({ hubUrl: "ws://127.0.0.1:8765", token, env, log, hints, 
 8. **Confirmation** before send/call/pay/delete/post: `confirm_request` → `confirm_reply` ok **and** an affirmative raw transcript. `MIND_CONFIRM=always|unknown_contacts|never`.
 9. **Taught skills** (`src/teach.ts`, `src/script.ts`): "I'm going to show you how to add a project" → Hands reports what the user does → the demo becomes a skill with slots, matched locally or through the router like any shortcut, replayed step by step in code with a check after each, and finished by the executor (with the demo as its guide) when the screen no longer matches. See `TEACHING.md`.
 10. **Questions** (`src/ask.ts`), only when a guess would matter. Three places can ask, through one `ask_request` → `ask_reply` round trip: code (a shortcut is about to act on a first name two contacts share: "Which Sam?"), the router (route `ask`, before anything starts) and the executor or escalation (status `ask`, a choice the screen shows). A question is one spoken line with up to four options, the Mind's own pick first. The answer is read in code from the user's own words (a label, "the second one", "option B", "you pick", "never mind"); a picked option costs no model call. Anything else ("oh, you know what you should do...") goes to the router: as the answer to its question, or as a change to the running task. Limits: `MIND_ASK_MAX` questions (default 1) per request before it starts and per task while it runs; a picked option is remembered and not asked again; no answer in 30 s means the first option; irreversible steps still get their confirmation.
-11. **Calls** go through the Caller (`call`, `hangup`). Notifications digest on wake, corrections, sleeping: as in v1.
+11. **Owner context** (`src/owner.ts`): the owner's name (`MIND_OWNER_NAME`) and the phone's place from Hands' `where` (asked when Hands appears and at each wake), in the router's and executor's input and whispered to the voice model at wake, so "what's my name?" and "where am I?" are answered and "near me" / directions start from here. "Find the nearest Tim Hortons" / "coffee near me" match the `maps.search` shortcut (`geo:0,0?q=`, Maps searches around the phone). No exact coordinates in prompts, whispers or logs.
+12. **Calls** go through the Caller (`call`, `hangup`). Notifications digest on wake, corrections, sleeping: as in v1.
 
 ## Layout
 
@@ -76,6 +77,7 @@ By hand, in four terminals: `npm run hub`, `npm run mind`, `npm run caller`, `np
 | `MIND_TEACH_MODEL`, `MIND_TEACH_EFFORT` | `config.env` | The one call that names a taught skill and finds its slots. Defaults: the escalation model, `low`. |
 | `MIND_TEACH_MODE` | `config.env` | How taught skills run: `hybrid` (default), `script`, `guided`, `pixels`. The others exist for `npm run teach:bench`. |
 | `MIND_ASK_MAX` | `config.env` | Most questions Bobby may ask per request before it starts, and again per task while it runs. Default `1`; `0` never asks (he guesses, as before). |
+| `MIND_OWNER_NAME` | `config.env` | The owner's name, e.g. `James`. Not secret. Falls back to `CALLER_OWNER_NAME`; unset, Bobby says he doesn't know it. |
 | `MIND_OPENAI_BASE_URL` | `config.env` | Optional API base (default `https://api.openai.com/v1`). |
 | `CONTACTS` | `config.env` | `Name=+14155550123,Sam=+1415...\|sam@example.com` (number, email or both). |
 | `HUB_TOKEN`, `HINTS_DIR` | laptop runner only | Hub token; hints folder (default `../stage/hints`). |

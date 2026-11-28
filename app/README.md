@@ -35,10 +35,11 @@ Phone: Developer options on, USB debugging on, plugged in, `adb devices` shows i
    a missing keep rule (app-side fallback: `expo-build-properties` `android.extraProguardRules`).
 4. **Permissions.** `../hands/tools/grant.sh dev.bobby.app` grants them over adb. Without it, open
    Bobby and press each "Grant" on the settings screen: accessibility (turn on "Bobby Hands"),
-   notification access, post notifications, microphone.
+   notification access, post notifications, microphone, and (optional) location, so Bobby knows
+   where you are ("where am I?", "the nearest Tim Hortons").
 5. **Keys.** Put every key in the repo-root `.env` (copy from `env/*.env`). At least
    `ANTHROPIC_API_KEY` (Mind) and `OPENAI_API_KEY` (Mouth and Caller), plus `CONTACTS` /
-   `CALL_ALLOWLIST` if used. Then
+   `CALL_ALLOWLIST` if used, and `MIND_OWNER_NAME=<your name>` so Bobby knows who you are. Then
    ```sh
    node tools/push-config.mjs           # or: npm run push-config
    ```
@@ -138,9 +139,11 @@ builds don't need it, dev builds crash without it.
 minSdk 30 again, harmless), `plugins/with-bobby-art.js`, `plugins/with-new-intent.js` (harmless now
 that Hands tracks `onNewIntent` itself). Permissions: RECORD_AUDIO, MODIFY_AUDIO_SETTINGS,
 ACCESS_NETWORK_STATE, BLUETOOTH, BLUETOOTH_CONNECT, POST_NOTIFICATIONS, FOREGROUND_SERVICE(_MICROPHONE),
-WAKE_LOCK; Hands adds the keep-alive service (`microphone|dataSync`). `expo-dev-client` is installed
+WAKE_LOCK; Hands adds ACCESS_FINE/COARSE_LOCATION, FOREGROUND_SERVICE_LOCATION and the keep-alive
+service (`microphone|dataSync|location`; location only when granted). `expo-dev-client` is installed
 per mouth/MERGE.md (only matters for debug builds).
 
 ## Settings
 
-Non-secret settings this app adds: none. Keys come only from the pushed `.env`.
+Non-secret settings this app adds: none. Keys come only from the pushed `.env`. The packages read
+their own non-secret settings from it too, e.g. `MIND_OWNER_NAME` (the owner's name, see mind/README.md).

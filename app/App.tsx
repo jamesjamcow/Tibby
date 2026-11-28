@@ -130,11 +130,25 @@ export default function App() {
     } else open('notifications');
   };
 
+  // Optional: without it Bobby still works, he just doesn't know where you are.
+  const askLocation = async () => {
+    quietFor(30000);
+    const P = PermissionsAndroid.PERMISSIONS;
+    const r = await PermissionsAndroid.requestMultiple([P.ACCESS_FINE_LOCATION, P.ACCESS_COARSE_LOCATION]);
+    log(`location: fine ${r[P.ACCESS_FINE_LOCATION]}, coarse ${r[P.ACCESS_COARSE_LOCATION]}`);
+    const R = PermissionsAndroid.RESULTS;
+    if (r[P.ACCESS_COARSE_LOCATION] === R.NEVER_ASK_AGAIN && r[P.ACCESS_FINE_LOCATION] !== R.GRANTED) open('app');
+  };
+
   const checklist: { label: string; ok: boolean; fix: () => void }[] = [
     { label: 'Accessibility service (Bobby Hands)', ok: status.accessibility, fix: () => open('accessibility') },
     { label: 'Notification access', ok: status.notificationAccess, fix: () => open('notificationAccess') },
     { label: 'Post notifications', ok: status.notifications, fix: askNotifications },
     { label: 'Microphone', ok: status.microphone, fix: askMic },
+    { label: 'Location (optional: "where am I", "near me")', ok: status.location, fix: askLocation },
+    ...(status.location && !status.locationOn
+      ? [{ label: 'Location is switched off on the phone', ok: false, fix: () => open('locationServices') }]
+      : []),
   ];
   const lights: { label: string; on: boolean }[] = [
     { label: 'hub', on: status.hubRunning },

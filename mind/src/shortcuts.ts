@@ -459,7 +459,7 @@ const navigate: Shortcut = {
   slots: [{ name: "place", required: true, desc: "where to" }],
   keywords: ["navigate", "directions", "take me", "drive to", "maps"],
   match(text) {
-    const m = /^(?:please\s+)?(?:navigate|(?:get |give me )?directions|take me|drive me|get me)\s+(?:to\s+)?(.+)$/i.exec(text);
+    const m = /^(?:please\s+)?(?:navigate|(?:get me |give me |get |show me )?directions|take me|drive me|get me)\s+(?:to\s+)?(.+)$/i.exec(text);
     return m ? { id: "maps.navigate", slots: { place: clean(m[1]) }, confidence: "high" } : null;
   },
   plan(s) {
@@ -480,6 +480,44 @@ const navigate: Shortcut = {
       shortcut: "maps.navigate",
       doneSay: "Directions are up.",
       slots: { place: s.place },
+    };
+  },
+};
+
+const NEAR = String.raw`(?:near me|nearby|near here|around here|close by|close to me)`;
+const NEAREST_RE = new RegExp(String.raw`^(?:please\s+)?(?:(?:find|show|get)(?:\s+me)?\s+|where'?s\s+|where is\s+|look for\s+|search for\s+)?(?:the\s+|a\s+)?(?:nearest|closest)\s+(.+?)(?:\s+${NEAR})?$`, "i");
+const NEAR_ME_RE = new RegExp(String.raw`^(?:please\s+)?(?:find|show me|look for|search for|any)\s+(?:me\s+)?(?:a\s+|an\s+|some\s+)?(.+?)\s+${NEAR}$`, "i");
+
+/** Places near the user: Maps searches around the phone's own location (geo:0,0). */
+const nearby: Shortcut = {
+  id: "maps.search",
+  intent: 'Find places near the user in Maps ("the nearest Tim Hortons", "coffee near me"). Not for directions.',
+  slots: [{ name: "query", required: true, desc: "what to find, e.g. Tim Hortons" }],
+  keywords: ["nearest", "closest", "near me", "nearby", "around here"],
+  match(text) {
+    const m = NEAREST_RE.exec(text) ?? NEAR_ME_RE.exec(text);
+    const q = m ? clean(m[1]).replace(/^(?:the|a|an|some)\s+/i, "") : "";
+    return q ? { id: "maps.search", slots: { query: q }, confidence: "high" } : null;
+  },
+  plan(s) {
+    if (!s.query) return err("no query");
+    return {
+      kind: "phone",
+      title: `Find ${s.query} nearby`,
+      goal: `Show ${s.query} near the user in Maps`,
+      subgoals: [
+        {
+          goal: `Show ${s.query} near the user in Maps`,
+          done_when: { app: "maps", describe: `Maps shows ${s.query} nearby` },
+          risk: "safe",
+          // 0,0 tells Maps to search around the phone's current location.
+          direct: [{ do: "open", uri: `geo:0,0?q=${enc(s.query)}`, pkg: "com.google.android.apps.maps" }],
+          say: `Looking for ${s.query} near you.`,
+        },
+      ],
+      shortcut: "maps.search",
+      doneSay: `Maps is showing ${s.query} near you.`,
+      slots: { query: s.query },
     };
   },
 };
@@ -584,7 +622,7 @@ const settings: Shortcut = {
   },
 };
 
-export const SHORTCUTS: Shortcut[] = [email, sms, callAi, dial, alarm, timer, calendar, navigate, search, settings, openApp];
+export const SHORTCUTS: Shortcut[] = [email, sms, callAi, dial, alarm, timer, calendar, nearby, navigate, search, settings, openApp];
 
 // ---------- the index ----------
 

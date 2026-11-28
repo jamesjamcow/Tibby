@@ -200,7 +200,7 @@ class HubCore(
       put("from", from)
       put("to", to)
       put("at", clock())
-      put("msg", msg)
+      put("msg", WhereLogic.redacted(msg)) // the dashboard never sees coordinates
     }.toString()
     for (w in watches.toList()) send(w, wire)
   }

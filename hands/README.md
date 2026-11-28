@@ -51,6 +51,7 @@ them, so a Mind can check before relying on one.
 | Where | Addition | Meaning |
 |---|---|---|
 | request | `{"type":"caps","to":"hands","id":"m1"}` | Reply `caps_result`: `sdk`, `release`, `oem`, `brand`, `model`, `locale`, `size`, `density`, `orientation`, `launcher`, `ime`, `secureLock`, `locked`, `gestureNav`, `imeTyping`, `screenshot`, `displays`, `features`. Best effort: any may be `null`. |
+| request | `{"type":"where","to":"hands","id":"m5"}` | Reply `where_result`: `ok`, `lat`/`lng` (3 decimals), `accuracy_m`, `at`, `age_s`, `source`, `place` (neighbourhood, city, province, country; no street), `locality`, `admin`, `country`; or `ok:false` with `error` `no_permission` / `off` / `unavailable`. Needs ACCESS_FINE or ACCESS_COARSE_LOCATION; the keep-alive service adds the `location` type while Bobby is awake, so it works with another app in front. The `wire` copy for watchers has no `lat`/`lng`. See mind/PROTOCOL-V2.md "Owner context". |
 | `screen` | `since:"<hash>"` | Same hash now: `{"type":"screen_result","re","same":true,"hash","app","size"}`, no `nodes`. Otherwise a full result. |
 | `screen` | `compact:true` | Nodes drop `false` booleans and `""` strings (`tap`, `edit`, `scroll`, `text`, `desc`, `cls`). |
 | `screen` | `image:true` (existing) | Cursor overlay hidden during capture; one retry after 350 ms when Android rate-limits; `image_error`: `secure`, `rate_limited`, `no_permission`, ... |

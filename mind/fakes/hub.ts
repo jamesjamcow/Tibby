@@ -119,6 +119,9 @@ export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
     } else if (m.type === "caps") {
       const c = phone.caps();
       if (c) fromHands({ type: "caps_result", re: m.id, ...c });
+    } else if (m.type === "where") {
+      const w = phone.whereNow();
+      if (w) fromHands({ type: "where_result", re: m.id, ...w });
     } else if (m.type === "observe") {
       const r = phone.observe(m.on !== false, fromHands);
       if (r) {

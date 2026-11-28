@@ -590,9 +590,17 @@ export class Phone {
     return out;
   }
 
+  /** What `where` answers (`where_result` body); null = no reply, like an older Hands. Tests may replace it. */
+  whereReply: any = { ok: true, lat: 43.472, lng: -80.545, accuracy_m: 20, age_s: 5, source: "fused", place: "Uptown, Waterloo, Ontario, Canada", locality: "Waterloo", admin: "Ontario", country: "Canada" };
+
+  whereNow(): any | null {
+    if (this.legacy || !this.whereReply) return null;
+    return { ...this.whereReply, at: Date.now() - (this.whereReply.age_s ?? 0) * 1000 };
+  }
+
   caps(): any {
     if (this.legacy) return null;
-    return { sdk: 35, oem: "Fake", model: "Pretend 1", locale: "en-US", size: [W, H], density: 2.625, launcher: LAUNCHER_PKG, ime: "com.google.android.inputmethod.latin", secureLock: true, locked: this.locked, gestureNav: true, imeTyping: true, screenshot: true, features: ["open", "since", "compact", "then_screen", "fast", "target_id", "target_key", "locked", "caps", "observe", "launch_fresh"] };
+    return { sdk: 35, oem: "Fake", model: "Pretend 1", locale: "en-US", size: [W, H], density: 2.625, launcher: LAUNCHER_PKG, ime: "com.google.android.inputmethod.latin", secureLock: true, locked: this.locked, gestureNav: true, imeTyping: true, screenshot: true, features: ["open", "since", "compact", "then_screen", "fast", "target_id", "target_key", "locked", "caps", "observe", "launch_fresh", "where"] };
   }
 
   // ---------- observing the user (teaching by showing) ----------
