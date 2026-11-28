@@ -4,7 +4,7 @@
 
 import type { Check, DoneWhen, HandsAct, ModelFn, Msg, Risk, SubgoalSpec, Target } from "./types";
 import { CHECK_SCHEMA, ESCALATE_SCHEMA, EXEC_SCHEMA } from "./prompts";
-import { checkScreen, describeCompact, findNode, nodeLabel, stableTarget, unreadable } from "./screen";
+import { checkScreen, describeCompact, doneInCode, findNode, fingerprint, nodeLabel, opensOnly, settling, stableTarget, unreadable, type DoneCtx } from "./screen";
 import { cleanQuestion, type Question } from "./ask";
 
 export type ActResult = { ok: boolean; error?: string; why?: string; app?: string; screen: Msg | null };
@@ -50,6 +50,8 @@ export type SubgoalRun = {
   mustAct?: boolean;
   /** Answers the user gave to earlier questions ("Which Alex? -> Alex Kim"), so they aren't asked again. */
   known?: string[];
+  /** Text Bobby itself put on the screen during this task: replacing that loses nothing of the user's. */
+  wrote?: string[];
 };
 
 export type SubgoalResult =
@@ -57,22 +59,43 @@ export type SubgoalResult =
   | { ok: false; cancelled?: boolean; reason: string; say: string; replan?: SubgoalSpec[]; degrade?: boolean };
 
 const MAX_BATCH = 4;
+/** A screen that is still loading is read again this many times, this far apart, before a done check. */
+const SETTLE_TRIES = 3;
+const SETTLE_MS = 700;
+/** Words in a task that ask for existing text to be changed, so replacing it is what the user wants. */
+const CHANGE_RE = /\b(change|replace|edit|update|rewrite|overwrite|rename|delete|remove|clear|erase|fix|correct)\b/i;
 export const IRREVERSIBLE_LABEL = /^\s*(send|send sms|send message|post|publish|pay|buy|purchase|place order|delete|remove|call|submit|confirm purchase)\b/i;
 
 export class Executor {
+  /** The screen the last done check looked at, after waiting for it to load. */
+  private lastSettled: Msg | null = null;
   constructor(private d: ExecDeps) {}
 
-  /** Is the sub-goal finished on this screen? Code first; the cheap model only when code can't tell. */
-  async isDone(dw: DoneWhen, screen: Msg | null, actApp?: string): Promise<string | null> {
-    const why = checkScreen(dw, screen, actApp);
-    if (why !== "unknown") return why;
+  /**
+   * Is the sub-goal finished on this screen? A screen that is still loading is given a moment
+   * first. Code decides when its check alone proves it; otherwise (code can't tell, or its check
+   * holds but proves too little) the cheap model check needs to see the goal state on screen.
+   */
+  async isDone(dw: DoneWhen, screen: Msg | null, actApp?: string, ctx: DoneCtx = {}): Promise<string | null> {
+    if (!opensOnly(dw, ctx)) screen = await this.settle(screen);
+    this.lastSettled = screen;
+    const why = doneInCode(dw, screen, actApp, ctx);
+    if (why !== "unknown" && why !== "weak") return why;
     if (!screen) return "no screen";
     this.d.counters.check += 1;
+    const lines = [`Step: ${dw.describe}`];
+    if (ctx.goal && ctx.goal !== dw.describe) lines.push(`Sub-goal: ${ctx.goal}`);
+    if (ctx.task) lines.push(`Whole task: ${ctx.task}`);
+    lines.push(`Today: ${new Date().toDateString()}`);
+    if (why === "weak") {
+      const found = [dw.app && `${dw.app} in front`, dw.text_present?.length && `"${dw.text_present.join('" or "')}" visible`, dw.text_absent?.filter(Boolean).length && `"${dw.text_absent.join('", "')}" gone`, dw.field && `a field holding "${dw.field.value}"`].filter(Boolean);
+      lines.push(`What a simple check found on screen: ${found.join(", ")}. That alone may not prove the step is finished.`);
+    }
     const r = await this.d.race(this.d.model({
       purpose: "check",
       role: "check",
       system: this.d.systems.check,
-      user: `Step: ${dw.describe}\n\nCurrent screen:\n${describeCompact(screen)}`,
+      user: `${lines.join("\n")}\n\nCurrent screen:\n${describeCompact(screen)}`,
       schema: CHECK_SCHEMA,
       maxTokens: 200,
       timeoutMs: 10_000,
@@ -80,6 +103,16 @@ export class Executor {
     if (!r) return "cancelled";
     if (r.json?.done === true) return null;
     return r.json ? `not done: ${r.json.why}` : "check failed";
+  }
+
+  /** Waits (on the phone) while the screen looks like it is still loading; returns the screen after. */
+  private async settle(screen: Msg | null): Promise<Msg | null> {
+    for (let i = 0; i < SETTLE_TRIES && screen && settling(screen); i++) {
+      if ((await this.d.gate()) === "cancelled") break;
+      const r = await this.d.act({ do: "wait", ms: SETTLE_MS }, { fast: true });
+      screen = r.screen ?? (await this.d.readScreen()) ?? screen;
+    }
+    return screen;
   }
 
   /** Runs a shortcut's deterministic acts, then checks done_when. */
@@ -99,7 +132,7 @@ export class Executor {
       screen = res.screen;
       app = res.app;
     }
-    const why = await this.isDone(spec.done_when, screen, app);
+    const why = await this.isDone(spec.done_when, screen, app, { goal: spec.goal, task: run.taskGoal });
     if (why === null) return { ok: true, trace: [], how: "direct" };
     this.d.log(`exec: direct acts ran but "${spec.done_when.describe}" isn't true yet (${why})`);
     return { ok: false, reason: why, say: "", degrade: true };
@@ -117,6 +150,25 @@ export class Executor {
     // A run the user steered isn't a recipe: next time the screen may offer different choices.
     let asked = false;
     const done = (): SubgoalResult => ({ ok: true, trace: asked ? [] : trace, how: "grounded" });
+    // Improvising around a taught skill: its check came from one demo, so only the model check can pass it.
+    const ctx: DoneCtx = { goal: spec.goal, task: run.taskGoal, strict: !!spec.guide };
+    // The screen the model check last said isn't finished: not asked again until the screen changes.
+    let refuted = "";
+    /** Done in code, or (when code's check holds but proves too little) by the model check. */
+    const finished = async (s: Msg): Promise<{ done: boolean; screen: Msg }> => {
+      const code = doneInCode(spec.done_when, s, undefined, ctx);
+      if (code === null) return { done: true, screen: s };
+      if (code !== "weak" || fingerprint(s) === refuted) return { done: false, screen: s };
+      this.lastSettled = null;
+      const why = await this.isDone(spec.done_when, s, undefined, ctx);
+      const seen = this.lastSettled ?? s;
+      if (why === null) return { done: true, screen: seen };
+      if (why !== "cancelled") {
+        refuted = fingerprint(seen);
+        history.push(`not finished yet: ${why}`);
+      }
+      return { done: false, screen: seen };
+    };
     while (steps < run.budget) {
       if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
       const unreadableNow = (s: Msg | null) => !!s && unreadable(s);
@@ -127,8 +179,12 @@ export class Executor {
         continue;
       }
       if (screen.locked) return { ok: false, reason: "locked", say: "Your phone is locked, so I can't do that. Unlock it and ask me again." };
-      const doneWhy = checkScreen(spec.done_when, screen);
-      if (doneWhy === null && !(run.mustAct && steps === 0)) return done();
+      if (!(run.mustAct && steps === 0)) {
+        const f = await finished(screen);
+        if (f.done) return done();
+        screen = f.screen;
+      }
+      if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
 
       const stuck = mismatches >= 2 || unreadableNow(screen);
       let reply: any = null;
@@ -200,8 +256,9 @@ export class Executor {
       }
 
       if (reply.status === "done" || (!escalated && reply.status === "act" && (!reply.actions || reply.actions.length === 0))) {
-        const why = await this.isDone(spec.done_when, screen);
+        const why = fingerprint(screen) === refuted ? "the screen hasn't changed since the check said it isn't finished" : await this.isDone(spec.done_when, screen, undefined, ctx);
         if (why === null) return done();
+        if (why !== "cancelled") refuted = fingerprint(screen);
         history.push(`claimed done, but the check says: ${why}`);
         mismatches += 1;
         steps += 1;
@@ -229,6 +286,16 @@ export class Executor {
           break;
         }
         const label = built.label;
+        if (built.act.do === "type") {
+          const held = holdsOthersText(built.act, i === 0 ? screen : current, run.wrote ?? []);
+          const asked = built.act.mode === "replace" && CHANGE_RE.test(run.taskGoal);
+          if (held !== null && built.act.mode !== "append" && !asked) {
+            history.push(`${describe(a, screen)} -> refused: the field already holds "${clipText(held)}". Typing replaces it. To add, set mode "append"; to write something new, create a new note or page instead. Replace only when the user asked to change that text.`);
+            batchOk = false;
+            mismatches += 1;
+            break;
+          }
+        }
         const irreversible = !!a.irreversible || ((a.do === "tap" || a.do === "long_press") && IRREVERSIBLE_LABEL.test(label));
         if (irreversible && !(spec.risk === "irreversible" && run.confirmed)) {
           const ok = await this.d.confirm(`${label || "This step"} (${run.taskGoal})`);
@@ -255,10 +322,7 @@ export class Executor {
         trace.push({ act: built.stable, expect, label });
       }
       if (batchOk) mismatches = 0;
-      if (batchOk && current !== screen) {
-        const why = checkScreen(spec.done_when, current);
-        if (why === null) return done();
-      }
+      if (batchOk && current !== screen && (await finished(current)).done) return done();
       void escalatedHere;
     }
     return { ok: false, reason: "budget", say: "This is taking too many steps, so I've stopped. Sorry about that." };
@@ -269,6 +333,7 @@ export class Executor {
     const lines: string[] = [];
     lines.push(`Task: ${run.taskGoal}`);
     lines.push(`Sub-goal: ${run.spec.goal}`);
+    lines.push(`Today: ${new Date().toDateString()}`);
     const checks = [dw.app && `app ${dw.app} in front`, dw.text_present?.length && `"${dw.text_present.join('" or "')}" visible`, dw.text_absent?.length && `"${dw.text_absent.join('", "')}" gone`].filter(Boolean);
     lines.push(`Done when: ${dw.describe}${checks.length ? ` (${checks.join(", ")})` : ""}`);
     if (run.spec.risk === "irreversible") lines.push(run.confirmed ? "This sub-goal is the irreversible step; the user has confirmed it." : "This sub-goal is irreversible.");
@@ -298,6 +363,7 @@ function toSpec(s: any): SubgoalSpec {
     risk: (s?.risk === "irreversible" ? "irreversible" : "safe") as Risk,
     done_when: {
       describe: String(dw.describe ?? s?.goal ?? ""),
+      planned: true,
       ...(dw.app ? { app: String(dw.app) } : {}),
       ...(dw.text_present ? { text_present: [String(dw.text_present)] } : {}),
       ...(dw.text_absent ? { text_absent: [String(dw.text_absent)] } : {}),
@@ -346,9 +412,11 @@ export function buildAct(a: any, screen: Msg, index: number, allowXY: boolean): 
     case "tap":
     case "long_press":
       return both({ do: a.do }, true);
-    case "type":
+    case "type": {
       if (typeof a.text !== "string" || !a.text) return { error: "type needs text" };
-      return both({ do: "type", text: a.text }, !!(node || a.target_text));
+      const mode = a.mode === "append" || a.mode === "replace" ? { mode: a.mode as "append" | "replace" } : {};
+      return both({ do: "type", text: a.text, ...mode }, !!(node || a.target_text));
+    }
     case "swipe":
       if (!["left", "right", "up", "down"].includes(a.dir)) return { error: "swipe needs a direction" };
       return both({ do: "swipe", dir: a.dir }, !!(node || a.target_text));
@@ -365,6 +433,30 @@ export function buildAct(a: any, screen: Msg, index: number, allowXY: boolean): 
   }
 }
 
+const clipText = (t: string, max = 60) => (t.length > max ? t.slice(0, max - 1) + "…" : t);
+
+/**
+ * What the field a `type` would replace already holds, when that is someone's own text: not
+ * empty, not its placeholder, not a search box, and not something Bobby typed in this task.
+ * Null when replacing it loses nothing.
+ */
+export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string[]): string | null {
+  if (!screen) return null;
+  const nodes: any[] = Array.isArray(screen.nodes) ? screen.nodes : [];
+  const on = act.on;
+  const nd = on
+    ? Number.isInteger(on.n) ? nodes.find((x) => x.n === on.n) : findNode(screen, { key: on.key, id: on.id, text: on.text })
+    : nodes.find((x) => x.edit && x.focused);
+  if (!nd || !nd.edit || nd.password) return null;
+  const held = String(nd.text ?? "").trim();
+  if (!held || held === String(nd.hint ?? "").trim()) return null;
+  if (/search/i.test(`${nd.hint ?? ""} ${nd.desc ?? ""} ${nd.id ?? ""}`)) return null;
+  const low = held.toLowerCase();
+  const ours = wrote.map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 2);
+  if (ours.some((w) => low.includes(w) || w.includes(low))) return null;
+  return held;
+}
+
 function describe(a: any, screen: Msg): string {
   const n = Number.isInteger(a.n) ? a.n : -1;
   const label = n >= 0 ? nodeLabel(screen, n) : a.target_text || (a.x >= 0 ? `pixel ${a.x},${a.y}` : "");
@@ -373,7 +465,7 @@ function describe(a: any, screen: Msg): string {
     case "long_press":
       return `${a.do} "${label}"`;
     case "type":
-      return `type "${a.text}"${label ? ` into "${label}"` : ""}`;
+      return `type "${a.text}"${a.mode === "append" ? " (append)" : ""}${label ? ` into "${label}"` : ""}`;
     case "swipe":
       return `swipe ${a.dir}`;
     case "key":

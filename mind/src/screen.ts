@@ -1,6 +1,6 @@
 // Turns a `screen_result` into a few compact lines for the model, and small helpers around it.
 
-import type { Check, ScreenNode, Target } from "./types";
+import type { Check, DoneWhen, ScreenNode, Target } from "./types";
 
 /** Friendly names for common packages, so the model and Bobby see "Gmail", not a package id. */
 export const APP_LABELS: Record<string, string> = {
@@ -209,6 +209,69 @@ export function checkScreen(c: Check | undefined, r: { [k: string]: any } | null
     if (val !== want && !(want && val.includes(want))) return `field holds "${nd.text ?? ""}", not "${c.field.value}"`;
   }
   return null;
+}
+
+/** Fewer useful nodes than this: the app is still loading or between pages. */
+const SPARSE_NODES = 4;
+
+/** A screen with almost nothing on it yet (an app still loading, a page mid-transition). */
+export function settling(r: { [k: string]: any } | null): boolean {
+  if (!r || r.locked) return false;
+  const nodes: any[] = Array.isArray(r.nodes) ? r.nodes : [];
+  return nodes.filter((n) => LABEL(n).length > 0 || n.tap || n.edit).length < SPARSE_NODES;
+}
+
+/** Is `goal` only about bringing `app` to the front ("Open Gmail")? */
+export function opensApp(goal: string | undefined, app: string | undefined): boolean {
+  if (!goal || !app) return false;
+  const m = /^\s*(?:open|launch|start|switch to|go to|bring up)\s+(?:the\s+)?(.+?)(?:\s+app)?[\s.!]*$/i.exec(goal);
+  if (!m) return false;
+  const name = m[1].trim().toLowerCase();
+  if (appMatches(app, name)) return true;
+  // "Google Calendar" for Calendar: only a maker's name may be left once the app's name is taken out.
+  const label = appLabel(app).toLowerCase();
+  const i = name.indexOf(label);
+  return label.length > 2 && i >= 0 && /^(?:\s|google|samsung|android|my|the|app)*$/.test(name.slice(0, i) + " " + name.slice(i + label.length));
+}
+
+export type DoneCtx = {
+  /** The sub-goal's own words ("Open the latest email"). */
+  goal?: string;
+  /** The whole task, for the model check ("Reply to the latest email with ..."). */
+  task?: string;
+  /** Code alone decides nothing (the executor is improvising around a taught skill's demo-made check). */
+  strict?: boolean;
+};
+
+/**
+ * A sub-goal's `done_when`, in code. Returns null when that alone shows the sub-goal finished, a
+ * reason when it shows it isn't, "unknown" when code has nothing to test, and "weak" when the
+ * code check holds but doesn't prove the goal: only the app in front for a goal that is more than
+ * opening it, a check the planner model guessed, or a screen that is still loading. On "weak"
+ * and "unknown" the cheap model check decides.
+ */
+export function doneInCode(dw: DoneWhen | undefined, r: { [k: string]: any } | null, actApp?: string, ctx: DoneCtx = {}): string | null {
+  const why = checkScreen(dw, r, actApp);
+  // A check made from one demo is only a hint, either way, once the executor does it differently.
+  if (why !== null && ctx.strict && r && !r.locked) return "unknown";
+  if (why !== null || !dw) return why;
+  if (appOnly(dw)) {
+    // Opening the app is the whole goal: the app in front is the proof (Hands waits for it to load).
+    if (ctx.goal === undefined || opensApp(ctx.goal, dw.app)) return ctx.strict ? "weak" : null;
+    return "weak";
+  }
+  if (settling(r)) return "weak";
+  return dw.planned || ctx.strict ? "weak" : null;
+}
+
+/** The check names only the app in front. */
+export function appOnly(dw: DoneWhen): boolean {
+  return !!dw.app && !dw.text_present?.length && !dw.text_absent?.filter(Boolean).length && !dw.field;
+}
+
+/** A done check that needs no waiting for the screen to load: an app-only check of an "Open <app>" goal. */
+export function opensOnly(dw: DoneWhen, ctx: DoneCtx): boolean {
+  return appOnly(dw) && (ctx.goal === undefined || opensApp(ctx.goal, dw.app));
 }
 
 /**

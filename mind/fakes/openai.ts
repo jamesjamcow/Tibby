@@ -294,6 +294,12 @@ function check(user: string): any {
   const values = [...(/has just been done/.test(user) ? (/^Step: .* with (.*?) has just been done/m.exec(user)?.[1] ?? "") : "").matchAll(/\w+: ([^,]+)/g)].map((m) => m[1].trim());
   const screen = user.split("Current screen:")[1] ?? "";
   if (values.length) return { done: values.some((v) => screen.includes(`"${v}"`)), why: "looked for what was entered" };
+  // The code check held but proved too little: a lenient model goes along unless the screen is a
+  // form still open with its Save button (tests override this for stricter cases).
+  if (/What a simple check found on screen/.test(user)) {
+    const formOpen = /"Save" \((Button|TextView)\) tap/.test(screen) && !/Saved|saved/.test(screen);
+    return { done: !formOpen, why: formOpen ? "the form is still open" : "the screen shows it" };
+  }
   return { done: /Ticket saved|Sent/.test(user), why: "checked the screen" };
 }
 
