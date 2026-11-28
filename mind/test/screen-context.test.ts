@@ -119,6 +119,11 @@ test("a picture the text doesn't describe: the router asks to look, then decides
     return { ...NONE, route: "tasks", say: "On it.", tasks: [{ title: "Ramen near me", goal: "Find ramen places nearby", done_say: "", shortcut_id: "maps.search", slots: [{ name: "query", value: "ramen near me" }], app: "", subgoals: [] }] };
   });
   try {
+    let detail = "";
+    t.ai.override("look", (_user, body) => {
+      detail = String(body?.input?.[1]?.content?.find((p: any) => p.type === "input_image")?.detail ?? "");
+      return null;
+    });
     t.hub.phone.show(IG, [{ key: "photo", desc: "Photo", cls: "ImageView", bounds: [0, 300, 1080, 1500] }, { key: "user", text: "jordan.eats", cls: "TextView", bounds: [140, 120, 700, 220] }], "a photo of a bowl of ramen");
     t.mouth!.request("find me a place to get some of this food");
     assert.ok(await until(() => ended(t).length > 0, 6000), "ended");
@@ -126,6 +131,7 @@ test("a picture the text doesn't describe: the router asks to look, then decides
     const look = t.ai.calls.find((c) => c.role === "look");
     assert.ok(look, "one look call");
     assert.equal(look!.images, 1, "with the screenshot");
+    assert.equal(detail, "low", "at low detail: enough to tell what a photo shows, far fewer tokens");
     assert.match(look!.user, /What to find out: What food is in the photo\?/);
     assert.match(look!.user, /\(image: Photo\)/, "and the screen text");
     assert.match(routed[1], /saw: The screenshot shows a photo of a bowl of ramen\./);

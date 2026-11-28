@@ -80,6 +80,7 @@ By hand, in four terminals: `npm run hub`, `npm run mind`, `npm run caller`, `np
 | `MIND_CONFIRM` | `config.env` | `always` (default), `unknown_contacts`, `never`. |
 | `MIND_TEACH_MODEL`, `MIND_TEACH_EFFORT` | `config.env` | The one call that names a taught skill and finds its slots. Defaults: the escalation model, `low`. |
 | `MIND_LOOK_MODEL`, `MIND_LOOK_EFFORT` | `config.env` | The look step: what a picture the user points at shows. Defaults: the escalation model, `low`. |
+| `MIND_LOOK_DETAIL` | `config.env` | How finely the look step sees the screenshot: `low` (default: fitted in 512x512, about 440 input tokens on the emulator's photo against 1,670 at `auto`, same answer), `high`, `auto` or `original`. Escalation always uses `auto`. |
 | `MIND_TEACH_MODE` | `config.env` | How taught skills run: `hybrid` (default), `script`, `guided`, `pixels`. The others exist for `npm run teach:bench`. |
 | `MIND_ASK_MAX` | `config.env` | Most questions Bobby may ask per request before it starts, and again per task while it runs. Default `1`; `0` never asks (he guesses, as before). |
 | `MIND_APPS` | `config.env` | The phone's installed apps, for a Hands that doesn't send them: `Maps=com.google.android.apps.maps,Weather=com.sec.android.daemonapp\|samsungweather://` (label, package, and a link after the bar for an app with no icon). Written by `npm run apps`; not a secret. Ignored once Hands answers `apps`. |
