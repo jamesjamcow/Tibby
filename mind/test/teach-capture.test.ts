@@ -227,3 +227,24 @@ test("an end check by absence must not already hold on a screen on the way", () 
   const c = changeBetween(start, end, [], [middle]);
   assert.equal(c.text_absent, undefined, JSON.stringify(c));
 });
+
+test("the search's check skips result rows even when an address has no numbers", () => {
+  const plain = results("h-plain", "Relevance", row("k1", "Tim Hortons · Coffee shop · University Avenue West", 1100), row("k2", "Tim Hortons · Coffee shop · King Street North", 1400));
+  const c = changeBetween(suggest, plain, ["Tim Hortons"]);
+  assert.ok(!(c.text_present ?? []).some((t) => t.includes("Tim Hortons")), JSON.stringify(c));
+});
+
+test("tap, a loading screen, the app scrolling, then the page: the page is the tap's", () => {
+  let seq = 0;
+  const f = (o: any): Msg => ({ type: "observed", seq: ++seq, ...o });
+  const demo = readDemo(
+    [
+      f({ kind: "tap", app: MAPS, hash: "h-distance", node: univ }),
+      f({ kind: "screen", screen: sortingHalf }),
+      f({ kind: "scroll", app: MAPS, hash: "h-half", dir: "up" }),
+      f({ kind: "screen", screen: place }),
+    ],
+    { initial: byDistance },
+  );
+  assert.equal(demo.steps[0].post?.hash, "h-place");
+});

@@ -286,7 +286,11 @@ export function readDemo(events: Msg[], opts: { launcher?: string; initial?: Msg
   );
   /** A screen has come since the last action: a scroll before one is the app moving by itself. */
   let settled = true;
-  for (const e of sorted) {
+  // Scrolls after the last action lead to nothing: what settles after them is that action's.
+  let end = sorted.length;
+  while (end > 0 && sorted[end - 1].kind !== "tap" && sorted[end - 1].kind !== "long_press" && sorted[end - 1].kind !== "type" && sorted[end - 1].kind !== "key") end -= 1;
+  for (const [i, e] of sorted.entries()) {
+    if (e.kind === "scroll" && i >= end) continue;
     if (e.kind === "screen") {
       const s = e.screen;
       if (!s || typeof s !== "object" || isOwn(String(s.app ?? ""))) continue;
@@ -439,9 +443,9 @@ export function changeBetween(pre: Msg | null, post: Msg | null, typed: string[]
     if (seen.has(k) || before.some((b) => b.includes(k))) continue;
     seen.add(k);
     const held = typed.find((t) => t.length >= 2 && k.includes(lc(t)));
-    // Holding what was typed, and nothing else that changes from one search to the next (an
-    // address, a distance): "Results for socks", not "Tim Hortons · 247 King St N".
-    if (held && x.label.length <= 80 && !/\d/.test(k.replace(lc(held), ""))) ranked.push({ label: x.label, rank: 0 });
+    // Holding what was typed, and nothing else that changes from one search to the next: a
+    // plain label ("Results for socks"), not a result row with its address and distance.
+    if (held && x.label.length <= 80 && !x.label.includes(FOLD) && !/\d/.test(k.replace(lc(held), ""))) ranked.push({ label: x.label, rank: 0 });
     else if (!looksLive(x.label)) ranked.push({ label: x.label, rank: x.active ? 1 : 2 });
   }
   ranked.sort((a, b) => a.rank - b.rank);
