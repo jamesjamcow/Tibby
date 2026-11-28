@@ -1,7 +1,17 @@
 import Native from './BobbyHandsModule';
 import type { HandsStatus, SettingsPage, UnlockStatus } from './BobbyHands.types';
+import { installTimerPump } from './timers';
 
 export * from './BobbyHands.types';
+
+// With the app in the back, React Native's timers don't fire; the keep-alive service ticks these
+// instead (src/timers.ts). Installed at import, before the parts start any timer.
+try {
+  const pump = installTimerPump(globalThis as never);
+  Native.addListener('onTimerTick', pump);
+} catch (e) {
+  console.warn(`bobby-hands: background timers unavailable: ${String(e)}`);
+}
 
 /** Sets the hub's token. Stored on the phone, so it survives restarts. */
 export function configure(options: { token: string }): void {

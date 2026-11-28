@@ -17,6 +17,9 @@ export interface VoiceCallbacks {
   onToolCall(name: string, args: Record<string, unknown>, callId: string): void;
   /** The user started talking (voice activity), e.g. over Bobby or during a task. */
   onSpeechStarted(): void;
+  /** A model response began or ended (Realtime response.created / response.done). Sessions that
+   *  implement `respond()` must report these. `spoke`: the response said something out loud. */
+  onResponse?(e: { phase: "created" | "done"; id: string; status?: string; spoke?: boolean }): void;
 }
 
 export interface VoiceSession {
@@ -33,6 +36,10 @@ export interface VoiceSession {
   speak(text: string): void;
   /** Return a tool's result; `respond` lets the model speak after it. */
   toolResult(callId: string, output: string, respond: boolean): void;
+  /** Optional: let the model answer now (a bare response.create). A session that has it reports
+   *  onResponse events and never answers on its own: the Mouth then starts every response itself,
+   *  one at a time (OpenAI Realtime allows one active response per conversation). */
+  respond?(): void;
 }
 
 export type VoiceFactory = (cb: VoiceCallbacks) => Promise<VoiceSession>;

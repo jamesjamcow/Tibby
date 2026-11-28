@@ -100,6 +100,9 @@ type Screen =
   | { kind: "cal_edit" }
   | { kind: "cal_view" }
   | { kind: "nav" }
+  | { kind: "maps_route" }
+  | { kind: "maps_results" }
+  | { kind: "maps_place"; row: number }
   | { kind: "search" }
   | { kind: "settings_page"; page: string }
   | { kind: "tickets" }
@@ -165,6 +168,11 @@ export class Phone {
   calDraft = { title: "", begin: 0 };
   events: { title: string; begin: number }[] = [];
   navPlace = "";
+  /** Maps after an open shows only a splash (2 nodes) for this long, like the S21 does. */
+  mapsLoadMs = 0;
+  private mapsReadyAt = 0;
+  /** Search results: name, distance, sponsored. */
+  mapsRows: { name: string; km: number; ad?: boolean }[] = [];
   query = "";
   ticketSaved = false;
   projects: string[] = ["Website redesign", "Q3 planning"];
@@ -245,6 +253,9 @@ export class Phone {
       case "cal_view":
         return APPS.calendar.pkg;
       case "nav":
+      case "maps_route":
+      case "maps_results":
+      case "maps_place":
         return APPS.maps.pkg;
       case "search":
         return APPS.google.pkg;
@@ -453,6 +464,39 @@ export class Phone {
       case "cal_view":
         statusBar();
         this.events.forEach((e, i) => out.push({ key: `cal.ev${i}`, text: e.title, cls: "TextView", bounds: [40, 300 + i * 150, 1040, 420 + i * 150], tap: true }));
+        break;
+      case "maps_route":
+      case "maps_results":
+      case "maps_place":
+        if (now < this.mapsReadyAt) {
+          out.push({ key: "maps.splash", desc: "Google Maps", cls: "FrameLayout", bounds: [0, 0, W, H] }, { key: "maps.logo", cls: "ImageView", bounds: [440, 1100, 640, 1300] });
+          break;
+        }
+        statusBar();
+        if (s.kind === "maps_route") {
+          out.push(
+            { key: "mr.from", text: "Your location", cls: "EditText", bounds: [40, 120, 1040, 200], tap: true },
+            { key: "mr.to", text: this.navPlace, cls: "EditText", bounds: [40, 220, 1040, 300], tap: true },
+            { key: "mr.drive", desc: "Driving mode: 12 min", cls: "Button", bounds: [40, 320, 300, 400], tap: true },
+            { key: "mr.start", text: "Start", cls: "Button", bounds: [40, 2100, 400, 2200], tap: true },
+          );
+        } else if (s.kind === "maps_results") {
+          out.push({ key: "mq.box", text: this.query, cls: "EditText", bounds: [40, 120, 1040, 220], tap: true }, { key: "mq.sort", text: "Relevance", cls: "Button", bounds: [40, 240, 300, 320], tap: true });
+          this.mapsRows.forEach((r, i) =>
+            out.push(
+              { key: `mq.row${i}`, text: `${r.ad ? "Sponsored · " : ""}${r.name} · ${r.km} km`, cls: "TextView", bounds: [40, 400 + i * 200, 800, 560 + i * 200], tap: true },
+              { key: `mq.dir${i}`, text: "Directions", cls: "Button", bounds: [820, 400 + i * 200, 1040, 560 + i * 200], tap: true },
+            ),
+          );
+        } else {
+          const r = this.mapsRows[s.row];
+          out.push(
+            { key: "mp.name", text: r?.name ?? "?", cls: "TextView", bounds: [40, 1200, 1040, 1300] },
+            { key: "mp.dist", text: `${r?.km ?? 0} km · Open now`, cls: "TextView", bounds: [40, 1320, 1040, 1400] },
+            { key: "mp.dir", text: "Directions", cls: "Button", bounds: [40, 1450, 300, 1550], tap: true },
+            { key: "mp.start", text: "Start", cls: "Button", bounds: [320, 1450, 600, 1550], tap: true },
+          );
+        }
         break;
       case "nav":
         statusBar();
@@ -768,6 +812,7 @@ export class Phone {
       return;
     }
     if (k.startsWith("pj.row:")) return this.go({ kind: "proj_detail", name: k.slice(7) });
+    if (k.startsWith("mq.row")) return this.go({ kind: "maps_place", row: Number(k.slice(6)) });
     if (k.startsWith("notif:")) {
       const app = k.slice(6);
       if (app === APPS.gmail.pkg) {
@@ -965,6 +1010,18 @@ export class Phone {
       if (/CALL$/.test(action)) return { ok: false, error: "no_permission", why: "CALL is never used; DIAL only" };
       this.dialNumber = decodeURIComponent(uri.slice(4));
       this.go({ kind: "dialer" });
+      return { ok: true };
+    }
+    if (scheme === "https" && /^https:\/\/www\.google\.com\/maps\/dir\//.test(uri)) {
+      this.navPlace = parseQuery(uri.split("?")[1] ?? "").destination ?? "";
+      this.mapsReadyAt = Date.now() + this.mapsLoadMs;
+      this.go({ kind: "maps_route" });
+      return { ok: true };
+    }
+    if (scheme === "geo" && this.mapsRows.length) {
+      this.query = parseQuery(uri.split("?")[1] ?? "").q ?? "";
+      this.mapsReadyAt = Date.now() + this.mapsLoadMs;
+      this.go({ kind: "maps_results" });
       return { ok: true };
     }
     if (scheme === "google.navigation" || scheme === "geo") {

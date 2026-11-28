@@ -111,7 +111,11 @@ Hands.clearOpenedFromNotification();
 ```
 
 - Leave keep-alive on while Bobby is awake (`status().keepAlive` says if it is running);
-  `stopKeepAlive()` ends it.
+  `stopKeepAlive()` ends it. With the app in the back, React Native's `setTimeout` and
+  `setInterval` don't fire (no display frames; Samsung stops frame callbacks for background apps).
+  Importing `bobby-hands` wraps the global timers (`src/timers.ts`), and while keep-alive runs it
+  fires the overdue ones every 250 ms. Import `bobby-hands` at startup, before any part starts a
+  timer.
   Tapping its notification opens the app with `openedFromNotification()` true (show settings, don't
   wake).
 - `status()` is cheap; polling it every second for status lights is fine. `status().peers` says who

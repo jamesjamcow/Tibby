@@ -78,7 +78,7 @@ export type Timing = {
   confirmMs: number;
   /** A barge-in with nothing after it resumes the task after this long. */
   bargeMs: number;
-  /** Teaching: this long with no new action from the user (after at least one) ends the demo. */
+  /** Teaching: this long with no new action or new screen from the user (after at least one action) ends the demo. Long enough for someone explaining as they go. */
   teachIdleMs: number;
   /** Teaching: a demo is never watched for longer than this. */
   teachMaxMs: number;
@@ -103,7 +103,7 @@ export const DEFAULT_TIMING: Timing = {
   sayWaitMs: 4_000,
   confirmMs: 30_000,
   bargeMs: 4_000,
-  teachIdleMs: 25_000,
+  teachIdleMs: 40_000,
   teachMaxMs: 300_000,
   observeMs: 2_500,
   askMs: 30_000,
@@ -186,6 +186,15 @@ export type SubgoalSpec = {
   risk: Risk;
   /** Deterministic acts to try first (from a shortcut). On failure the grounded executor takes over. */
   direct?: HandsAct[];
+  /**
+   * How long the direct acts' result may take to show (an app still loading after an open): the
+   * screen is re-read and done_when re-checked until then, before the screen-driven fallback.
+   */
+  settleMs?: number;
+  /** What Bobby says when this sub-goal fails, instead of the executor's line. */
+  failSay?: string;
+  /** Never saved or replayed as a recipe (the right taps change from run to run). */
+  noRecipe?: boolean;
   /** For irreversible sub-goals: the one-line summary the user confirms ("Email to Sam: 'I'm late'"). */
   confirm?: string;
   /** Bobby's line when this sub-goal starts. */

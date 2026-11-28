@@ -15,7 +15,9 @@ import android.os.PowerManager
 /**
  * A foreground service that keeps the app's JavaScript (Mind, Mouth, Caller) alive while other
  * apps are on screen. Started when Bobby wakes. Uses the microphone type when RECORD_AUDIO is
- * granted (the Mouth listens), otherwise dataSync.
+ * granted (the Mouth listens), otherwise dataSync. While it runs it ticks the app's JavaScript
+ * timers (see hands/src/timers.ts): with the app in the back, React Native gets no display frames
+ * to fire them on.
  */
 class KeepAliveService : Service() {
   companion object {
@@ -28,6 +30,7 @@ class KeepAliveService : Service() {
       private set
     private const val LOCK_MS = 30 * 60 * 1000L
     private const val RENEW_MS = 25 * 60 * 1000L
+    private const val TICK_MS = 250L
 
     fun start(ctx: Context, text: String) {
       val i = Intent(ctx, KeepAliveService::class.java).putExtra(EXTRA_TEXT, text)
@@ -76,6 +79,8 @@ class KeepAliveService : Service() {
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bobby:keepalive").apply { setReferenceCounted(false) }
     }
     renew.run()
+    handler.removeCallbacks(tick)
+    handler.post(tick)
     running = true
     return START_STICKY
   }
@@ -94,8 +99,17 @@ class KeepAliveService : Service() {
     }
   }
 
+  /** Fires overdue JavaScript timers. Handler messages run without display frames. */
+  private val tick = object : Runnable {
+    override fun run() {
+      BobbyHandsModule.emitTimerTick()
+      handler.postDelayed(this, TICK_MS)
+    }
+  }
+
   override fun onDestroy() {
     handler.removeCallbacks(renew)
+    handler.removeCallbacks(tick)
     running = false
     wake?.let { if (it.isHeld) it.release() }
     wake = null

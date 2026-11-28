@@ -349,7 +349,7 @@ class HandsService : AccessibilityService() {
 
   /**
    * `{"type":"observe","on":true|false}`. On: the service also asks Android for clicks, long
-   * clicks, text changes and scrolls, and a [Recorder] turns them and the settled screens between
+   * clicks, focus changes, text changes and scrolls, and a [Recorder] turns them and the settled screens between
    * them into `observed` frames. Off: what was still being collected is sent, then the reply.
    */
   private fun handleObserve(o: JSONObject): JSONObject {
@@ -446,6 +446,7 @@ class HandsService : AccessibilityService() {
           ref = src, viewId = src?.viewIdResourceName ?: "", bounds = bounds,
           password = password, editable = src?.isEditable == true,
           dx = e.scrollDeltaX.coerceAtLeast(-1_000_000), dy = e.scrollDeltaY.coerceAtLeast(-1_000_000),
+          parts = if (password) emptyList() else e.text?.mapNotNull { it?.toString()?.trim()?.ifEmpty { null } } ?: emptyList(),
         )
         exec.execute { try { rec.event(seen) } catch (ex: Exception) { Hub.log("observe: event failed: $ex") } }
       }

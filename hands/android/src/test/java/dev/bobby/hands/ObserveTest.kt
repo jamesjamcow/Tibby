@@ -156,4 +156,61 @@ class ObserveTest {
     assertFalse(Protocol.parseAct(j("""{"do":"launch","app":"Projects"}""")).fresh)
     assertTrue(Caps.FEATURES.containsAll(listOf("observe", "launch_fresh")))
   }
+
+  private fun focused(ref: Any?, cls: String = "android.widget.FrameLayout", editable: Boolean = false, pkg: String = "com.x") =
+    SeenEvent(Recorder.TYPE_VIEW_FOCUSED, pkg, cls, ref = ref, editable = editable)
+
+  @Test fun theKeyboardsEnterIsFocusLeavingTheFieldWithNoTap() {
+    // Maps: type "Tim Hortons", press the keyboard's search key. Focus moves to the search bar's
+    // container; there is no click.
+    val now = longArrayOf(1000)
+    val r = Rig(now)
+    r.rec.start(dialog)
+    r.rec.event(typed("Tim Hortons"))
+    now[0] += Recorder.TYPING_IDLE_MS
+    r.rec.idle()
+    r.rec.screen(snap("h-suggest", dialog.nodes[0], node(1, "Tim Hortons", fieldRef, "name_input", edit = true), node(2, "Tim Hortons · See locations")))
+    now[0] += 1500
+    r.rec.event(focused(Any()))
+    r.rec.screen(snap("h-results", node(0, "Relevance")))
+    assertEquals(listOf("type", "screen", "key", "screen"), r.kinds())
+    val key = r.out[2]
+    assertEquals("enter", key.getString("name"))
+    assertEquals("on the screen the typing left", "h-suggest", key.getString("hash"))
+    // Once: a second focus change is not a second enter.
+    r.rec.event(focused(Any()))
+    assertEquals(4, r.out.size)
+  }
+
+  @Test fun focusMovingAfterATapAnotherFieldOrLongAfterIsNotEnter() {
+    val now = longArrayOf(1000)
+    val r = Rig(now)
+    r.rec.start(dialog)
+    r.rec.event(typed("test"))
+    r.rec.event(focused(fieldRef, "android.widget.EditText", editable = true))
+    r.rec.event(focused(Any(), "android.widget.EditText", editable = true))
+    assertFalse("the field itself, or another field", r.kinds().contains("key"))
+    r.rec.event(click(createRef))
+    r.rec.event(focused(Any()))
+    assertFalse("a tap came first: the focus change is the tap's", r.kinds().contains("key"))
+    r.rec.event(typed("again"))
+    now[0] += Recorder.ENTER_WITHIN_MS + 1
+    r.rec.idle()
+    r.rec.event(focused(Any()))
+    assertFalse("too long after the last keystroke", r.kinds().contains("key"))
+  }
+
+  @Test fun aClickWithNoSourceNodeIsMatchedByTheRowsLines() {
+    // Maps' result cards: the click event's source can't be read, but it lists the row's lines.
+    val nodes = listOf(
+      node(0, "Tim Hortons · Coffee shop · 9731 Bridgeport Rd · Open 24 hours"),
+      node(1, "Tim Hortons · Coffee shop · 550 St Clair Ave W · Open"),
+      node(2, "Directions"),
+    )
+    val e = SeenEvent(Recorder.TYPE_VIEW_CLICKED, "com.x", "android.widget.RelativeLayout", "Tim Hortons Coffee shop 9731 Bridgeport Rd", parts = listOf("Tim Hortons", "Coffee shop", "9731 Bridgeport Rd", " · ", "Open 24 hours"))
+    assertEquals(0, Recorder.match(nodes, e)?.n)
+    val shared = SeenEvent(Recorder.TYPE_VIEW_CLICKED, "com.x", "android.widget.RelativeLayout", parts = listOf("Tim Hortons", "Coffee shop"))
+    assertNull("both rows hold those lines: no guess", Recorder.byParts(nodes, shared.parts))
+    assertNull("one line is not enough", Recorder.byParts(nodes, listOf("Directions")))
+  }
 }

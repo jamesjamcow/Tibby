@@ -58,4 +58,6 @@ export type UnlockStatus = {
 export type BobbyHandsEvents = {
   /** The side button was held on a locked phone with the unlock armed: wake Bobby. */
   onAssist: (e: { locked: boolean }) => void;
+  /** Every 250 ms while the keep-alive service runs: fire overdue timers (src/timers.ts). */
+  onTimerTick: () => void;
 };

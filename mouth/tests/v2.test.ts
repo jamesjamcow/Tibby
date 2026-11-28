@@ -118,6 +118,39 @@ test("progress: silent is context, when_idle queues, interrupt hushes first; no 
   assert.equal(s.of("say_started").length, 0);
 });
 
+test("a progress line stuck behind a line that never started is dropped once stale, not spoken minutes late", async () => {
+  // Device session 2026-11-28: "Getting directions..." hit a voice error and never started; once
+  // timers ran again, "Directions are up." from a task done 7 minutes earlier was spoken.
+  let t = 1_000;
+  const v = new ToolVoice();
+  const m = new Mouth({ send: () => {}, voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0, now: () => t, sayStartTimeoutMs: 20, lineStaleMs: 15_000 });
+  made.push(m);
+  await m.wake();
+  m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Getting directions.", priority: "when_idle" });
+  m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Directions are up.", priority: "when_idle" });
+  assert.deepEqual(v.spoken, ["Getting directions."], "the second waits for the first");
+  t += 7 * 60_000; // the first never starts speaking
+  await new Promise((r) => setTimeout(r, 40)); // its start timeout gives up on it
+  assert.deepEqual(v.spoken, ["Getting directions."], "the stale line is not spoken");
+  assert.deepEqual(v.context, ["UPDATE: Directions are up."], "but the voice model still knows it");
+  m.onHub({ type: "progress", to: "mouth", task: "t2", text: "Opening Reminders.", priority: "when_idle" });
+  assert.deepEqual(v.spoken, ["Getting directions.", "Opening Reminders."], "a fresh line is spoken at once");
+});
+
+test("a progress line delayed less than lineStaleMs is still spoken", async () => {
+  let t = 1_000;
+  const v = new ToolVoice();
+  const m = new Mouth({ send: () => {}, voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0, now: () => t });
+  made.push(m);
+  await m.wake();
+  v.cb.onModeChange("speaking"); // Bobby is chatting with the user
+  m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Here's the nearest Tim Hortons.", priority: "when_idle" });
+  t += 10_000;
+  v.cb.onModeChange("listening");
+  assert.deepEqual(v.spoken, ["Here's the nearest Tim Hortons."]);
+  assert.deepEqual(v.context, []);
+});
+
 test("barge_in: speech while a task runs (not while confirming), at most every 2 s", async () => {
   const s = await live();
   s.v.cb.onSpeechStarted!();
@@ -266,4 +299,242 @@ test("no barge_in while a question is out; a question ends with its task", async
   s.m.onHub({ type: "task_update", to: "mouth", task: "t2", status: "running" });
   s.v.cb.onSpeechStarted!();
   assert.equal(s.of("barge_in").length, 1);
+});
+
+// ---------- one response at a time, real words only (OpenAI Realtime sessions have respond()) ----------
+
+class GatedVoice extends ToolVoice {
+  responds = 0;
+  respond() { this.responds++; }
+}
+
+async function gated() {
+  const sent: Frame[] = [];
+  const v = new GatedVoice();
+  const m = new Mouth({ send: (f) => sent.push(f), voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0 });
+  made.push(m);
+  await m.wake();
+  const res = (phase: "created" | "done", id: string, extra: object = {}) => v.cb.onResponse!({ phase, id, ...extra });
+  return { m, v, sent, res, of: (t: string) => sent.filter((f) => f.type === t) };
+}
+
+test("a progress line that arrives during the model's own response waits for response.done (no second response.create)", async () => {
+  const s = await gated();
+  s.v.cb.onUserTranscript("get me directions to uw place");
+  assert.equal(s.v.responds, 1, "real words get a reply (create_response is off)");
+  s.res("created", "r1");
+  s.v.cb.onToolCall!("request", { text: "Directions to UW Place" }, "c1");
+  assert.equal(s.v.results[0].respond, false, "the tool output alone; the reply waits for r1 to finish");
+  assert.equal(s.v.responds, 1);
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Getting directions.", priority: "when_idle" });
+  assert.deepEqual(s.v.spoken, [], "not while r1 is active");
+  s.res("done", "r1", { status: "completed", spoke: false });
+  assert.equal(s.v.responds, 2, "the acknowledgement");
+  assert.deepEqual(s.v.spoken, [], "not while the acknowledgement is active");
+  s.res("created", "r2");
+  s.v.cb.onModeChange("speaking");
+  s.res("done", "r2", { status: "completed", spoke: true });
+  assert.deepEqual(s.v.spoken, [], "not while it plays");
+  s.v.cb.onModeChange("listening");
+  assert.deepEqual(s.v.spoken, ["Getting directions."]);
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Directions are up.", priority: "when_idle" });
+  assert.equal(s.v.spoken.length, 1, "the line's response is still active");
+  s.res("created", "r3");
+  s.v.cb.onModeChange("speaking");
+  s.res("done", "r3", { status: "completed", spoke: true });
+  assert.equal(s.v.spoken.length, 1, "the first line is still playing");
+  s.v.cb.onModeChange("listening");
+  assert.deepEqual(s.v.spoken, ["Getting directions.", "Directions are up."]);
+});
+
+test("the model acknowledged before calling the tool: no second acknowledgement", async () => {
+  const s = await gated();
+  s.v.cb.onUserTranscript("find the nearest starbucks");
+  s.res("created", "r1");
+  s.v.cb.onToolCall!("request", { text: "Find the nearest Starbucks" }, "c1");
+  s.res("done", "r1", { status: "completed", spoke: true });
+  assert.equal(s.v.responds, 1, "only the reply to the user");
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening Maps.", priority: "when_idle" });
+  assert.deepEqual(s.v.spoken, ["Opening Maps."]);
+});
+
+test("a line turned down (active response) or cut off before it played is said again, once", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening Gmail.", priority: "when_idle" });
+  assert.deepEqual(s.v.spoken, ["Opening Gmail."]);
+  s.v.cb.onError("Conversation already has an active response in progress: resp_x. Wait until the response is finished before creating a new one.");
+  s.res("done", "rx", { status: "completed", spoke: true });
+  assert.deepEqual(s.v.spoken, ["Opening Gmail.", "Opening Gmail."], "re-sent after the other response");
+  s.res("created", "r2");
+  // The user talks before a word of it plays: VAD cancels it, the user gets the reply first.
+  s.v.cb.onUserTranscript("wait which account");
+  s.res("done", "r2", { status: "cancelled", spoke: false });
+  assert.equal(s.v.responds, 1, "the reply to the user");
+  assert.equal(s.v.spoken.length, 2, "the line waits behind it");
+  s.res("created", "r3");
+  s.res("done", "r3", { status: "completed", spoke: true });
+  assert.deepEqual(s.v.spoken, ["Opening Gmail.", "Opening Gmail.", "Opening Gmail."]);
+  s.res("created", "r4");
+  s.v.cb.onModeChange("speaking");
+  s.res("done", "r4", { status: "completed", spoke: true });
+  s.v.cb.onModeChange("listening");
+  assert.equal(s.v.spoken.length, 3, "spoken once it played; nothing more");
+});
+
+test("no reply to noise, or to room talk long after the mic closed", async () => {
+  let t = 1_000_000;
+  const sent: Frame[] = [];
+  const v = new GatedVoice();
+  const m = new Mouth({ send: (f) => sent.push(f), voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0, now: () => t, micCloseMs: 0 });
+  made.push(m);
+  await m.wake();
+  v.cb.onUserTranscript("...");
+  v.cb.onUserTranscript("  ");
+  assert.equal(v.responds, 0, "noise-only transcripts: Bobby says nothing");
+  v.cb.onUserTranscript("open spotify");
+  assert.equal(v.responds, 1);
+  v.cb.onResponse!({ phase: "done", id: "r1", status: "completed", spoke: true });
+  await new Promise((r) => setTimeout(r, 5)); // the mic closes after the command
+  t += 10_000;
+  v.cb.onUserTranscript("so anyway i told him");
+  assert.equal(v.responds, 1, "room talk after the mic closed gets no reply");
+});
+
+test("barge_in: speech while Bobby speaks counts only if real words follow", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "running" });
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Checking the Clock options.", priority: "when_idle" });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  assert.equal(s.of("barge_in").length, 0, "maybe Bobby's own voice from the speaker");
+  s.v.cb.onUserTranscript("...");
+  assert.equal(s.of("barge_in").length, 0, "noise is not the user");
+  s.v.cb.onUserTranscript("wait use the other app");
+  assert.equal(s.of("barge_in").length, 1, "the user really talked over him");
+});
+
+test("translator: response lifecycle, one transcript per item, a line that repeats itself is cut", () => {
+  const got: string[] = [];
+  const out: any[] = [];
+  const cb: VoiceCallbacks = {
+    onConnect() {}, onDisconnect() {}, onUserTranscript() {}, onModeChange() {}, onError() {}, onToolCall() {}, onSpeechStarted() {},
+    onAgentResponse: (t) => got.push(`agent:${t}`),
+    onResponse: (e) => got.push(`${e.phase}:${e.id}${e.phase === "done" ? `:${e.status}:${e.spoke}` : ""}`),
+  };
+  const on = translator(cb, () => {}, (e) => out.push(e));
+  on({ type: "response.created", response: { id: "r1", metadata: { bobby: "line" } } });
+  on({ type: "response.output_item.added", response_id: "r1", item: { id: "i1", type: "message" } });
+  on({ type: "response.output_audio_transcript.done", response_id: "r1", item_id: "i1", content_index: 0, transcript: "Opening Gmail." });
+  on({ type: "response.output_audio_transcript.done", response_id: "r1", item_id: "i1", content_index: 0, transcript: "Opening Gmail." });
+  on({ type: "response.output_item.added", response_id: "r1", item: { id: "i2", type: "message" } });
+  on({ type: "response.output_audio_transcript.done", response_id: "r1", item_id: "i2", content_index: 0, transcript: "Opening Gmail." });
+  on({ type: "response.done", response: { id: "r1", status: "cancelled", output: [] } });
+  on({ type: "response.created", response: { id: "r2" } });
+  on({ type: "response.output_item.added", response_id: "r2", item: { id: "i3", type: "function_call" } });
+  on({ type: "response.done", response: { id: "r2", status: "completed", output: [{ type: "function_call" }] } });
+  assert.deepEqual(got, ["created:r1", "agent:Opening Gmail.", "done:r1:cancelled:true", "created:r2", "done:r2:completed:false"]);
+  assert.deepEqual(out, [{ type: "response.cancel" }], "the second message of a line is cancelled");
+});
+
+test("session config answers only on request; a line is said word for word, with no tools", () => {
+  const c = sessionConfig();
+  assert.equal(c.audio.input.turn_detection.create_response, false);
+  assert.equal(c.audio.input.turn_detection.interrupt_response, true);
+  const say = ev.say("Opening Maps.") as any;
+  assert.equal(say.response.tool_choice, "none");
+  assert.equal(say.response.metadata.bobby, "line");
+  assert.match(say.response.instructions, /word for word/);
+  assert.match(say.response.instructions, /"Opening Maps\."/);
+  assert.match(c.instructions, /Never greet the user or start talking on your own/);
+});
+
+test("Bobby's own line heard back from the speaker is not the user: no heard, no reply, no barge_in", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "running" });
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening Gmail.", priority: "when_idle" });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onAgentResponse("Opening Gmail.");
+  s.v.cb.onUserTranscript("opening gmail");
+  assert.equal(s.of("barge_in").length, 0);
+  assert.equal(s.of("heard").length, 0);
+  assert.equal(s.v.responds, 0);
+});
+
+test("hush drops a pending acknowledgement; a failed response.cancel is not a turned-down line", async () => {
+  const s = await gated();
+  s.v.cb.onUserTranscript("open notion");
+  s.res("created", "r1");
+  s.v.cb.onToolCall!("request", { text: "Open Notion" }, "c1");
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Stopped.", priority: "interrupt" });
+  s.res("done", "r1", { status: "cancelled", spoke: false });
+  assert.equal(s.v.responds, 1, "no acknowledgement after the hush");
+  assert.deepEqual(s.v.spoken, ["Stopped."]);
+  s.v.cb.onError("Cancellation failed: no active response found");
+  s.res("created", "r2");
+  s.v.cb.onModeChange("speaking");
+  s.res("done", "r2", { status: "completed", spoke: true });
+  s.v.cb.onModeChange("listening");
+  assert.deepEqual(s.v.spoken, ["Stopped."], "said once");
+});
+
+test("an answer that repeats words of the question is not echo", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "confirm_request", to: "mouth", id: "m7", task: "t1", summary: "Text to Hamza", risk: "irreversible" });
+  s.v.cb.onAgentResponse("Text to Hamza. Should I go ahead?");
+  s.v.cb.onUserTranscript("go ahead");
+  assert.equal(s.of("heard").length, 1);
+});
+
+test("echo: only speech that started over Bobby; it never becomes heard; history ends with the session", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "ask_request", to: "mouth", id: "m8", task: "", question: "Which Alex should I text?", options: [] });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onAgentResponse("Which Alex should I text?");
+  s.v.cb.onUserTranscript("which alex should i text");
+  assert.equal(s.of("heard").length, 0, "the question heard back is not an answer");
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 0, text: "" }, "c1");
+  assert.equal(s.of("ask_reply")[0].heard, "", "nor part of the answer's transcript");
+  await s.m.sleep();
+  await s.m.wake();
+  s.v.cb.onUserTranscript("which alex should i text");
+  assert.equal(s.of("heard").length, 1, "a fresh wake: the user's own words");
+});
+
+test("echo: judged per utterance; repeating an offered option is an answer", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening the next email now.", priority: "when_idle" });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onAgentResponse("Opening the next email now.");
+  s.v.cb.onUserTranscript("opening the next email now");
+  s.res("done", "r1", { status: "completed", spoke: true });
+  s.v.cb.onModeChange("listening");
+  await new Promise((r) => setTimeout(r, 1_100));
+  s.v.cb.onSpeechStarted!(); // in silence: the user
+  s.v.cb.onUserTranscript("opening the next email now");
+  assert.equal(s.of("heard").length, 1);
+  s.m.onHub({ type: "ask_request", to: "mouth", id: "m9", task: "", question: "Which page? Waterloo Winter Term Notes or Groceries?", options: ["Waterloo Winter Term Notes", "Groceries"] });
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onAgentResponse("Which page? Waterloo Winter Term Notes or Groceries?");
+  s.v.cb.onModeChange("listening");
+  s.v.cb.onSpeechStarted!(); // right after he stopped
+  s.v.cb.onUserTranscript("Waterloo Winter Term Notes");
+  assert.equal(s.of("heard").length, 2, "the option the user picked");
+});
+
+test("echo: a clipped echo of a pending question is still echo", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "ask_request", to: "mouth", id: "m9", task: "", question: "Which page should I open? Notes or Groceries?", options: ["Notes", "Groceries"] });
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onAgentResponse("Which page should I open? Notes or Groceries?");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onUserTranscript("which page should I open");
+  assert.equal(s.of("heard").length, 0);
+  assert.equal(s.v.responds, 0);
 });

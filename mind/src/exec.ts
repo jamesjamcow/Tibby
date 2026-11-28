@@ -62,6 +62,8 @@ const MAX_BATCH = 4;
 /** A screen that is still loading is read again this many times, this far apart, before a done check. */
 const SETTLE_TRIES = 3;
 const SETTLE_MS = 700;
+/** One pause while a direct sub-goal's screen settles (see SubgoalSpec.settleMs). */
+const SETTLE_STEP_MS = 700;
 /** Words in a task that ask for existing text to be changed, so replacing it is what the user wants. */
 const CHANGE_RE = /\b(change|replace|edit|update|rewrite|overwrite|rename|delete|remove|clear|erase|fix|correct)\b/i;
 export const IRREVERSIBLE_LABEL = /^\s*(send|send sms|send message|post|publish|pay|buy|purchase|place order|delete|remove|call|submit|confirm purchase)\b/i;
@@ -136,7 +138,22 @@ export class Executor {
       screen = res.screen;
       app = res.app;
     }
-    const why = await this.isDone(spec.done_when, screen, app, { goal: spec.goal, task: run.taskGoal });
+    const ctx: DoneCtx = { goal: spec.goal, task: run.taskGoal };
+    let why = await this.isDone(spec.done_when, screen, app, ctx);
+    // An app that is still loading (Maps right after an open shows 2 nodes) gets a moment. The
+    // pause is Hands' own `wait`, which also returns the settled screen.
+    const settleUntil = Date.now() + (spec.settleMs ?? 0);
+    while (why !== null && why !== "cancelled" && Date.now() < settleUntil) {
+      if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
+      const res = await this.d.act({ do: "wait", ms: SETTLE_STEP_MS }, { fast: true });
+      if (!res.ok) break;
+      if (res.screen) {
+        screen = res.screen;
+        app = res.app ?? res.screen.app;
+      }
+      why = await this.isDone(spec.done_when, screen, app, ctx);
+    }
+    if (why === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
     if (why === null) return { ok: true, trace: [], how: "direct" };
     this.d.log(`exec: direct acts ran but "${spec.done_when.describe}" isn't true yet (${why})`);
     return { ok: false, reason: why, say: "", degrade: true };
