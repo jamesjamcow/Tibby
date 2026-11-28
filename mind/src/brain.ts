@@ -15,6 +15,7 @@ import { escapeRe, findContact, parseContactBook, parseContacts as parseContacts
 import { InMemoryStore, Memory, type KeyValueStore } from "./memory";
 import { RecipeBook } from "./recipes";
 import { closeOverlay, firstTargetVisible, runScript } from "./script";
+import { ownerKey, ownerPrompt, ownerWhisper, parseWhere, type Where } from "./owner";
 import { SkillBook, buildSkill, cleanMeta, fallbackMeta, forgetIntent, readDemo, teachEnd, teachInput, teachIntent, type TeachMode } from "./teach";
 
 export type HubLike = {
@@ -41,7 +42,16 @@ export type BrainOptions = {
   now?: () => Date;
   /** How taught skills run: script first, then the model with the demo as a guide (default). */
   teachMode?: TeachMode;
+  /** The owner's name (MIND_OWNER_NAME, else CALLER_OWNER_NAME). "" = not set. */
+  ownerName?: string;
 };
+
+/** A `where` older than this is asked for again at the next wake. */
+const WHERE_REFRESH_MS = 60_000;
+/** Hands takes up to about 7 s (a fresh fix, then the geocoder). */
+const WHERE_TIMEOUT_MS = 9000;
+/** With no location at all yet, the router waits this long for one that is on its way. */
+const WHERE_ROUTER_WAIT_MS = 2000;
 
 /** A demo being watched: what was said, and everything Hands has reported so far. */
 type Teaching = {
@@ -166,6 +176,13 @@ export class Brain {
    */
   private mouthAsks = true;
   private lastHeardRaw = "";
+  /** The phone's last location from Hands, and why there is none when there isn't. */
+  where: Where | null = null;
+  private whereError = "";
+  private whereAskedAt = 0;
+  private wherePending: Promise<void> | null = null;
+  /** ownerKey() of the owner line the voice model has this session ("" = none yet). */
+  private ownerSaid = "";
   private bargeTimer: ReturnType<typeof setTimeout> | null = null;
   shortcuts = new ShortcutIndex();
   memory: Memory;
@@ -353,6 +370,7 @@ export class Brain {
           this.awake = false;
           this.mouthV2 = false;
           this.mouthAsks = true;
+          this.ownerSaid = "";
           this.endWindow();
           for (const id of [...this.pendingSays]) this.o.hub.cancelWait(id);
           if (this.pendingConfirm) this.pendingConfirm.resolve({ ok: false, heard: "" });
@@ -360,7 +378,10 @@ export class Brain {
         }
         if (!m.hands) for (const id of [...this.handsWaits]) this.o.hub.cancelWait(id);
         if (!m.hands && this.teaching?.phase === "watching") void this.endTeach(this.teaching.actions > 0);
-        if (!handsWas && m.hands) void this.askCaps();
+        if (!handsWas && m.hands) {
+          void this.askCaps();
+          void this.refreshWhere(true);
+        }
         if (!m.caller && this.current?.callId) this.o.hub.cancelWait(this.current.callId);
         break;
       }
@@ -377,6 +398,7 @@ export class Brain {
         break;
       case "asleep":
         this.awake = false;
+        this.ownerSaid = ""; // the next session starts without it
         this.endWindow();
         break;
       case "heard":
@@ -482,7 +504,68 @@ export class Brain {
     else this.whisper(`${fresh.length} new notification${fresh.length > 1 ? "s" : ""}, newest last: ${fresh.map(notifLine).join("; ")}.`);
     if (this.current) this.whisper(`Still working on: ${this.current.plan.title}.`);
     if (this.queue.length) this.whisper(`Queued after it: ${this.queue.map((t) => t.plan.title).join(", ")}.`);
+    // Who and where: what is known now, then again if a fresh location changes it.
+    void this.refreshWhere();
+    const pending = this.wherePending;
+    // With nothing known about the location yet, wait for it rather than say "not known".
+    if (!pending || this.where || this.whereError) this.tellOwner();
+    if (pending) void pending.then(() => this.tellOwner());
     this.openWindow();
+  }
+
+  // ---------- owner context: who the user is and where they are ----------
+
+  /** Hands listed this in `caps_result.features`. */
+  private handsDoes(feature: string): boolean {
+    const f = this.caps?.features;
+    return Array.isArray(f) && f.includes(feature);
+  }
+
+  private get owner() {
+    return { name: this.o.ownerName ?? "", where: this.where, whereError: this.whereError };
+  }
+
+  /** The owner line for the router and the executor. */
+  ownerLine(): string {
+    return ownerPrompt(this.owner, Date.now());
+  }
+
+  /** Tells the voice model who and where the user is, once per session and again when it changes. */
+  private tellOwner() {
+    if (!this.awake || !this.peers.mouth) return;
+    const key = ownerKey(this.owner, Date.now());
+    if (key === this.ownerSaid) return;
+    this.ownerSaid = key;
+    this.whisper(ownerWhisper(this.owner, Date.now()));
+  }
+
+  /** Asks Hands where the phone is (at most once a minute, whatever the answer, unless forced). Never logs coordinates. */
+  private refreshWhere(force = false): Promise<void> {
+    if (this.wherePending) return this.wherePending;
+    if (!this.peers.hands) return Promise.resolve();
+    if (!force && Date.now() - this.whereAskedAt < WHERE_REFRESH_MS) return Promise.resolve();
+    this.whereAskedAt = Date.now();
+    const id = this.o.hub.nextId();
+    const wait = this.waitHands(id, WHERE_TIMEOUT_MS);
+    this.send({ type: "where", to: "hands", id });
+    this.wherePending = wait
+      .then((r) => {
+        const w = parseWhere(r, Date.now());
+        if ("error" in w) {
+          // A missed reply keeps the last fix; a refusal means it is no longer known.
+          if (w.error !== "no_reply") this.where = null;
+          this.whereError = w.error;
+          this.o.log(`mind: where: ${w.error}${this.where ? " (keeping the last place)" : ""}`);
+        } else {
+          this.where = w;
+          this.whereError = "";
+          this.o.log(`mind: where: ${w.place || "a fix with no place name"}`);
+        }
+      })
+      .finally(() => {
+        this.wherePending = null;
+      });
+    return this.wherePending;
   }
 
   // ---------- v1 listening windows: one command per press ----------
@@ -690,6 +773,14 @@ export class Brain {
       }
     }
     this.decidesInFlight += 1;
+    // The first request after Bobby starts can beat the first location: give it a moment.
+    if (this.wherePending && !this.where && this.handsDoes("where")) {
+      await Promise.race([this.wherePending, sleep(WHERE_ROUTER_WAIT_MS)]);
+      if (epoch !== this.epoch || this.stopped) {
+        this.decidesInFlight -= 1;
+        return;
+      }
+    }
     this.stats.route += 1;
     await this.freshScreen();
     const r = await this.o
@@ -710,7 +801,10 @@ export class Brain {
     }
     switch (d.route) {
       case "chat":
-        this.whisper(String(d.whisper ?? ""));
+        // v2: the voice model handed this over with request() and is waiting, so the answer is
+        // said ("what's my name?" before the owner line arrived). Empty: not meant for Bobby.
+        if (this.mouthV2 && d.whisper) void this.progress(null, String(d.whisper), "when_idle");
+        else this.whisper(String(d.whisper ?? ""));
         if (this.answerPending) this.sleepAfterReply = true;
         else this.sleepSoon();
         break;
@@ -832,6 +926,7 @@ export class Brain {
     } else if (this.askMax <= 0) lines.push("You can't ask the user anything: decide yourself.");
     lines.push("");
     lines.push(`Now: ${now.toDateString()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} (local time)`);
+    lines.push(this.ownerLine());
     const t = this.current;
     lines.push(t ? `Running task: ${t.plan.title} (goal: ${t.plan.goal}; at step ${t.idx + 1} of ${t.plan.subgoals.length})` : "Running task: none");
     if (this.queue.length) lines.push(`Queued: ${this.queue.map((q) => q.plan.title).join("; ")}`);
@@ -971,7 +1066,7 @@ export class Brain {
   }
 
   private async runSubgoal(task: Task, sg: SubgoalSpec): Promise<SubgoalResult> {
-    const run: SubgoalRun = { spec: sg, taskGoal: task.plan.goal, scratch: task.scratch, confirmed: false, budget: SUBGOAL_BUDGET, known: this.knownAnswers() };
+    const run: SubgoalRun = { spec: sg, taskGoal: task.plan.goal, scratch: task.scratch, confirmed: false, budget: SUBGOAL_BUDGET, known: this.knownAnswers(), owner: this.ownerLine() };
     const onlyLaunch = !sg.direct || sg.direct.every((a) => a.do === "launch");
     // A taught sub-goal is never "already done": the user asked for it to be done again.
     if (sg.risk === "safe" && onlyLaunch && !sg.script && !sg.guide) {

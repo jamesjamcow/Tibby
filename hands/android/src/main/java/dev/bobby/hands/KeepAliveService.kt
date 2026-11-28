@@ -15,7 +15,7 @@ import android.os.PowerManager
 /**
  * A foreground service that keeps the app's JavaScript (Mind, Mouth, Caller) alive while other
  * apps are on screen. Started when Bobby wakes. Uses the microphone type when RECORD_AUDIO is
- * granted (the Mouth listens), otherwise dataSync.
+ * granted (the Mouth listens), otherwise dataSync, plus location when it is granted (`where`).
  */
 class KeepAliveService : Service() {
   companion object {
@@ -64,12 +64,19 @@ class KeepAliveService : Service() {
       .setContentIntent(pi)
       .build()
     val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    val type = if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-    try {
-      startForeground(ID, n, type)
-    } catch (e: Exception) {
-      Hub.log("keep-alive: microphone type refused (${e.message}); falling back to dataSync")
-      startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    val base = if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    // The location type lets `where` read the location while another app is in front. It is
+    // only allowed when started with the app visible (at wake) and the permission granted.
+    val loc = if (Where.granted(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+    val tries = listOf(base or loc, base, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC).distinct()
+    for ((i, type) in tries.withIndex()) {
+      try {
+        startForeground(ID, n, type)
+        break
+      } catch (e: Exception) {
+        if (i == tries.lastIndex) throw e
+        Hub.log("keep-alive: type $type refused (${e.message}); trying ${tries[i + 1]}")
+      }
     }
     if (wake == null) {
       wake = (getSystemService(POWER_SERVICE) as PowerManager)

@@ -71,6 +71,8 @@ class BobbyHandsModule : Module() {
           .isNotificationListenerAccessGranted(ComponentName(c, HandsNotificationListener::class.java)),
         "notifications" to c.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
         "microphone" to (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED),
+        "location" to Where.granted(c),
+        "locationOn" to Where.enabled(c),
         "hubRunning" to Hub.running,
         "tokenSet" to !HandsPrefs.token(c).isNullOrEmpty(),
         "keepAlive" to KeepAliveService.running,
@@ -94,6 +96,7 @@ class BobbyHandsModule : Module() {
           ComponentName(c, HandsNotificationListener::class.java).flattenToString(),
         )
         "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+        "locationServices" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
         else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
       }
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

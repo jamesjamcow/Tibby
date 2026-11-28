@@ -21,7 +21,8 @@ test("a second wake with nothing new doesn't repeat old notifications", async ()
     t.mouth!.asleep();
     t.mouth!.wake();
     await until(() => t.fromMind("whisper").length > before);
-    const again = t.fromMind("whisper").slice(before).map((w) => w.text);
+    // A new voice session gets the owner line again (src/owner.ts); no notification is repeated.
+    const again = t.fromMind("whisper").slice(before).map((w) => w.text).filter((w) => !w.startsWith("About the user:"));
     assert.deepEqual(again, ["No new notifications since you last spoke with the user."]);
   } finally {
     await t.close();

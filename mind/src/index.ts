@@ -81,6 +81,7 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
     askMax: askMax(env.MIND_ASK_MAX, log),
     storage: config.storage,
     teachMode: teachMode(env.MIND_TEACH_MODE, log),
+    ownerName: (env.MIND_OWNER_NAME || env.CALLER_OWNER_NAME || "").trim(),
   });
   hub.start();
   log(

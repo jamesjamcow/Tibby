@@ -50,6 +50,8 @@ export type SubgoalRun = {
   mustAct?: boolean;
   /** Answers the user gave to earlier questions ("Which Alex? -> Alex Kim"), so they aren't asked again. */
   known?: string[];
+  /** Who the user is and roughly where (src/owner.ts ownerPrompt). */
+  owner?: string;
 };
 
 export type SubgoalResult =
@@ -284,6 +286,7 @@ export class Executor {
     const dw = run.spec.done_when;
     const lines: string[] = [];
     lines.push(`Task: ${run.taskGoal}`);
+    if (run.owner) lines.push(run.owner);
     lines.push(`Sub-goal: ${run.spec.goal}`);
     const checks = [dw.app && `app ${dw.app} in front`, dw.text_present?.length && `"${dw.text_present.join('" or "')}" visible`, dw.text_absent?.length && `"${dw.text_absent.join('", "')}" gone`].filter(Boolean);
     lines.push(`Done when: ${dw.describe}${checks.length ? ` (${checks.join(", ")})` : ""}`);
