@@ -146,5 +146,9 @@ test("shortcuts: 'nearest X' / 'X near me' -> maps.search around the phone; 'get
   assert.equal(idx.matchOne("please google coffee near me", ctx)!.id, "web.search");
   assert.equal(idx.matchOne("get me directions to a coffee shop near me", ctx)!.id, "maps.navigate");
   assert.equal(idx.matchOne("what happened near me?", ctx), null, "a question goes to the router");
+  assert.equal(idx.matchOne("Have there been any break-ins near me?", ctx), null);
+  assert.equal(idx.matchOne("get directions to a coffee shop near me", ctx)!.id, "maps.navigate");
+  assert.equal(idx.matchOne("search for power outages near me", ctx)!.id, "web.search");
+  assert.equal(idx.matchOne("search for the nearest coffee shop", ctx)!.id, "maps.search");
   assert.equal(idx.matchOne("is there a pharmacy near me?", ctx)!.slots.query, "pharmacy");
 });
