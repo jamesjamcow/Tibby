@@ -17,7 +17,7 @@ import type { LocalMatch, Shortcut, ShortcutIndex, SlotDef } from "./shortcuts";
 import { appLabel } from "./screen";
 import { IRREVERSIBLE_LABEL } from "./exec";
 import { escapeRe } from "./contacts";
-import { blank, fill, labelOf, locate, mapStrings, overlayExit } from "./script";
+import { FOLD, blank, fill, labelOf, locate, mapStrings, overlayExit } from "./script";
 
 // ---------- what the user says ----------
 
@@ -120,18 +120,169 @@ export function wantOf(node: any): Want {
   return w;
 }
 
+/** The labels of a screen, lower-cased, for comparing screens. */
+function labelSet(s: Msg | null): Set<string> {
+  return new Set(screenLabels(s).map((x) => lc(x.label)));
+}
+
+/** The share of `a`'s labels that `b` also shows. */
+function overlap(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0) return 0;
+  let n = 0;
+  for (const x of a) if (b.has(x)) n += 1;
+  return n / a.size;
+}
+
+/** A node's own words, one per line of a folded row label, lower-cased. */
+function partsOf(n: any): string[] {
+  const out = new Set<string>();
+  for (const l of [n?.edit ? "" : n?.text, n?.desc, n?.hint]) {
+    for (const p of String(l ?? "").split(FOLD)) {
+      const t = lc(p);
+      if (t.length >= 3 && /\p{L}/u.test(t)) out.add(t);
+    }
+  }
+  return [...out];
+}
+
+const tappable = (s: Msg | null): any[] => (Array.isArray(s?.nodes) ? s!.nodes : []).filter((n: any) => n.tap && !n.edit);
+
+/**
+ * A tap in a sheet or dialog that closed with it: Android drops the click event of a window that
+ * is already gone (Maps' "Sort by" sheet). The sheet `a` sat over the
+ * page `under`; `after` is that page again. The choice is the one control of the sheet whose words
+ * now show on the page and weren't there before ("Relevance" became "Distance").
+ */
+function overlayChoice(a: Msg, under: Msg | null, after: Msg): any | null {
+  if (!under) return null;
+  const la = labelSet(a);
+  const lu = labelSet(under);
+  const ls = labelSet(after);
+  if (overlap(la, ls) > 0.5 || overlap(lu, ls) < 0.5) return null;
+  const old = [...lu];
+  const hits = tappable(a).filter((n) => partsOf(n).some((p) => ls.has(p) && !old.some((u) => u.includes(p))));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * A tap that opened a new page and left no event (a list row whose click Android lost): the row
+ * of `p` whose lines the new page `s` repeats (the place's name, its address), at least two, and
+ * more than any other row's. Never a page seen earlier: that is the Back gesture, which leaves
+ * no event either.
+ */
+function rowThatOpened(p: Msg, s: Msg, earlier: Msg[]): any | null {
+  const lp = labelSet(p);
+  const ls = labelSet(s);
+  if (overlap(lp, ls) >= 0.5) return null;
+  if (earlier.some((h) => h.app === s.app && overlap(ls, labelSet(h)) >= 0.8)) return null;
+  const sl = [...ls];
+  const scored = tappable(p)
+    .map((n) => ({ n, hits: partsOf(n).filter((pt) => sl.some((l) => l.includes(pt))).length }))
+    .sort((x, y) => y.hits - x.hits);
+  if (!scored.length || scored[0].hits < 2 || scored[1]?.hits === scored[0].hits) return null;
+  return scored[0].n;
+}
+
+/** Was an action's control already on that screen? */
+const onScreen = (screen: Msg | null, node: any) => !!node && node.matched !== false && !!locate(screen, wantOf(node));
+
+/**
+ * Fills in what the phone saw happen but didn't report, from the settled screens around it:
+ *  - the keyboard's enter (older Hands, or a phone that didn't move focus): typing, then the page
+ *    changes with no tap, and what the user touched next wasn't there before;
+ *  - taps whose click Android dropped: a choice in a sheet that closed with it, and a list row
+ *    that opened a new page (see overlayChoice and rowThatOpened).
+ * Returns the frames with the inferred ones (`inferred: true`) in place.
+ */
+export function inferMissing(events: Msg[], initial: Msg | null = null, launcher?: string): Msg[] {
+  const shots: { s: Msg; i: number }[] = initial?.hash ? [{ s: initial, i: -1 }] : [];
+  const extra = new Map<number, Msg[]>();
+  const put = (i: number, f: Msg) => extra.set(i, [...(extra.get(i) ?? []), f]);
+  let quiet = true;
+  let last: Msg | null = null;
+  /** Index in `shots` of the first screen after the last action. */
+  let anchor = -1;
+  const isAction = (e: Msg) => ["tap", "long_press", "type", "key"].includes(String(e.kind));
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    if (e.kind !== "screen") {
+      if (isAction(e)) {
+        quiet = false;
+        last = e;
+      }
+      continue;
+    }
+    const s = e.screen;
+    if (!s || typeof s !== "object" || isOwn(String(s.app ?? ""))) continue;
+    const prev = shots[shots.length - 1];
+    let inferred = false;
+    if (quiet && prev && prev.s.hash !== s.hash && prev.s.app === s.app && !isLauncher(String(s.app), launcher) && s.app !== SYSTEMUI) {
+      const app = String(s.app);
+      const p = prev.s;
+      if (last?.kind === "type" && !last.password && last.app === app) {
+        const next = events.slice(i + 1).find(isAction);
+        if (overlap(labelSet(p), labelSet(s)) < 0.5 && next?.kind !== "key" && !(next && onScreen(p, next.node))) {
+          const f: Msg = { type: "observed", kind: "key", name: "enter", app, hash: p.hash, inferred: true };
+          put(i, f);
+          last = f;
+          inferred = true;
+        }
+      } else {
+        const row = rowThatOpened(p, s, shots.slice(0, -1).map((x) => x.s));
+        if (row) {
+          const f: Msg = { type: "observed", kind: "tap", app, hash: p.hash, node: row, inferred: true };
+          put(i, f);
+          last = f;
+          inferred = true;
+        } else {
+          // The sheet: the screen just before this one, or the first one after the last action
+          // (the sheet), when the page under it took a moment to settle.
+          const tries = [shots.length - 1];
+          if (anchor >= 0 && anchor < shots.length - 1) tries.push(anchor);
+          for (const k of tries) {
+            const a = shots[k].s;
+            const la = labelSet(a);
+            const under = [...shots.slice(0, k)].reverse().find((x) => x.s.app === a.app && overlap(la, labelSet(x.s)) < 0.5)?.s ?? null;
+            const n = overlayChoice(a, under, s);
+            if (!n) continue;
+            const f: Msg = { type: "observed", kind: "tap", app, hash: a.hash, node: n, inferred: true };
+            put(shots[k + 1]?.i ?? i, f);
+            last = f;
+            inferred = true;
+            break;
+          }
+        }
+      }
+    }
+    shots.push({ s, i });
+    if (!quiet || inferred) anchor = shots.length - 1;
+    quiet = true;
+  }
+  const out: Msg[] = [];
+  events.forEach((e, i) => {
+    for (const f of extra.get(i) ?? []) out.push(f);
+    out.push(e);
+  });
+  return out;
+}
+
 /**
  * Orders the `observed` frames into steps. Taps on the home screen become "open the app" (see
- * buildSkill); a tap into a field followed by typing is one `type`; typing that ends with the
- * field gone and no tap in between was the keyboard's enter; a scroll only matters when the next
- * control wasn't on screen before it.
+ * buildSkill); a tap into a field followed by typing is one `type`; the keyboard's enter comes
+ * from Hands, or is inferred (typing that ends with the field gone and no tap in between, or with
+ * the page changed under it; see inferMissing), as are taps whose click event Android dropped; a
+ * scroll only matters when the next control wasn't on screen before it.
  */
 export function readDemo(events: Msg[], opts: { launcher?: string; initial?: Msg | null } = {}): Demo {
   const screens = new Map<string, Msg>();
   let last: Msg | null = opts.initial ?? null;
   if (last?.hash) screens.set(String(last.hash), last);
   const acts: { e: Msg; pre: Msg | null; post: Msg | null }[] = [];
-  const sorted = [...events].sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+  const sorted = inferMissing(
+    [...events].sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0)),
+    opts.initial ?? null,
+    opts.launcher,
+  );
   for (const e of sorted) {
     if (e.kind === "screen") {
       const s = e.screen;
@@ -141,7 +292,7 @@ export function readDemo(events: Msg[], opts: { launcher?: string; initial?: Msg
       if (acts.length) acts[acts.length - 1].post = s;
       continue;
     }
-    if (!["tap", "long_press", "type", "scroll"].includes(String(e.kind))) continue;
+    if (!["tap", "long_press", "type", "scroll", "key"].includes(String(e.kind))) continue;
     acts.push({ e, pre: (e.hash && screens.get(String(e.hash))) || last, post: null });
   }
   for (let i = 0; i < acts.length; i++) if (!acts[i].post) acts[i].post = acts[i + 1]?.pre ?? last;
@@ -171,6 +322,12 @@ export function readDemo(events: Msg[], opts: { launcher?: string; initial?: Msg
       continue;
     }
     const prev = steps[steps.length - 1];
+    if (e.kind === "key") {
+      // The keyboard's enter, after typing in this app.
+      if (e.name === "enter" && prev?.kind === "type" && prev.app === app) steps.push({ kind: "key", app, node: null, text: "enter", pre: a.pre, post: a.post });
+      scroll = null;
+      continue;
+    }
     if (e.kind === "type") {
       if (e.password) {
         secret = true;
@@ -196,14 +353,31 @@ export function readDemo(events: Msg[], opts: { launcher?: string; initial?: Msg
 
   // The keyboard's enter leaves no event: typing, then the field is gone with no tap in between.
   const out: DemoStep[] = [];
-  for (const s of steps) {
-    if (s.kind === "type" && s.text && s.node && s.post && s.pre && s.post.hash !== s.pre.hash && !locate(s.post, wantOf(s.node))) {
+  for (const [i, s] of steps.entries()) {
+    const entered = steps[i + 1]?.kind === "key" && steps[i + 1]?.text === "enter";
+    if (!entered && s.kind === "type" && s.text && s.node && s.post && s.pre && s.post.hash !== s.pre.hash && !locate(s.post, wantOf(s.node))) {
       out.push({ ...s, post: null });
       out.push({ kind: "key", app: s.app, node: null, text: "enter", pre: s.pre, post: s.post });
     } else out.push(s);
   }
   // Empty typing (a field tapped, typed in and cleared) teaches nothing.
   return { steps: out.filter((s) => !(s.kind === "type" && !s.text)), secret, last };
+}
+
+/**
+ * Is a newly settled screen news while a lesson is being watched? A tap Android didn't report
+ * still changes the screen, so it keeps the lesson going. A screen that only ticks over (a clock,
+ * a map redrawing) doesn't: it needs another app, or a fair share of labels that weren't there.
+ */
+export function screenNews(prev: Msg | null, next: Msg | null): boolean {
+  if (!next) return false;
+  if (!prev) return true;
+  if (prev.app !== next.app) return true;
+  const before = labelSet(prev);
+  const after = labelSet(next);
+  let fresh = 0;
+  for (const l of after) if (!before.has(l)) fresh += 1;
+  return fresh >= Math.max(2, after.size * 0.25);
 }
 
 // ---------- checks computed from the screens ----------
@@ -239,18 +413,23 @@ export function expectFor(step: DemoStep, typed: string[]): Check {
  * What tells `post` apart from `pre`. A label that holds something the user typed is the best
  * evidence there is (the new project's name in the list), so when one appeared nothing weaker is
  * accepted in its place; otherwise any one of two new labels will do.
+ *
+ * A check passes when any of its labels shows anywhere inside any label on screen, so a label only
+ * counts as new when no label of `pre` (or of the `also` screens: the ones a whole part passed
+ * through) holds it. Otherwise the check would already pass on the way there: "Starbucks" on the
+ * results list as well as on the place that was opened from it.
  */
-export function changeBetween(pre: Msg | null, post: Msg | null, typed: string[]): Check {
+export function changeBetween(pre: Msg | null, post: Msg | null, typed: string[], also: (Msg | null)[] = []): Check {
   const c: Check = {};
   if (!post) return c;
   if (pre?.app && post.app && pre.app !== post.app) c.app = String(post.app);
   if (pre && pre.hash && pre.hash === post.hash) return c;
-  const before = new Set(screenLabels(pre).map((x) => lc(x.label)));
+  const before = [...new Set([pre, ...also].flatMap((s) => screenLabels(s).map((x) => lc(x.label))))];
   const seen = new Set<string>();
   const ranked: { label: string; rank: number }[] = [];
   for (const x of screenLabels(post)) {
     const k = lc(x.label);
-    if (before.has(k) || seen.has(k)) continue;
+    if (seen.has(k) || before.some((b) => b.includes(k))) continue;
     seen.add(k);
     const holdsTyped = typed.some((t) => t.length >= 2 && k.includes(lc(t)));
     if (holdsTyped && x.label.length <= 80) ranked.push({ label: x.label, rank: 0 });
@@ -467,13 +646,16 @@ export function buildSkill(demo: Demo, meta: SkillMeta, opts: { heard: string; n
   const parts: SkillPart[] = [];
   let part: SkillPart | null = null;
   let prev: DemoStep | null = null;
-  /** The screen the current part started from, and the one its last step left. */
-  let span: { from: Msg | null; to: Msg | null } = { from: null, to: null };
+  /** The screen the current part started from, the ones it passed through, and the one its last step left. */
+  let span: { from: Msg | null; to: Msg | null; via: Msg[] } = { from: null, to: null, via: [] };
   const close = () => {
     if (!part || part.steps.length === 0) return;
     // Finished means the screen shows what the whole part changed, not just its last tap: a list
-    // that was there all along must not count as "the new project is in the list".
-    const change = opts.pixels || overlayExit(span.to) || blank(span.to) ? {} : mapStrings(changeBetween(span.from, span.to, typed), sub);
+    // that was there all along must not count as "the new project is in the list". Nor may the
+    // check already hold on a screen the steps pass through on the way (the sort chip on the
+    // results list, when the end is the place opened from that list).
+    const via = span.via.filter((x) => x !== span.to && (!x.hash || x.hash !== span.to?.hash));
+    const change = opts.pixels || overlayExit(span.to) || blank(span.to) ? {} : mapStrings(changeBetween(span.from, span.to, typed, via), sub);
     part.done_when = { ...change, describe: `${meta.title}: the steps the user showed are finished` };
     parts.push(part);
   };
@@ -487,8 +669,9 @@ export function buildSkill(demo: Demo, meta: SkillMeta, opts: { heard: string; n
       close();
       const open: HandsAct | null = part && part.app === s.app ? null : cameFromStep ? null : s.app === SYSTEMUI ? { do: "key", name: "notifications" } : { do: "launch", app: s.app };
       part = { app: s.app, open, steps: [], risk: irreversible ? "irreversible" : "safe", done_when: { describe: "" } };
-      span = { from: s.pre, to: null };
+      span = { from: s.pre, to: null, via: [] };
     }
+    for (const x of [s.pre, s.post]) if (x && !span.via.includes(x)) span.via.push(x);
     span.to = s.post ?? span.to;
     const act: HandsAct = s.kind === "type" ? { do: "type", text: sub(s.text ?? "") } : s.kind === "key" ? { do: "key", name: s.text } : { do: s.kind };
     const step: ScriptStep = { act, expect: opts.pixels ? {} : mapStrings(expectFor(s, typed), sub), label: sub(label) };

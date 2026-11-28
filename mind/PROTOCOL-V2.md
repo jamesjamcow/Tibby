@@ -89,8 +89,9 @@ The Mind also catches the same thing in a plain `request` or a v1 `heard` ("I'm 
 | `tap`, `long_press` | `app`, `hash`, `node`, `at` | The user tapped. `hash` is the screen it happened on; `node` is that screen's node (`n`, `key`, `id`, `text`, ...), or what the event alone said with `"matched":false`. |
 | `type` | `app`, `hash`, `node`, `text` | One frame per burst of typing into a field, sent when the user does something else or after 900 ms of quiet, with the field's final text. `hash` and `node` are from before the first keystroke. A password field sends `"password":true` and no `text`. |
 | `scroll` | `app`, `hash`, `node`, `dir` | The first scroll of a burst. `dir` is the way the finger moved (`up` shows what is further down); missing when the app didn't say. |
+| `key` | `app`, `hash`, `name` | `name:"enter"`: the keyboard's enter (search, go, next). Sent when focus leaves the field just typed in for something that isn't a field, within 10 s of the last keystroke, with no tap in between; `hash` is the screen it happened on. Added 2026-11-28; a Mind that doesn't know `key` ignores it and infers the enter itself. |
 
-Never reported: anything in Bobby's own app or in the keyboard, and the Back/Home gestures (they produce no event). Example:
+Never reported: anything in Bobby's own app or in the keyboard, and the Back/Home gestures (they produce no event). Also lost: a click in a sheet or dialog that closes with it (Android drops events of a window that is already gone); the Mind infers some of those from the screens (see `TEACHING.md`). Example:
 
 ```json
 {"type":"observed","seq":4,"kind":"tap","app":"com.google.android.contacts","hash":"3ab3726050ba107b","at":1790000000000,

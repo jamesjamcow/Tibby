@@ -15,7 +15,7 @@ import { escapeRe, findContact, parseContactBook, parseContacts as parseContacts
 import { InMemoryStore, Memory, type KeyValueStore } from "./memory";
 import { RecipeBook } from "./recipes";
 import { closeOverlay, firstTargetVisible, runScript } from "./script";
-import { SkillBook, buildSkill, cleanMeta, fallbackMeta, forgetIntent, readDemo, teachEnd, teachInput, teachIntent, type TeachMode } from "./teach";
+import { SkillBook, buildSkill, cleanMeta, fallbackMeta, forgetIntent, readDemo, screenNews, teachEnd, teachInput, teachIntent, type TeachMode } from "./teach";
 
 export type HubLike = {
   send(m: Msg): boolean;
@@ -50,6 +50,8 @@ type Teaching = {
   notes: string[];
   events: Msg[];
   initial: Msg | null;
+  /** The newest settled screen Hands reported, for telling news from a screen ticking over. */
+  lastScreen: Msg | null;
   startedAt: number;
   lastActionAt: number;
   actions: number;
@@ -1093,7 +1095,7 @@ export class Brain {
       return;
     }
     this.taskSeq += 1;
-    const t: Teaching = { name, heard, notes: [], events: [], initial: null, startedAt: Date.now(), lastActionAt: Date.now(), actions: 0, phase: "starting", task: `t${this.taskSeq}` };
+    const t: Teaching = { name, heard, notes: [], events: [], initial: null, lastScreen: null, startedAt: Date.now(), lastActionAt: Date.now(), actions: 0, phase: "starting", task: `t${this.taskSeq}` };
     this.teaching = t;
     const id = this.o.hub.nextId();
     const wait = this.waitHands(id, this.o.timing.observeMs);
@@ -1107,7 +1109,7 @@ export class Brain {
       this.sleepSoon();
       return;
     }
-    if (r.screen && typeof r.screen === "object") t.initial = { type: "screen_result", ...r.screen };
+    if (r.screen && typeof r.screen === "object") t.initial = t.lastScreen = { type: "screen_result", ...r.screen };
     t.phase = "watching";
     t.startedAt = Date.now();
     t.lastActionAt = Date.now();
@@ -1120,7 +1122,14 @@ export class Brain {
     const t = this.teaching;
     if (!t) return;
     t.events.push(m);
-    if (m.kind === "screen") return;
+    if (m.kind === "screen") {
+      // A tap Android didn't report (a sheet that closed with it) shows only as a new screen:
+      // that is the user still at it, not "nothing more happening".
+      const s = m.screen && typeof m.screen === "object" ? (m.screen as Msg) : null;
+      if (s && screenNews(t.lastScreen, s)) t.lastActionAt = Date.now();
+      if (s) t.lastScreen = s;
+      return;
+    }
     t.lastActionAt = Date.now();
     this.lastActivity = Date.now();
     if (m.kind !== "scroll") t.actions += 1;
