@@ -1,8 +1,8 @@
 // Who the owner is and where they are, for every request: the name from settings
 // (MIND_OWNER_NAME, else CALLER_OWNER_NAME) and the phone's location from Hands' `where`
 // (mind/PROTOCOL-V2.md "Owner context"). One line for the models, one for the voice model.
-// Exact coordinates never go into a line: the router and executor prompts are logged, and the
-// voice model's context goes over the watch stream.
+// Coordinates never go into a line: the router and executor prompts are logged, and the voice
+// model's context goes over the watch stream. Nearby searches use the phone's own location.
 
 import type { Msg } from "./types";
 
@@ -43,23 +43,19 @@ const WHY: Record<string, string> = {
 
 export type OwnerState = { name: string; where: Where | null; whereError: string };
 
-/** About 1 km: enough to say which town, nothing like an address. */
-const coarse = (v: number) => (Math.round(v * 100) / 100).toFixed(2);
-
-function whereText(o: OwnerState, now: number, withCoords: boolean): string {
-  const w = o.where;
-  if (w && w.place) return `${w.place} (phone location, ${age(w.at, now)})`;
-  if (w && withCoords) return `near ${coarse(w.lat)}, ${coarse(w.lng)} (phone location, ${age(w.at, now)}; no place name)`;
-  if (w) return "";
-  return "";
-}
+/** Older than this, a fix is "last known", not where the user is now (Hands may fall back to an old one). */
+export const CURRENT_MS = 15 * 60_000;
+const current = (w: Where, now: number) => now - w.at <= CURRENT_MS;
 
 /** The line in the router's and the executor's input. */
 export function ownerPrompt(o: OwnerState, now: number): string {
   const name = o.name ? `name ${o.name}` : "name not set";
-  const where = whereText(o, now, true);
+  const w = o.where;
   const why = WHY[o.whereError];
-  return `About the user: ${name}; ${where ? `location ${where}` : `location unknown${why ? ` (${why})` : ""}`}. Directions and "near me" start from the phone's own location.`;
+  const where = w?.place
+    ? `location ${current(w, now) ? "" : "last known "}${w.place} (phone location, ${age(w.at, now)})`
+    : `location unknown${why ? ` (${why})` : ""}`;
+  return `About the user: ${name}; ${where}. Directions and "near me" start from the phone's own location.`;
 }
 
 /** What the voice model is told at wake (a CONTEXT line), so "what's my name?" needs no tool call. */
@@ -67,7 +63,8 @@ export function ownerWhisper(o: OwnerState, now: number): string {
   const parts: string[] = [];
   parts.push(o.name ? `The user's name is ${o.name}.` : "The user hasn't told Bobby their name (it isn't set).");
   const w = o.where;
-  if (w?.place) parts.push(`They are in ${w.place} right now (from the phone's location, ${age(w.at, now)}).`);
+  if (w?.place && current(w, now)) parts.push(`They are in ${w.place} right now (from the phone's location, ${age(w.at, now)}).`);
+  else if (w?.place) parts.push(`Their current location isn't available; the phone was last in ${w.place} (${age(w.at, now)}).`);
   else if (w) parts.push("The phone has a location fix but no place name for it; directions and nearby searches still work.");
   else {
     const why = WHY[o.whereError];
@@ -77,6 +74,6 @@ export function ownerWhisper(o: OwnerState, now: number): string {
 }
 
 /** What makes the voice model's line worth sending again: not its age. */
-export function ownerKey(o: OwnerState): string {
-  return `${o.name}|${o.where ? o.where.place || "fix" : `none:${o.whereError}`}`;
+export function ownerKey(o: OwnerState, now: number): string {
+  return `${o.name}|${o.where ? o.where.place || "fix" : `none:${o.whereError}`}|${o.where && !current(o.where, now) ? "old" : ""}`;
 }

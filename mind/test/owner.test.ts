@@ -20,16 +20,20 @@ test("owner lines: name and place; no coordinates when there is a place name", (
   assert.doesNotMatch(w, /43\.|80\./);
 });
 
-test("owner lines: no place name -> coarse (1 km) coordinates for the models only; nothing known -> says why", () => {
+test("owner lines: no place name -> no coordinates either; an old fix is 'last known'; nothing known -> says why", () => {
   const fix = { name: "", where: { ...WATERLOO, lat: 43.47234, lng: -80.54468, place: "" }, whereError: "" };
-  assert.match(ownerPrompt(fix, NOW), /name not set; location near 43\.47, -80\.54 /);
-  assert.doesNotMatch(ownerWhisper(fix, NOW), /\d+\.\d/, "the voice model's line (watch stream) never has coordinates");
+  assert.match(ownerPrompt(fix, NOW), /name not set; location unknown\./);
+  assert.doesNotMatch(ownerPrompt(fix, NOW) + ownerWhisper(fix, NOW), /\d+\.\d/, "no coordinates in prompts or whispers");
+  const old = { name: "James", where: { ...WATERLOO, at: NOW - 3 * 3600_000 }, whereError: "" };
+  assert.match(ownerPrompt(old, NOW), /location last known Uptown, Waterloo, Ontario, Canada \(phone location, 3 h ago\)/);
+  assert.match(ownerWhisper(old, NOW), /current location isn't available; the phone was last in Uptown/);
+  assert.doesNotMatch(ownerWhisper(old, NOW), /right now/);
   const off = { name: "James", where: null, whereError: "no_permission" };
   assert.match(ownerPrompt(off, NOW), /location unknown \(Bobby doesn't have location permission\)/);
   assert.match(ownerWhisper(off, NOW), /Where they are isn't known \(Bobby doesn't have location permission\)/);
   assert.match(ownerWhisper({ name: "", where: null, whereError: "" }, NOW), /hasn't told Bobby their name/);
   // The key ignores how old the fix is, so the voice model isn't told the same thing twice.
-  assert.equal(ownerKey({ name: "James", where: WATERLOO, whereError: "" }), ownerKey({ name: "James", where: { ...WATERLOO, at: NOW - 600_000 }, whereError: "" }));
+  assert.equal(ownerKey({ name: "James", where: WATERLOO, whereError: "" }, NOW), ownerKey({ name: "James", where: { ...WATERLOO, at: NOW - 600_000 }, whereError: "" }, NOW));
   assert.equal(age(NOW - 5 * 60_000, NOW), "5 min ago");
 });
 
@@ -67,7 +71,8 @@ test("router and executor see the owner line; 'where am I' is answered as chat",
   try {
     await until(() => !!t.brain.where);
     t.mouth!.request("what's my name, and where am I right now?");
-    assert.ok(await until(() => t.fromMind("whisper").some((w) => /You're James/.test(w.text))), "chat answer whispered");
+    // The voice model handed the question over, so the answer is spoken, not just context.
+    assert.ok(await until(() => t.fromMind("progress").some((m) => /You're James/.test(m.text) && m.priority === "when_idle")), "chat answer spoken");
     const route = t.ai.calls.find((c) => c.role === "route")!;
     assert.match(route.user, /About the user: name James; location Uptown, Waterloo, Ontario, Canada/);
     t.mouth!.request("reply to Sarah and tell her 3 works");
@@ -78,7 +83,7 @@ test("router and executor see the owner line; 'where am I' is answered as chat",
   }
 });
 
-test("no location permission: the line says so, and the next wake asks again", async () => {
+test("no location permission: the line says so; asked again at a wake a minute later, not at every press", async () => {
   const t = await setup({ v2: true, mouth: true });
   t.hub.phone.whereReply = { ok: false, error: "no_permission" };
   try {
@@ -91,6 +96,12 @@ test("no location permission: the line says so, and the next wake asks again", a
     assert.ok(await until(() => t.fromMind("whisper").some((w) => /location permission/.test(w.text))), "says why");
     assert.ok(t.hub.wire.filter((w) => w.msg.type === "where").length > asked, "asked again at wake");
     assert.equal(t.brain.where, null);
+    const n = t.hub.wire.filter((w) => w.msg.type === "where").length;
+    t.mouth!.wake();
+    t.mouth!.asleep();
+    t.mouth!.wake();
+    await sleep(200);
+    assert.equal(t.hub.wire.filter((w) => w.msg.type === "where").length, n, "a refusal is throttled like a fix");
   } finally {
     await t.close();
   }
@@ -118,6 +129,9 @@ test("shortcuts: 'nearest X' / 'X near me' -> maps.search around the phone; 'get
     ["where's the closest gas station", "gas station"],
     ["find coffee near me", "coffee"],
     ["show me a pharmacy nearby", "pharmacy"],
+    ["coffee near me", "coffee"],
+    ["find coffee near me?", "coffee"],
+    ["get me coffee near me", "coffee"],
   ]) {
     const m = idx.matchOne(said, ctx);
     assert.equal(m?.id, "maps.search", said);

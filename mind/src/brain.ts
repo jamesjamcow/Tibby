@@ -501,10 +501,11 @@ export class Brain {
     if (this.current) this.whisper(`Still working on: ${this.current.plan.title}.`);
     if (this.queue.length) this.whisper(`Queued after it: ${this.queue.map((t) => t.plan.title).join(", ")}.`);
     // Who and where: what is known now, then again if a fresh location changes it.
-    const stale = !this.where || Date.now() - this.whereAskedAt > WHERE_REFRESH_MS;
+    void this.refreshWhere();
+    const pending = this.wherePending;
     // With nothing known about the location yet, wait for it rather than say "not known".
-    if (!stale || this.where || this.whereError || !this.peers.hands) this.tellOwner();
-    if (stale) void this.refreshWhere().then(() => this.tellOwner());
+    if (!pending || this.where || this.whereError) this.tellOwner();
+    if (pending) void pending.then(() => this.tellOwner());
     this.openWindow();
   }
 
@@ -528,17 +529,17 @@ export class Brain {
   /** Tells the voice model who and where the user is, once per session and again when it changes. */
   private tellOwner() {
     if (!this.awake || !this.peers.mouth) return;
-    const key = ownerKey(this.owner);
+    const key = ownerKey(this.owner, Date.now());
     if (key === this.ownerSaid) return;
     this.ownerSaid = key;
     this.whisper(ownerWhisper(this.owner, Date.now()));
   }
 
-  /** Asks Hands where the phone is (at most once a minute unless forced). Never logs coordinates. */
+  /** Asks Hands where the phone is (at most once a minute, whatever the answer, unless forced). Never logs coordinates. */
   private refreshWhere(force = false): Promise<void> {
     if (this.wherePending) return this.wherePending;
     if (!this.peers.hands) return Promise.resolve();
-    if (!force && this.where && Date.now() - this.whereAskedAt < WHERE_REFRESH_MS) return Promise.resolve();
+    if (!force && Date.now() - this.whereAskedAt < WHERE_REFRESH_MS) return Promise.resolve();
     this.whereAskedAt = Date.now();
     const id = this.o.hub.nextId();
     const wait = this.waitHands(id, WHERE_TIMEOUT_MS);
@@ -767,10 +768,15 @@ export class Brain {
         return;
       }
     }
-    // The first request after Bobby starts can beat the first location: give it a moment.
-    if (this.wherePending && !this.where && this.handsDoes("where")) await Promise.race([this.wherePending, sleep(WHERE_ROUTER_WAIT_MS)]);
-    if (epoch !== this.epoch || this.stopped) return;
     this.decidesInFlight += 1;
+    // The first request after Bobby starts can beat the first location: give it a moment.
+    if (this.wherePending && !this.where && this.handsDoes("where")) {
+      await Promise.race([this.wherePending, sleep(WHERE_ROUTER_WAIT_MS)]);
+      if (epoch !== this.epoch || this.stopped) {
+        this.decidesInFlight -= 1;
+        return;
+      }
+    }
     this.stats.route += 1;
     const r = await this.o
       .model({ purpose: "route", role: "router", system: this.routerSys, user: this.routerInput(text, clar), schema: ROUTER_SCHEMA, timeoutMs: 12_000, maxTokens: 2500 })
@@ -790,7 +796,10 @@ export class Brain {
     }
     switch (d.route) {
       case "chat":
-        this.whisper(String(d.whisper ?? ""));
+        // v2: the voice model handed this over with request() and is waiting, so the answer is
+        // said ("what's my name?" before the owner line arrived). Empty: not meant for Bobby.
+        if (this.mouthV2 && d.whisper) void this.progress(null, String(d.whisper), "when_idle");
+        else this.whisper(String(d.whisper ?? ""));
         if (this.answerPending) this.sleepAfterReply = true;
         else this.sleepSoon();
         break;
