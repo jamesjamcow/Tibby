@@ -169,6 +169,10 @@ test("type into a field holding the user's own text is refused unless it appends
   assert.equal(asksToChange("Add a note to Notion saying update the budget"), false, "a note's words aren't the request");
   assert.equal(asksToChange('Text Sam "please fix the sink"'), false);
   assert.equal(asksToChange("Add to my shopping note, don't replace it"), false);
+  assert.equal(asksToChange("Add to my shopping note, don’t replace it"), false, "curly apostrophe");
+  assert.equal(t({ text: "STARBUCKS" }), "STARBUCKS", "not exactly what Bobby wrote");
+  const nested = scr("a", [node(0, { cls: "EditText", edit: true, text: "", bounds: [0, 0, 1080, 2000] }), node(1, { cls: "EditText", edit: true, text: "Dinner with Sam", bounds: [0, 0, 1080, 100] })]);
+  assert.equal(holdsOthersText({ do: "type", text: "x", on: { x: 500, y: 50 } }, nested, []), "Dinner with Sam", "the innermost editor, like Hands");
   assert.equal(holdsOthersText({ do: "type", text: "x", on: { x: 500, y: 50 } }, scr("a", [node(0, { cls: "EditText", edit: true, text: "Dinner with Sam" })]), []), "Dinner with Sam", "a pixel target is the field under it");
 });
 

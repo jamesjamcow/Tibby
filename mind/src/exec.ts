@@ -449,7 +449,12 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   if (!screen) return null;
   const nodes: any[] = Array.isArray(screen.nodes) ? screen.nodes : [];
   const on = act.on;
-  const at = (x: number, y: number) => nodes.find((nd) => nd.edit && Array.isArray(nd.bounds) && x >= nd.bounds[0] && x < nd.bounds[2] && y >= nd.bounds[1] && y < nd.bounds[3]);
+  // The smallest editor under the point, as Hands picks it.
+  const area = (b: number[]) => (b[2] - b[0]) * (b[3] - b[1]);
+  const at = (x: number, y: number) =>
+    nodes
+      .filter((nd) => nd.edit && Array.isArray(nd.bounds) && x >= nd.bounds[0] && x < nd.bounds[2] && y >= nd.bounds[1] && y < nd.bounds[3])
+      .sort((a, b) => area(a.bounds) - area(b.bounds))[0];
   const nd = on
     ? Number.isInteger(on.n) ? nodes.find((x) => x.n === on.n) : on.key || on.id || on.text ? findNode(screen, { key: on.key, id: on.id, text: on.text }) : at(Number(on.x), Number(on.y))
     : nodes.find((x) => x.edit && x.focused);
@@ -457,16 +462,14 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   const held = String(nd.text ?? "").trim();
   if (!held || held === String(nd.hint ?? "").trim()) return null;
   if (/search/i.test(`${nd.hint ?? ""} ${nd.desc ?? ""} ${nd.id ?? ""}`)) return null;
-  const low = held.toLowerCase();
-  const ours = wrote.map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 2);
   // Exactly what Bobby wrote (an app's completion after it is a search box's, handled above).
-  if (ours.includes(low)) return null;
+  if (wrote.some((w) => w.trim() === held)) return null;
   return held;
 }
 
 /** The task asks to change existing text (the words of a message or note it quotes don't count). */
 export function asksToChange(taskGoal: string): boolean {
-  const ask = taskGoal.replace(/["“][^"”]*["”]/g, " ").split(/\bsaying\b|\bthat says\b|\bwith the text\b|:/i)[0];
+  const ask = taskGoal.replace(/[‘’]/g, "'").replace(/["“][^"”]*["”]/g, " ").split(/\bsaying\b|\bthat says\b|\bwith the text\b|:/i)[0];
   if (/\b(don'?t|do not|never|without|not)\s+(\w+\s+){0,2}?(change|replace|edit|update|rewrite|overwrite|rename|delete|remove|clear|erase|fix|correct)/i.test(ask)) return false;
   return CHANGE_RE.test(ask);
 }

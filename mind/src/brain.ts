@@ -7,7 +7,7 @@
 
 import type { HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
 import { ROUTER_SCHEMA, TEACH_SCHEMA, checkSystem, escalateSystem, execSystem, routerSystem, teachSystem } from "./prompts";
-import { appLabel, doneInCode, fingerprint, stableTarget, type DoneCtx } from "./screen";
+import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx } from "./screen";
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
@@ -1510,11 +1510,20 @@ export class Brain {
     }
     if (!jobs.length) return "unseen";
     let left = false;
-    for (const j of jobs) {
+    const holds = (s: Msg | null, j: { on: Target | null; was: string }) => {
+      const nd: any = j.on && s ? (Number.isInteger(j.on.n) ? (s.nodes ?? []).find((x: any) => x.n === j.on!.n) : findNode(s, j.on)) : null;
+      return nd ? String(nd.text ?? "").trim() === j.was : false;
+    };
+    for (const [i, j] of jobs.entries()) {
+      // A later field is written only while it still shows exactly the draft that was planned.
+      if (i > 0 && !holds(this.lastScreen, j)) {
+        left = true;
+        continue;
+      }
       const r = j.on ? await this.act({ do: "type", text: j.rest, on: j.on }, { fast: true, own: true }) : null;
-      // Done only when the field no longer shows the draft.
-      const after: any[] = Array.isArray(r?.screen?.nodes) ? r!.screen!.nodes : [];
-      if (!r?.ok || after.some((nd) => nd.edit && String(nd.text ?? "").trim() === j.was)) left = true;
+      // Done only when a readable screen shows no field still holding the draft.
+      const after: any[] | null = Array.isArray(r?.screen?.nodes) ? r!.screen!.nodes : null;
+      if (!r?.ok || !after || after.some((nd) => nd.edit && String(nd.text ?? "").trim() === j.was)) left = true;
     }
     return left ? "left" : "cleared";
   }
