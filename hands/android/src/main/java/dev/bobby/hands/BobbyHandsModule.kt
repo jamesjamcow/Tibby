@@ -24,6 +24,12 @@ class BobbyHandsModule : Module() {
       if (!assistListeners) return false
       return try { m.sendEvent("onAssist", mapOf("locked" to true)); true } catch (e: Exception) { false }
     }
+
+    /** Asks the app's JavaScript to fire its overdue timers (hands/src/timers.ts). */
+    fun emitTimerTick() {
+      val m = live ?: return
+      try { m.sendEvent("onTimerTick", emptyMap<String, Any>()) } catch (_: Exception) {}
+    }
   }
 
   /** Set when the activity receives an intent from Bobby's keep-alive notification. */
@@ -35,7 +41,7 @@ class BobbyHandsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("BobbyHands")
 
-    Events("onAssist")
+    Events("onAssist", "onTimerTick")
     OnStartObserving("onAssist") { assistListeners = true }
     OnStopObserving("onAssist") { assistListeners = false }
 

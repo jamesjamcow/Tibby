@@ -14,6 +14,7 @@ export interface MouthDeps {
   backstopMs?: number; // 5 min with nothing heard and nothing from the hub -> sleep
   listenSettleMs?: number; // "listening" must last this long before a turn counts as over (mode flickers in pauses)
   sayStaleMs?: number; // a say not started this long after it arrived is dropped (say_done spoken:false)
+  lineStaleMs?: number; // a v2 progress line not started this long after it arrived is not spoken (kept as context)
   micCloseMs?: number; // push-to-talk: silence after the last final user transcript before the mic closes
   micMaxMs?: number; // push-to-talk: the mic closes this long after a press even if nobody spoke
   commandMaxMs?: number; // push-to-talk: the mic closes this long after the command started, even if the room keeps talking
@@ -24,8 +25,9 @@ type Item =
   | { kind: "say"; id: string; text: string; queuedAt: number }
   | { kind: "correct"; text: string }
   /** v2 `progress` / `confirm_request` / `ask_request` lines: spoken in order, no say_started/say_done.
-   *  `mic` reopens the microphone once the line has been spoken, for the user's answer. */
-  | { kind: "line"; text: string; mic?: boolean };
+   *  `mic` reopens the microphone once the line has been spoken, for the user's answer.
+   *  `queuedAt` (progress lines only) makes the line go stale after lineStaleMs. */
+  | { kind: "line"; text: string; mic?: boolean; queuedAt?: number };
 
 /** Bobby's tools (protocol v2), announced in `voice_caps`. */
 export const V2_TOOLS = ["request", "amend", "cancel", "confirm", "status", "teach", "answer"];
@@ -168,7 +170,7 @@ export class Mouth {
         if (p === "silent") this.session!.sendContextualUpdate(`UPDATE: ${text}`);
         else {
           if (p === "interrupt") this.hush();
-          this.queue.push({ kind: "line", text });
+          this.queue.push({ kind: "line", text, queuedAt: this.now() });
           this.pump();
         }
         return;
@@ -450,10 +452,18 @@ export class Mouth {
     return this.d.sayStaleMs ?? 4_000;
   }
 
-  /** Queued says (not yet sent to the agent) older than sayStaleMs get say_done spoken:false. */
+  /** Queued says (not yet sent to the agent) older than sayStaleMs get say_done spoken:false.
+   *  Progress lines older than lineStaleMs aren't spoken; the voice model still gets them as context,
+   *  so it can answer if the user asks. */
   private dropStale(): void {
     const now = this.now();
+    const lineMs = this.d.lineStaleMs ?? 15_000;
     this.queue = this.queue.filter((it) => {
+      if (it.kind === "line" && it.queuedAt !== undefined && now - it.queuedAt >= lineMs) {
+        this.d.log(`line dropped: not started ${now - it.queuedAt} ms after it arrived: ${it.text}`);
+        this.session?.sendContextualUpdate(`UPDATE: ${it.text}`);
+        return false;
+      }
       if (it.kind !== "say" || now - it.queuedAt < this.staleMs()) return true;
       this.d.log(`say ${it.id} dropped: not started ${now - it.queuedAt} ms after it arrived`);
       this.d.send({ type: "say_done", re: it.id, spoken: false });

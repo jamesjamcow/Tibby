@@ -8,7 +8,7 @@ Bobby's hands on the phone. An Expo native module (Kotlin) that gives the app:
   clients connect to (CONTRACT.md "Connecting", "Routing"). It runs inside the accessibility service;
 - a **cursor overlay** that glides to each target before acting;
 - a **notification listener** that forwards notifications to the Mind;
-- a **keep-alive foreground service**, so the app's JavaScript keeps running behind Gmail;
+- a **keep-alive foreground service**, so the app's JavaScript, timers included, keeps running behind Gmail;
 - a small JS API (below).
 
 Android only, minSdk 30. Package `bobby-hands`; `main` is the TypeScript source (`src/index.ts`),
