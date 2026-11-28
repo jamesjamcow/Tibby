@@ -415,3 +415,42 @@ test("session config answers only on request; a line is said word for word, with
   assert.match(say.response.instructions, /"Opening Maps\."/);
   assert.match(c.instructions, /Never greet the user or start talking on your own/);
 });
+
+test("Bobby's own line heard back from the speaker is not the user: no heard, no reply, no barge_in", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "running" });
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening Gmail.", priority: "when_idle" });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onAgentResponse("Opening Gmail.");
+  s.v.cb.onUserTranscript("opening gmail");
+  assert.equal(s.of("barge_in").length, 0);
+  assert.equal(s.of("heard").length, 0);
+  assert.equal(s.v.responds, 0);
+});
+
+test("hush drops a pending acknowledgement; a failed response.cancel is not a turned-down line", async () => {
+  const s = await gated();
+  s.v.cb.onUserTranscript("open notion");
+  s.res("created", "r1");
+  s.v.cb.onToolCall!("request", { text: "Open Notion" }, "c1");
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Stopped.", priority: "interrupt" });
+  s.res("done", "r1", { status: "cancelled", spoke: false });
+  assert.equal(s.v.responds, 1, "no acknowledgement after the hush");
+  assert.deepEqual(s.v.spoken, ["Stopped."]);
+  s.v.cb.onError("Cancellation failed: no active response found");
+  s.res("created", "r2");
+  s.v.cb.onModeChange("speaking");
+  s.res("done", "r2", { status: "completed", spoke: true });
+  s.v.cb.onModeChange("listening");
+  assert.deepEqual(s.v.spoken, ["Stopped."], "said once");
+});
+
+test("an answer that repeats words of the question is not echo", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "confirm_request", to: "mouth", id: "m7", task: "t1", summary: "Text to Hamza", risk: "irreversible" });
+  s.v.cb.onAgentResponse("Text to Hamza. Should I go ahead?");
+  s.v.cb.onUserTranscript("go ahead");
+  assert.equal(s.of("heard").length, 1);
+});

@@ -209,7 +209,7 @@ export function translator(cb: VoiceCallbacks, log: (l: string) => void = () => 
         lines.set(String(e.response_id), n + 1);
         if (n >= 1) {
           extra.add(String(e.item.id ?? ""));
-          log("realtime: a line started a second message; cancelling the rest");
+          log(`realtime: line ${e.response_id} started a second message ${e.item.id}; cancelling the rest`);
           send?.(ev.cancel());
         }
         break;

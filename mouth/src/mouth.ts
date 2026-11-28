@@ -65,6 +65,8 @@ export class Mouth {
   private bargeHeldAt = 0;
   /** When Bobby last stopped speaking. */
   private quietAt = 0;
+  /** What Bobby said lately, to tell his echo from the speaker apart from the user. */
+  private recentSpoken: { text: string; at: number }[] = [];
   private micClosedAt = 0;
   // ---- one response at a time (sessions with respond(), i.e. OpenAI Realtime) ----
   /** A response is active, or we asked for one and it hasn't finished yet. */
@@ -337,6 +339,15 @@ export class Mouth {
     return this.mode === "speaking" || this.settle !== null || this.busy || this.now() - this.quietAt < 1_000;
   }
 
+  /** The whole of a recent line, or 4+ of its words in a row. Never while the user is answering. */
+  private isEcho(t: string): boolean {
+    if (this.pendingConfirm || this.pendingAsk) return false;
+    const n = norm(t);
+    const now = this.now();
+    const long = n.split(" ").length >= 4;
+    return n.length > 0 && this.recentSpoken.some((x) => now - x.at < 10_000 && (x.text === n || (long && x.text.includes(n))));
+  }
+
   // ---------- one response at a time ----------
 
   /** Sessions with respond() never answer on their own; the Mouth starts every response. */
@@ -407,7 +418,7 @@ export class Mouth {
 
   private onVoiceError(m: string): void {
     this.d.log(`voice error: ${m}`);
-    if (!this.gated || this.state !== "live" || !/active response/i.test(m)) return;
+    if (!this.gated || this.state !== "live" || !/already has an active response/i.test(m)) return;
     // Our response.create came while another response was active and was dropped: retry after it.
     this.busy = true;
     this.armBusy();
@@ -432,6 +443,7 @@ export class Mouth {
   hush(): void {
     if (this.state !== "live") return;
     this.session?.interrupt();
+    this.replyWanted = null;
     this.finishCurrent(true);
     this.dropQueue();
   }
@@ -487,6 +499,11 @@ export class Mouth {
       this.typedTurns.splice(i, 1);
       return;
     }
+    // Bobby's own line picked up from the speaker: not the user.
+    if (this.isEcho(t)) {
+      this.d.log(`echo of Bobby, ignored: ${t}`);
+      return;
+    }
     // Real words after speech that started while Bobby talked: that was the user, not his echo.
     if (this.bargeHeldAt && this.now() - this.bargeHeldAt < 15_000) this.bargeIn();
     if (!this.listening) {
@@ -523,6 +540,8 @@ export class Mouth {
   private onAgentResponse(text: string): void {
     const t = text.trim();
     if (!t) return;
+    const now = this.now();
+    this.recentSpoken = [...this.recentSpoken.filter((x) => now - x.at < 10_000), { text: norm(t), at: now }];
     this.d.send({ type: "spoke", text: t });
   }
 
@@ -705,4 +724,9 @@ export class Mouth {
     if (this.backstop) clearTimeout(this.backstop);
     this.backstop = null;
   }
+}
+
+/** Lower case words only, for comparing transcripts. */
+function norm(t: string): string {
+  return t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
