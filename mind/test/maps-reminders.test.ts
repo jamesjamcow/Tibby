@@ -43,7 +43,7 @@ test("only 'navigate' / 'start navigation' / 'take me to' start turn-by-turn nav
     const r = idx.matchOne(said, ctx)!;
     assert.deepEqual([r.id, r.slots.place], ["maps.navigate", "the airport"], said);
   }
-  assert.equal(idx.matchOne("take me a photo", ctx), null, "'take me' alone isn't navigation");
+  for (const said of ["take me a photo", "navigate the settings", "start navigation to"]) assert.notEqual(idx.matchOne(said, ctx)?.id, "maps.navigate", said);
   const plan = idx.plan("maps.navigate", { place: "the airport" }, ctx) as any;
   assert.equal(plan.subgoals[0].direct[0].uri, "google.navigation:q=the%20airport");
 });
@@ -81,6 +81,7 @@ test("a reminder with a time is a labelled alarm; without a time the router asks
     ["remind me to pay for 2 tickets at 7 pm", { time: "19:00", label: "Pay for 2 tickets", day: "" }],
     ["remind me at 9 pm to pack for tomorrow", { time: "21:00", label: "Pack for tomorrow", day: "" }],
     ["add a reminder for 7 tomorrow", { time: "7:00", label: "Reminder", day: "tomorrow" }],
+    ["set a reminder for tomorrow at 7:30 am to water the plants", { time: "7:30", label: "Water the plants", day: "tomorrow" }],
   ];
   for (const [said, slots] of cases) {
     const r = idx.matchOne(said, ctx)!;
@@ -191,7 +192,6 @@ test("the router hears what the phone shows now, not an app from an old screen r
     assert.ok(await until(() => ended(t).length > 0, 5000), "Spotify opened");
     // The app is closed behind Bobby's back; the Mind's last read still says Spotify.
     t.hub.phone.reset();
-    await sleep(3200);
     t.mouth!.request("what's the weather like");
     assert.ok(await until(() => seen.length === 1, 4000), "routed");
     assert.match(seen[0], /Phone shows: Home screen/);

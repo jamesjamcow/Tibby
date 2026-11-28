@@ -815,10 +815,9 @@ export class Brain {
     } as TaskPlan;
   }
 
-  /** Re-reads the screen for the router when nothing has read it lately (a quick read; skipped while a task runs). */
+  /** Re-reads the screen for the router (a quick read, by hash; skipped while a task runs and reads it itself). */
   private async freshScreen() {
     if (this.current || !this.peers.hands) return;
-    if (this.lastScreen && Date.now() - Number(this.lastScreen.readAt ?? 0) <= SCREEN_FRESH_MS) return;
     await this.readScreen({ ms: ROUTER_SCREEN_MS }).catch(() => null);
   }
 

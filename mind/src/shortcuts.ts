@@ -415,7 +415,8 @@ function matchReminder(text: string): LocalMatch | null {
   if (!m) return null;
   const rest = m[1];
   const kept: string[] = [];
-  const sched = rest.replace(LABEL_DAY, (x) => `\u0000${kept.push(x) - 1}\u0000`);
+  // Leading ("for tomorrow at 7:30 to ...") it is the schedule; after other words it is the text.
+  const sched = rest.replace(LABEL_DAY, (x, off: number) => (off === 0 ? x : `\u0000${kept.push(x) - 1}\u0000`));
   // "at 7" first: "remind me to pay for 2 tickets at 7" is 7, not 2.
   const at = TIME_AT.exec(sched) ?? TIME_BARE.exec(sched) ?? TIME_FOR.exec(sched);
   // No time, or a day an alarm can't hold: the router asks for the time or uses the calendar.
@@ -428,7 +429,7 @@ function matchReminder(text: string): LocalMatch | null {
       .replace(/\u0000(\d+)\u0000/g, (_x, i) => kept[Number(i)])
       .replace(/\s+/g, " ")
       .trim()
-      .replace(/^(?:to|that|about|saying|for|of|at|by)(?:\s+|$)/i, "")
+      .replace(/^(?:(?:to|that|about|saying|for|of|at|by)(?:\s+|$))+/i, "")
       .replace(/(?:^|\s+)(?:to|at|for|on|by)$/i, "")
       .replace(/^[,:\s]+|[,:\s]+$/g, ""),
   );
@@ -629,7 +630,7 @@ const navigate: Shortcut = {
   slots: [{ name: "place", required: true, desc: "where to" }],
   keywords: ["navigate", "navigation", "take me", "drive me"],
   match(text) {
-    const m = /^(?:please\s+)?(?:(?:navigate(?:\s+me)?|start (?:the\s+)?navigation|start navigating)\s+(?:to\s+)?|(?:take|drive) me\s+to\s+)(.+)$/i.exec(text);
+    const m = /^(?:please\s+)?(?:navigate(?:\s+me)?|start (?:the\s+)?navigation|start navigating|take me|drive me)\s+to\s+(.+)$/i.exec(text);
     if (!m) return null;
     const place = placeOf(m[1]);
     return place ? { id: "maps.navigate", slots: { place }, confidence: "high" } : null;
