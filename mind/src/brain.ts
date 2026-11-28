@@ -1462,7 +1462,7 @@ export class Brain {
     const draft = task.declined && !this.stopped ? await this.clearDrafts(task) : "none";
     if (this.current === task) this.current = null;
     this.send({ type: "cursor", to: "hands", show: false });
-    const kept = draft === "left" ? " The draft Bobby wrote is still on the screen." : draft === "unseen" ? " What Bobby wrote may still be in the app as a draft." : draft === "cleared" ? " Bobby cleared the draft it had written." : "";
+    const kept = draft === "left" ? " Bobby couldn't confirm the draft it wrote was cleared, so it may still be on the screen." : draft === "unseen" ? " What Bobby wrote may still be in the app as a draft." : draft === "cleared" ? " Bobby cleared the draft it had written." : "";
     const fact = task.declined
       ? `Task "${task.plan.title}" was not finished: the user didn't confirm the last step, so nothing was sent.${kept}`
       : `Task "${task.plan.title}" was cancelled by the user${last ? ` after: ${last}` : task.acts ? "" : " before any action"}. Nothing more will happen on the phone.`;
@@ -1474,7 +1474,7 @@ export class Brain {
         draft === "cleared"
           ? "Okay, I won't send it. I've cleared what I wrote."
           : draft === "left"
-            ? "Okay, I won't send it. Nothing was sent, but the draft is still there."
+            ? "Okay, I won't send it. Nothing was sent, but I couldn't confirm I cleared the draft, so it may still be there."
             : draft === "unseen"
               ? "Okay, I won't send it. Nothing was sent, but what I wrote may still be saved as a draft."
               : "Okay, I won't. Nothing was sent.";
