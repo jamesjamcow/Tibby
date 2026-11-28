@@ -28,6 +28,20 @@ class ActV2Test {
     assertEquals(Target.Index(3), act("""{"do":"tap","on":{"n":3,"key":"k"}}""").on)
   }
 
+  @Test fun typeMode() {
+    assertNull(act("""{"do":"type","text":"hi"}""").mode)
+    assertEquals("append", act("""{"do":"type","text":"hi","mode":"append"}""").mode)
+    assertEquals("replace", act("""{"do":"type","text":"hi","mode":"replace"}""").mode)
+    bad("""{"do":"type","text":"hi","mode":"wipe"}""")
+  }
+
+  @Test fun appendKeepsWhatTheFieldHeld() {
+    assertEquals("buy grocery and eggs\nbuy oat milk", TextEdit.append("buy grocery and eggs", "buy oat milk", multiLine = true))
+    assertEquals("Hello there", TextEdit.append("Hello", "there", multiLine = false))
+    assertEquals("Hello there", TextEdit.append("Hello ", "there", multiLine = false))
+    assertEquals("there", TextEdit.append("", "there", multiLine = true))
+  }
+
   @Test fun optionsDefaultOff() {
     val a = act("""{"do":"key","name":"back"}""")
     assertFalse(a.thenScreen); assertFalse(a.compact); assertFalse(a.fast)

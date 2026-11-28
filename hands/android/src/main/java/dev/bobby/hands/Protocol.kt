@@ -40,7 +40,23 @@ data class Act(
   val fast: Boolean = false,
   /** `launch` only: start the app at its first screen instead of resuming where it was. */
   val fresh: Boolean = false,
+  /** `type` only: "append" adds the text after what the field holds; null or "replace" replaces it. */
+  val mode: String? = null,
 )
+
+/** Text-field edits that must not lose what the user wrote. */
+object TextEdit {
+  /**
+   * What a field holds after appending [add] to [existing]: a newline between them in a
+   * multi-line field, a space in a single-line one, nothing when [existing] is empty or already
+   * ends in whitespace.
+   */
+  fun append(existing: String, add: String, multiLine: Boolean): String {
+    if (existing.isEmpty()) return add
+    if (add.isEmpty() || existing.last().isWhitespace()) return existing + add
+    return existing + (if (multiLine) "\n" else " ") + add
+  }
+}
 
 /** One entry of `screen_result.nodes`. `bounds` is [left, top, right, bottom]. */
 data class ScreenNode(
@@ -222,10 +238,14 @@ object Protocol {
       compact = o.optBoolean("compact", false),
       fast = o.optBoolean("fast", false),
       fresh = o.optBoolean("fresh", false),
+      mode = str(o, "mode"),
     )
     when (what) {
       "tap", "long_press", "point" -> if (on == null) throw BadRequest("$what needs on")
-      "type" -> if (act.text == null) throw BadRequest("type needs text")
+      "type" -> {
+        if (act.text == null) throw BadRequest("type needs text")
+        if (act.mode != null && act.mode !in listOf("append", "replace")) throw BadRequest("type mode is append or replace")
+      }
       "swipe" -> if (act.dir !in DIRS) throw BadRequest("swipe needs dir: left, right, up or down")
       "key" -> if (act.name !in KEYS) throw BadRequest("key needs name: ${KEYS.joinToString()}")
       "launch" -> if (act.app.isNullOrBlank()) throw BadRequest("launch needs app")

@@ -56,6 +56,8 @@ The Mind uses these Hands v2 additions and degrades when they are missing.
 | nodes `checked`, `disabled`, `focused`, `selected`, `password`, `id`, `key`, `scrollDirs` | Shown to the executor as flags; `key`/`id` used as targets. | Ignored. |
 | `screen_result` `"locked":true`, act `no_permission`/`locked` | Task fails with "Your phone is locked, so I can't do that." | - |
 | `{"type":"caps","to":"hands","id"}` → `caps_result` | Asked once when Hands appears; logged. | No reply within 1.5 s: carry on. |
+| `act` `do:"type"` with `"mode":"append"` | The executor adds to a field that already holds the user's text (a note, a page) instead of replacing it. Hands appends after what the field holds (a newline in a multi-line field, a space otherwise). `"mode":"replace"` or no `mode` replaces, as before. The Mind refuses, in code, a `type` without `append` into a field holding text it didn't write unless the task asks to change that text. After a declined confirmation the Mind also types `""` (or the field's text without Bobby's part) into fields still holding what Bobby wrote, so no draft is left. | An old Hands ignores `mode` and replaces: the Mind's refusal still keeps it from typing over the user's text without asking. |
+| `act` `do:"wait"` | Before a done check on a screen that is still loading (fewer than 4 useful nodes), the Mind waits 700 ms on the phone and checks the screen `then_screen` returns, up to 3 times. | - |
 
 ## Teaching by showing (Mouth, Mind, Hands)
 
@@ -111,3 +113,4 @@ A lesson is published as a `task` ("Learning: add a new project", then "Learned:
 3. Should `confirm_request` and `ask_request` also go to `watch`, so the dashboard shows "waiting for your OK"? (The Mind already publishes `task_update` to the Mouth only.)
 4. `act_result.screen` is assumed to reset `n` validity the same way a `screen_result` does.
 5. Teaching adds `teach` (Mouth → Mind), `observe` / `observe_result` / `observed` (Mind ↔ Hands) and `fresh` on `launch`. All three parts implement them on this branch; please fold them into the contract.
+6. `type` gains `"mode":"append"` (Mind → Hands), so adding to a note doesn't wipe it. Mind and Hands implement it; please fold it into the contract.

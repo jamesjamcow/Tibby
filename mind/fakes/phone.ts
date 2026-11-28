@@ -1107,14 +1107,18 @@ export class Phone {
         }
         if (!key) return { ok: false, error: "not_editable" };
         await sleep(Math.min(1500, 20 * m.text.length) * d);
-        if (key === "body_field") this.replyText = m.text;
-        else if (key === "gm.to") this.compose.to = m.text;
-        else if (key === "gm.subject") this.compose.subject = m.text;
-        else if (key === "gm.body") this.compose.body = m.text;
-        else if (key === "sms.field") this.sms.body = m.text;
-        else if (key === "cal.title") this.calDraft.title = m.text;
-        else if (key === "pj.name") this.projName = m.text;
-        this.log(`phone: typed "${m.text}"`);
+        // `mode:"append"` adds after what the field holds (a newline between), like Hands.
+        const held: Record<string, string> = { body_field: this.replyText, "gm.to": this.compose.to, "gm.subject": this.compose.subject, "gm.body": this.compose.body, "sms.field": this.sms.body, "cal.title": this.calDraft.title, "pj.name": this.projName };
+        const prev = held[key] ?? "";
+        const text = m.mode === "append" && prev ? `${prev}${/\s$/.test(prev) ? "" : "\n"}${m.text}` : m.text;
+        if (key === "body_field") this.replyText = text;
+        else if (key === "gm.to") this.compose.to = text;
+        else if (key === "gm.subject") this.compose.subject = text;
+        else if (key === "gm.body") this.compose.body = text;
+        else if (key === "sms.field") this.sms.body = text;
+        else if (key === "cal.title") this.calDraft.title = text;
+        else if (key === "pj.name") this.projName = text;
+        this.log(`phone: typed "${m.text}"${m.mode === "append" ? " (appended)" : ""}`);
         return { ok: true };
       }
       case "swipe": {

@@ -166,7 +166,9 @@ test("nearest Tim Hortons on the phone: not done on the results list, done once 
     const checks: string[] = [];
     t.ai.override("check", (user) => {
       checks.push(user);
-      const place = /Open now/.test(user) && !/Relevance/.test(user);
+      // Judge the screen part only: the sub-goal line itself mentions the "Relevance" chip.
+      const screen = user.split("Current screen:")[1] ?? user;
+      const place = /Open now/.test(screen) && !/Relevance/.test(screen);
       return { done: place, why: place ? "a place page is open" : "this is the results list" };
     });
     t.mouth!.request("find the nearest Tim Hortons");

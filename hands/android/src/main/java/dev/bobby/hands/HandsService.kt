@@ -685,7 +685,7 @@ class HandsService : AccessibilityService() {
         settle(mark)
         return null
       }
-      "type" -> return type(a.text!!, target, w, h)
+      "type" -> return type(a.text!!, target, w, h, append = a.mode == "append")
     }
     return "bad_request" to "unknown do"
   }
@@ -740,7 +740,18 @@ class HandsService : AccessibilityService() {
   private fun focusedInput(): AccessibilityNodeInfo? =
     findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
 
-  private fun type(text: String, target: Resolved?, w: Int, h: Int): Pair<String, String?>? {
+  /** What an editable node holds, without its placeholder. */
+  private fun heldText(node: AccessibilityNodeInfo): String {
+    if (android.os.Build.VERSION.SDK_INT >= 26 && node.isShowingHintText) return ""
+    return node.text?.toString() ?: ""
+  }
+
+  /**
+   * Types [text] into the target field. Replaces what it holds, unless [append]: then the text
+   * goes after it (a person adding to a note, not wiping it). Typing through the input method
+   * inserts at the caret, so it never wipes the field either.
+   */
+  private fun type(text: String, target: Resolved?, w: Int, h: Int, append: Boolean = false): Pair<String, String?>? {
     var node: AccessibilityNodeInfo? = null
     if (target != null) {
       var sn = target.node
@@ -756,11 +767,13 @@ class HandsService : AccessibilityService() {
         gesture(Path().apply { moveTo(target.x.toFloat(), target.y.toFloat()) }, 60)
         settler.await(mark)
         node = focusedInput()
+        if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
         if (node == null) return if (commitViaInputMethod(text)) { settler.await(); null }
           else "not_editable" to "the target isn't a text field"
       }
     } else {
       node = focusedInput()
+      if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
       if (node == null) {
         // Web views (e.g. Gmail's reply body) hide their editor from the tree, but the
         // focused editor still has an input connection.
@@ -778,24 +791,29 @@ class HandsService : AccessibilityService() {
     val mark = settler.mark()
     node.refresh()
     if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    val held = if (append) heldText(node) else ""
+    val full = if (append) TextEdit.append(held, text, node.isMultiLine) else text
     val args = Bundle().apply {
-      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, full)
     }
+    fun caretAt(i: Int) = node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, i)
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, i)
+    })
     if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
       // Some fields only accept text once they've been clicked.
       node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       Thread.sleep(150)
       if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-        if (commitViaInputMethod(text) || paste(node, text)) { settler.await(mark); return null }
+        // These insert at the caret: for append, put it after what the field holds first.
+        val add = if (append) full.substring(held.length) else text
+        if (append && !caretAt(held.length)) return "not_editable" to "can't put the caret after the field's text"
+        if (commitViaInputMethod(add) || paste(node, add)) { settler.await(mark); return null }
         return "not_editable" to "the field refused the text"
       }
     }
     // Put the caret at the end, like a person who just typed.
-    val sel = Bundle().apply {
-      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, text.length)
-      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, text.length)
-    }
-    node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
+    caretAt(full.length)
     settler.await(mark)
     return null
   }

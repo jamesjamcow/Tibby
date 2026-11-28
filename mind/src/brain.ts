@@ -5,10 +5,10 @@
 // becomes one spoken question with options (src/ask.ts). Also: notifications, calls through the
 // Caller, corrections, sleeping, and the v1 Mouth messages for compatibility.
 
-import type { HandsAct, ModelFn, Msg, SubgoalSpec, TaskPlan, Timing } from "./types";
+import type { HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
 import { ROUTER_SCHEMA, TEACH_SCHEMA, checkSystem, escalateSystem, execSystem, routerSystem, teachSystem } from "./prompts";
-import { appLabel, checkScreen, fingerprint } from "./screen";
-import { Executor, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
+import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx } from "./screen";
+import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
 import { escapeRe, findContact, parseContactBook, parseContacts as parseContactsV1, sharedFirstName, type Contact } from "./contacts";
@@ -79,6 +79,11 @@ type Task = {
   quiet?: boolean;
   /** The user said no to a confirmation. */
   declined?: boolean;
+  /** Text Bobby put on the screen for this task (typed, or prefilled by an `open`). */
+  wrote: string[];
+  /** Acts done on the phone for this task, and the last one in words. */
+  acts: number;
+  lastAct?: string;
   paused: boolean;
   resume: () => void;
   resumed: Promise<void>;
@@ -875,6 +880,8 @@ export class Brain {
       escalationsUsed: 0,
       asksUsed: 0,
       correctedOnce: false,
+      wrote: [],
+      acts: 0,
       cancelSignal,
       fireCancel,
     };
@@ -973,15 +980,20 @@ export class Brain {
   }
 
   private async runSubgoal(task: Task, sg: SubgoalSpec): Promise<SubgoalResult> {
-    const run: SubgoalRun = { spec: sg, taskGoal: task.plan.goal, scratch: task.scratch, confirmed: false, budget: SUBGOAL_BUDGET, known: this.knownAnswers() };
+    const run: SubgoalRun = { spec: sg, taskGoal: task.plan.goal, scratch: task.scratch, confirmed: false, budget: SUBGOAL_BUDGET, known: this.knownAnswers(), wrote: task.wrote };
+    const ctx: DoneCtx = { goal: sg.goal, task: task.plan.goal };
+    const isDone = (dw: SubgoalSpec["done_when"], s: Msg | null) => this.exec.isDone(dw, s, undefined, ctx);
     const onlyLaunch = !sg.direct || sg.direct.every((a) => a.do === "launch");
     // A taught sub-goal is never "already done": the user asked for it to be done again.
     if (sg.risk === "safe" && onlyLaunch && !sg.script && !sg.guide) {
       const s = await this.readScreen();
-      if (s && checkScreen(sg.done_when, s) === null) {
+      // "Already" needs the same proof as done: the right app in front alone isn't enough.
+      const code = s ? doneInCode(sg.done_when, s, undefined, ctx) : "no screen";
+      if (s && (code === null || (code === "weak" && (await isDone(sg.done_when, s)) === null))) {
         this.o.log(`mind: "${sg.goal}" already holds; skipping`);
         return { ok: true, trace: [], how: "already" };
       }
+      if (task.cancelled) return { ok: false, cancelled: true, reason: "cancelled", say: "" };
     }
     if (sg.risk === "irreversible") {
       const ok = await this.confirmGate(task, sg.confirm ?? task.plan.goal);
@@ -1000,7 +1012,7 @@ export class Brain {
     const verBefore = String(this.lastScreen?.app_version ?? "");
     const recipe = sg.noRecipe ? null : this.recipes.lookup(appBefore, sg, task.plan, verBefore);
     if (recipe) {
-      const r = await this.recipes.replay(recipe, run, task.plan, { act: (a, o) => this.act(a, o), narrate: (t) => this.narrate(t), gate: () => this.gate(task), isDone: (dw, s) => this.exec.isDone(dw, s) });
+      const r = await this.recipes.replay(recipe, run, task.plan, { act: (a, o) => this.act(a, o), narrate: (t) => this.narrate(t), gate: () => this.gate(task), isDone });
       if (r.ok) {
         this.stats.recipe += 1;
         return r;
@@ -1034,7 +1046,7 @@ export class Brain {
       screen: () => this.lastScreen,
       narrate: (t) => this.narrate(t),
       gate: () => this.gate(task),
-      isDone: (dw, s) => this.exec.isDone(dw, s),
+      isDone: (dw, s) => this.exec.isDone(dw, s, undefined, { goal: sg.goal, task: task.plan.goal }),
       log: this.o.log,
     });
     if (out.ok) {
@@ -1411,8 +1423,17 @@ export class Brain {
   }
 
   /** One act, with the screen after it (from then_screen, or read separately for old Hands). */
-  async act(a: HandsAct, opts: { fast: boolean }): Promise<ActResult> {
+  async act(a: HandsAct, opts: { fast: boolean; own?: boolean }): Promise<ActResult> {
     if (!this.peers.hands) return { ok: false, error: "no_hands", screen: null };
+    // Every path (executor, recipes, taught scripts) types through here: never over the user's text.
+    if (a.do === "type" && a.mode !== "append" && !opts.own) {
+      const goal = this.current?.plan.goal ?? "";
+      const held = holdsOthersText(a, this.lastScreen, this.current?.wrote ?? []);
+      if (held !== null && !(a.mode === "replace" && asksToChange(goal))) {
+        this.o.log(`mind: act type refused: the field holds the user's text`);
+        return { ok: false, error: "protected", why: `the field already holds "${held.slice(0, 60)}"; append to it or make a new one`, screen: this.lastScreen };
+      }
+    }
     const id = this.o.hub.nextId();
     const wait = this.waitHands(id);
     this.stats.acts += 1;
@@ -1421,6 +1442,14 @@ export class Brain {
     const r = await wait;
     // One line per act: on a real phone this is the only record of what was done and how it went.
     const what = `${a.do}${a.on ? ` ${JSON.stringify(a.on)}` : ""}${a.app ? ` ${a.app}${a.fresh ? " (fresh)" : ""}` : ""}${a.name ? ` ${a.name}` : ""}${a.dir ? ` ${a.dir}` : ""}${a.uri ? ` ${a.uri.slice(0, 60)}` : ""}`;
+    const task = this.current;
+    if (task && a.do !== "wait") {
+      task.acts += 1;
+      if (r?.ok) {
+        task.lastAct = actWords(a);
+        task.wrote.push(...wroteBy(a));
+      }
+    }
     this.o.log(`mind: act ${what} -> ${!r ? "no reply" : r.ok ? "ok" : `${r.error}${r.why ? ` (${r.why})` : ""}`} in ${Date.now() - t0} ms${r?.screen?.app ? `, then ${appLabel(r.screen.app)} with ${Array.isArray(r.screen.nodes) ? r.screen.nodes.length : 0} nodes` : ""}`);
     if (!r) return { ok: false, error: "timeout", screen: null };
     let screen: Msg | null = null;
@@ -1446,27 +1475,85 @@ export class Brain {
     this.sleepSoon();
   }
 
-  private finishCancelled(task: Task) {
-    if (this.current === task) this.current = null;
-    this.send({ type: "cursor", to: "hands", show: false });
+  private async finishCancelled(task: Task) {
+    const last = task.lastAct;
     const running = Object.entries(task.stepStatus).find(([, s]) => s === "running");
     if (running) this.setStep(task, Number(running[0]), "failed");
     this.watch({ type: "task", task: task.id, title: task.plan.title, status: "cancelled" });
     this.taskUpdate(task, "cancelled");
-    const last = task.history[task.history.length - 1];
+    // Said no to sending: take back what Bobby wrote, so no draft is left behind.
+    // The task keeps the phone until then, so nothing queued starts mid-cleanup.
+    const draft = task.declined && !this.stopped ? await this.clearDrafts(task) : "none";
+    if (this.current === task) this.current = null;
+    this.send({ type: "cursor", to: "hands", show: false });
+    const kept = draft === "left" ? " Bobby couldn't confirm the draft it wrote was cleared, so it may still be on the screen." : draft === "unseen" ? " What Bobby wrote may still be in the app as a draft." : draft === "cleared" ? " Bobby cleared the draft it had written." : "";
     const fact = task.declined
-      ? `Task "${task.plan.title}" was not finished: the user didn't confirm the last step, so nothing was sent.`
-      : `Task "${task.plan.title}" was cancelled by the user${last ? ` after: ${last}` : " before any action"}. Nothing more will happen on the phone.`;
+      ? `Task "${task.plan.title}" was not finished: the user didn't confirm the last step, so nothing was sent.${kept}`
+      : `Task "${task.plan.title}" was cancelled by the user${last ? ` after: ${last}` : task.acts ? "" : " before any action"}. Nothing more will happen on the phone.`;
     this.addFact(fact);
     this.memory.addOutcome({ task: task.id, title: task.plan.title, status: "cancelled", line: fact, at: Date.now() });
-    this.o.log(`mind: task ${task.id} cancelled${task.declined ? " (not confirmed)" : ""}`);
-    if (task.declined) void this.progress(task, "Okay, I won't. Nothing was sent.", "when_idle");
-    else if (!task.quiet) {
+    this.o.log(`mind: task ${task.id} cancelled${task.declined ? ` (not confirmed; draft ${draft})` : ""}`);
+    if (task.declined) {
+      const line =
+        draft === "cleared"
+          ? "Okay, I won't send it. I've cleared what I wrote."
+          : draft === "left"
+            ? "Okay, I won't send it. Nothing was sent, but I couldn't confirm I cleared the draft, so it may still be there."
+            : draft === "unseen"
+              ? "Okay, I won't send it. Nothing was sent, but what I wrote may still be saved as a draft."
+              : "Okay, I won't. Nothing was sent.";
+      void this.progress(task, line, "when_idle");
+    } else if (!task.quiet) {
       if (this.mouthV2) this.progress(task, fact, "silent");
       else this.whisper(fact);
     }
     this.lastActivity = Date.now();
     this.sleepSoon();
+  }
+
+  /**
+   * Empties the text fields that still hold what Bobby wrote for this task (only Bobby's part,
+   * when it was added after the user's own text). "none": nothing was written; "left": some of
+   * it couldn't be taken back; "unseen": it was written but isn't on this screen any more.
+   */
+  private async clearDrafts(task: Task): Promise<"none" | "cleared" | "left" | "unseen"> {
+    const ours = [...new Set(task.wrote.map((t) => t.trim()).filter((t) => t.length >= 2))];
+    if (!ours.length) return "none";
+    if (!this.peers.hands) return "left";
+    // Every field holding Bobby's text, found on one screen, each cleaned once: one copy of
+    // Bobby's text comes off, and what was there before stays.
+    const first = await this.readScreen();
+    const nodes: any[] = Array.isArray(first?.nodes) ? first!.nodes : [];
+    const jobs: { on: Target | null; was: string; rest: string }[] = [];
+    for (const nd of nodes) {
+      if (!nd.edit) continue;
+      const v = String(nd.text ?? "").trim();
+      if (!v || v === String(nd.hint ?? "").trim()) continue;
+      const t = ours.find((o) => v === o || v.endsWith(o));
+      if (t) jobs.push({ on: jobs.length === 0 ? { n: nd.n } : stableTarget(first!, nd.n), was: v, rest: v === t ? "" : v.slice(0, v.length - t.length).trimEnd() });
+    }
+    if (!jobs.length) return "unseen";
+    let left = false;
+    const holds = (s: Msg | null, j: { on: Target | null; was: string }) => {
+      const nd: any = j.on && s ? (Number.isInteger(j.on.n) ? (s.nodes ?? []).find((x: any) => x.n === j.on!.n) : findNode(s, j.on)) : null;
+      return nd ? String(nd.text ?? "").trim() === j.was : false;
+    };
+    for (const [i, j] of jobs.entries()) {
+      // A later field is written only while it still shows exactly the draft that was planned.
+      if (i > 0 && !holds(this.lastScreen, j)) {
+        left = true;
+        continue;
+      }
+      const r = j.on ? await this.act({ do: "type", text: j.rest, on: j.on }, { fast: true, own: true }) : null;
+      // Done only when a readable screen shows no field still holding the draft.
+      const after: any[] = Array.isArray(r?.screen?.nodes) && !r!.screen!.locked ? r!.screen!.nodes : [];
+      if (!r?.ok || !after.length || after.some((nd) => nd.edit && String(nd.text ?? "").trim() === j.was)) {
+        left = true;
+        // The screen is unknown now: touch nothing else.
+        if (!r?.ok || !after.length) break;
+      }
+    }
+    return left ? "left" : "cleared";
   }
 
   /** Stops the running task after its current action; "all" also empties the queue. */
@@ -1660,6 +1747,42 @@ export class Brain {
 // ---------- helpers ----------
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One act in a few words, for "cancelled after: ...". */
+function actWords(a: HandsAct): string {
+  switch (a.do) {
+    case "launch":
+      return `opened ${appLabel(a.app)}`;
+    case "open":
+      return a.uri ? `opened ${a.uri.split(":")[0]}` : "opened an app";
+    case "type":
+      return `typed "${String(a.text ?? "").slice(0, 40)}"`;
+    case "key":
+      return `pressed ${a.name}`;
+    default:
+      return `${a.do}${a.on?.text ? ` "${a.on.text}"` : ""}`;
+  }
+}
+
+/** Text an act puts on the screen: what it types, or a body an `open` prefills. */
+function wroteBy(a: HandsAct): string[] {
+  if (a.do === "type") return a.text ? [a.text] : [];
+  if (a.do !== "open") return [];
+  const out: string[] = [];
+  const q = a.uri?.split("?")[1] ?? "";
+  for (const part of q.split("&")) {
+    const [k, v] = part.split("=");
+    if (/^(body|text)$/i.test(k ?? "") && v) {
+      try {
+        out.push(decodeURIComponent(v.replace(/\+/g, " ")));
+      } catch {
+        out.push(v);
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(a.extras ?? {})) if (/(TEXT|body)$/i.test(k) && typeof v === "string" && v) out.push(v);
+  return out;
+}
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 function notifLine(n: Notif): string {

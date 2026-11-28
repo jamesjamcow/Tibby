@@ -155,6 +155,8 @@ export type HandsAct = {
   type_mime?: string;
   /** `launch` only: restart the app at its first screen instead of resuming where it was. */
   fresh?: boolean;
+  /** `type` only: "append" adds the text after what the field holds; absent replaces it. */
+  mode?: "append" | "replace";
 };
 
 /** A condition checked in code against a screen. Every given field must hold. */
@@ -169,8 +171,12 @@ export type Check = {
   field?: { key?: string; id?: string; text?: string; value: string };
 };
 
-/** `done_when`: a code check plus words for the cheap model check when code can't tell. */
-export type DoneWhen = Check & { describe: string };
+/**
+ * `done_when`: a code check plus words for the cheap model check when code can't tell.
+ * `planned`: the planner model wrote this check (router, escalation re-plan). It only guesses at
+ * what the finished screen shows, so code may say "not done" but the model check says "done".
+ */
+export type DoneWhen = Check & { describe: string; planned?: boolean };
 
 export type Risk = "safe" | "irreversible";
 

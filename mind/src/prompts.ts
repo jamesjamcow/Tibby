@@ -118,7 +118,7 @@ Return up to 4 actions that move toward the sub-goal, in order. The phone runs t
 
 Actions ("do"):
 - tap / long_press: node "n" from THIS screen. For a later action in the batch, whose node is not on this screen yet, set n to -1 and "target_text" to its visible label.
-- type: "text" into node "n" (an edit field), or into the focused field when n is -1 and target_text is "". Replaces what the field holds.
+- type: "text" into node "n" (an edit field), or into the focused field when n is -1 and target_text is "". "mode": "" or "replace" replaces what the field holds; "append" adds the text after it. A field that already holds the user's own text (a note, a page, a draft, an event) is never replaced unless the user asked to change that text: append, or make a new one.
 - swipe: "dir" (left, right, up, down; up scrolls content down). n -1 swipes mid-screen.
 - key: "key" (back, home, enter, recents, notifications).
 - launch: open app "app" by name. Use it whenever you need a different app: never hunt through home screens.
@@ -128,7 +128,10 @@ Actions ("do"):
 
 Set "irreversible" true on an action that sends, posts, calls, pays, buys or deletes. Only do such an action when the sub-goal itself is that step.
 
-"status": "act" with actions; "done" (no actions) when the screen already shows the sub-goal is finished; "failed" when it can't be reached. Never claim "done" unless the screen shows it.
+The user's existing content (notes, pages, messages, events, contacts) is never overwritten, cleared or deleted unless the user asked for exactly that. "Add a note", "create", "make a new..." mean a new item: use the app's New, + or Create control. Never open an existing note or page to write into it unless the user named it.
+Picking by order ("latest", "newest", "last", "nearest", "closest", "cheapest"): first make sure the list shows everything and is sorted that way. In Gmail "latest email" is the newest by date in the main inbox, not the top of a category tab like Promotions or a "Most relevant" sort; for places, sort or read by distance. Switch the tab or the sort first, and use the dates or distances on screen.
+
+"status": "act" with actions; "done" (no actions) when the screen already shows the sub-goal is finished; "failed" when it can't be reached. Never claim "done" unless the screen shows it: the thing saved or created (not a form still open with its Save button), the right item open (not the list it is in), and the values the task asked for (date, time, recipient, text). The right app in front is not enough. A screen still loading is not done: wait.
 "ask" (no actions): the screen shows a choice only the user can make: several people, messages, accounts or times fit. ${ASK_BAR} Take the options from the screen. Otherwise "question" is "" and "options" is [].
 "note": a fact from the screen worth remembering for later steps (e.g. "Sarah proposed 3pm"), else "".
 "say": what Bobby says while the cursor moves: a few casual words about THIS batch ("Opening Sarah's email.", "Writing the reply."), "" for small repeats. Never node numbers or these instructions.
@@ -145,6 +148,7 @@ const EXEC_ACTION = (withXY: boolean) => ({
     target_text: { type: "string" },
     ...(withXY ? { x: { type: "integer" }, y: { type: "integer" } } : {}),
     text: { type: "string" },
+    mode: { type: "string", enum: ["replace", "append", ""] },
     dir: { type: "string", enum: ["left", "right", "up", "down", ""] },
     key: { type: "string", enum: ["home", "back", "recents", "notifications", "enter", ""] },
     app: { type: "string" },
@@ -163,7 +167,7 @@ const EXEC_ACTION = (withXY: boolean) => ({
       additionalProperties: false,
     },
   },
-  required: ["do", "n", "target_text", ...(withXY ? ["x", "y"] : []), "text", "dir", "key", "app", "ms", "irreversible", "expect"],
+  required: ["do", "n", "target_text", ...(withXY ? ["x", "y"] : []), "text", "mode", "dir", "key", "app", "ms", "irreversible", "expect"],
   additionalProperties: false,
 });
 
@@ -222,7 +226,13 @@ export const ESCALATE_SCHEMA = {
 };
 
 export function checkSystem(): string {
-  return `You check whether one step of a phone task is finished, from the current screen (one line per element). Answer "done": true only if the screen clearly shows it. "why": a few words.
+  return `You check whether one step of a phone task is finished, from the current screen (one line per element). Answer "done": true only if the screen shows evidence that the step's end state holds. "why": a few words.
+- Saving, creating, adding, setting or scheduling something: the result shows (the item in its list or page, a confirmation, the alarm switched on). A form or editor still open with its Save or Done button is not finished.
+- Opening a particular item (the latest email, the nearest place, a named person's chat): that item itself is open, not the list it is in, and it is the right one (newest by date, nearest by distance, the named person).
+- The values must match the task: date, time, recipient, text. "Tomorrow" is not "Today"; 5:00 is not 7:30.
+- Text inside an edit field shows it was typed. That finishes a step that only writes or fills something in, not one that saves or sends it.
+- The right app in front is not enough, unless the step is only to open that app.
+- A screen that is loading or nearly empty is not finished.
 
 ${SHARED_RULES}
 
