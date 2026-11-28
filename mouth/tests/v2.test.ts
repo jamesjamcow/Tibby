@@ -471,3 +471,26 @@ test("echo: only speech that started over Bobby; it never becomes heard; history
   s.v.cb.onUserTranscript("which alex should i text");
   assert.equal(s.of("heard").length, 1, "a fresh wake: the user's own words");
 });
+
+test("echo: judged per utterance; repeating an offered option is an answer", async () => {
+  const s = await gated();
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening the next email now.", priority: "when_idle" });
+  s.res("created", "r1");
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onSpeechStarted!();
+  s.v.cb.onAgentResponse("Opening the next email now.");
+  s.v.cb.onUserTranscript("opening the next email now");
+  s.res("done", "r1", { status: "completed", spoke: true });
+  s.v.cb.onModeChange("listening");
+  await new Promise((r) => setTimeout(r, 1_100));
+  s.v.cb.onSpeechStarted!(); // in silence: the user
+  s.v.cb.onUserTranscript("opening the next email now");
+  assert.equal(s.of("heard").length, 1);
+  s.m.onHub({ type: "ask_request", to: "mouth", id: "m9", task: "", question: "Which page? Waterloo Winter Term Notes or Groceries?", options: ["Waterloo Winter Term Notes", "Groceries"] });
+  s.v.cb.onModeChange("speaking");
+  s.v.cb.onAgentResponse("Which page? Waterloo Winter Term Notes or Groceries?");
+  s.v.cb.onModeChange("listening");
+  s.v.cb.onSpeechStarted!(); // right after he stopped
+  s.v.cb.onUserTranscript("Waterloo Winter Term Notes");
+  assert.equal(s.of("heard").length, 2, "the option the user picked");
+});

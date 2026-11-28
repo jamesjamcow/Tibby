@@ -67,8 +67,8 @@ export class Mouth {
   private quietAt = 0;
   /** What Bobby said lately, to tell his echo from the speaker apart from the user. */
   private recentSpoken: { text: string; at: number }[] = [];
-  /** When speech last started while Bobby was audible: only such speech can be his echo. */
-  private speechOverBobbyAt = 0;
+  /** The latest speech started while Bobby was audible: only such speech can be his echo. */
+  private speechOverBobby = false;
   private micClosedAt = 0;
   // ---- one response at a time (sessions with respond(), i.e. OpenAI Realtime) ----
   /** A response is active, or we asked for one and it hasn't finished yet. */
@@ -315,7 +315,7 @@ export class Mouth {
    *  is audible the "speech" may be his own voice from the speaker, so it counts only once real
    *  words are transcribed. */
   private onSpeechStarted(): void {
-    if (this.state === "live" && this.bobbyAudible()) this.speechOverBobbyAt = this.now();
+    this.speechOverBobby = this.state === "live" && this.bobbyAudible();
     if (!this.canBarge()) return;
     if (this.bobbyAudible()) {
       this.bargeHeldAt = this.now();
@@ -343,12 +343,13 @@ export class Mouth {
   }
 
   /** Speech that started while Bobby was audible and is the whole of a recent line, or 4+ of its
-   *  words in a row. A short answer that shares words with the question ("go ahead") is not echo. */
+   *  words in a row. A short answer that shares words with the question ("go ahead") is not echo,
+   *  and while a question waits only the whole line is: the user may repeat an option. */
   private isEcho(t: string): boolean {
+    if (!this.speechOverBobby) return false;
     const n = norm(t);
     const now = this.now();
-    if (now - this.speechOverBobbyAt > 15_000) return false;
-    const long = n.split(" ").length >= 4;
+    const long = n.split(" ").length >= 4 && !this.pendingConfirm && !this.pendingAsk;
     return n.length > 0 && this.recentSpoken.some((x) => now - x.at < 10_000 && (x.text === n || (long && x.text.includes(n))));
   }
 
@@ -472,7 +473,7 @@ export class Mouth {
     this.lastCreate = null;
     this.bargeHeldAt = 0;
     this.recentSpoken = [];
-    this.speechOverBobbyAt = 0;
+    this.speechOverBobby = false;
     this.finishCurrent(true);
     this.dropQueue();
     this.flushHeld();
