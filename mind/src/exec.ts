@@ -69,6 +69,8 @@ export const IRREVERSIBLE_LABEL = /^\s*(send|send sms|send message|post|publish|
 export class Executor {
   /** The screen the last done check looked at, after waiting for it to load. */
   private lastSettled: Msg | null = null;
+  /** The screen the last settle ended on: already waited for, so not waited for again. */
+  private waitedOn: Msg | null = null;
   constructor(private d: ExecDeps) {}
 
   /**
@@ -107,11 +109,13 @@ export class Executor {
 
   /** Waits (on the phone) while the screen looks like it is still loading; returns the screen after. */
   private async settle(screen: Msg | null): Promise<Msg | null> {
+    if (screen && screen === this.waitedOn) return screen;
     for (let i = 0; i < SETTLE_TRIES && screen && settling(screen); i++) {
       if ((await this.d.gate()) === "cancelled") break;
       const r = await this.d.act({ do: "wait", ms: SETTLE_MS }, { fast: true });
       screen = r.screen ?? (await this.d.readScreen()) ?? screen;
     }
+    this.waitedOn = screen;
     return screen;
   }
 
@@ -445,8 +449,9 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   if (!screen) return null;
   const nodes: any[] = Array.isArray(screen.nodes) ? screen.nodes : [];
   const on = act.on;
+  const at = (x: number, y: number) => nodes.find((nd) => nd.edit && Array.isArray(nd.bounds) && x >= nd.bounds[0] && x < nd.bounds[2] && y >= nd.bounds[1] && y < nd.bounds[3]);
   const nd = on
-    ? Number.isInteger(on.n) ? nodes.find((x) => x.n === on.n) : findNode(screen, { key: on.key, id: on.id, text: on.text })
+    ? Number.isInteger(on.n) ? nodes.find((x) => x.n === on.n) : on.key || on.id || on.text ? findNode(screen, { key: on.key, id: on.id, text: on.text }) : at(Number(on.x), Number(on.y))
     : nodes.find((x) => x.edit && x.focused);
   if (!nd || !nd.edit || nd.password) return null;
   const held = String(nd.text ?? "").trim();
@@ -454,14 +459,15 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   if (/search/i.test(`${nd.hint ?? ""} ${nd.desc ?? ""} ${nd.id ?? ""}`)) return null;
   const low = held.toLowerCase();
   const ours = wrote.map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 2);
-  // Bobby's own text, perhaps with the app's completion after it: not text with the user's in front.
-  if (ours.some((w) => low.startsWith(w) || w.startsWith(low))) return null;
+  // Exactly what Bobby wrote (an app's completion after it is a search box's, handled above).
+  if (ours.includes(low)) return null;
   return held;
 }
 
 /** The task asks to change existing text (the words of a message or note it quotes don't count). */
 export function asksToChange(taskGoal: string): boolean {
   const ask = taskGoal.replace(/["“][^"”]*["”]/g, " ").split(/\bsaying\b|\bthat says\b|\bwith the text\b|:/i)[0];
+  if (/\b(don'?t|do not|never|without|not)\s+(\w+\s+){0,2}?(change|replace|edit|update|rewrite|overwrite|rename|delete|remove|clear|erase|fix|correct)/i.test(ask)) return false;
   return CHANGE_RE.test(ask);
 }
 

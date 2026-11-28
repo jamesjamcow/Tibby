@@ -5,9 +5,9 @@
 // becomes one spoken question with options (src/ask.ts). Also: notifications, calls through the
 // Caller, corrections, sleeping, and the v1 Mouth messages for compatibility.
 
-import type { HandsAct, ModelFn, Msg, SubgoalSpec, TaskPlan, Timing } from "./types";
+import type { HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
 import { ROUTER_SCHEMA, TEACH_SCHEMA, checkSystem, escalateSystem, execSystem, routerSystem, teachSystem } from "./prompts";
-import { appLabel, doneInCode, fingerprint, type DoneCtx } from "./screen";
+import { appLabel, doneInCode, fingerprint, stableTarget, type DoneCtx } from "./screen";
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
@@ -1496,37 +1496,27 @@ export class Brain {
     const ours = [...new Set(task.wrote.map((t) => t.trim()).filter((t) => t.length >= 2))];
     if (!ours.length) return "none";
     if (!this.peers.hands) return "left";
-    const holding = (s: Msg | null, skip = new Set<string>()) => {
-      const nodes: any[] = Array.isArray(s?.nodes) ? s!.nodes : [];
-      for (const nd of nodes) {
-        const id = String(nd.key ?? nd.id ?? nd.n);
-        if (!nd.edit || skip.has(id)) continue;
-        const v = String(nd.text ?? "").trim();
-        if (!v || v === String(nd.hint ?? "").trim()) continue;
-        const t = ours.find((o) => v === o || v.endsWith(o));
-        if (t) return { n: nd.n as number, id, rest: v === t ? "" : v.slice(0, v.length - t.length).trimEnd() };
-      }
-      return null;
-    };
-    let screen = await this.readScreen();
-    let any = false;
-    let failed = false;
-    // Each field once, one copy of Bobby's text taken off it: what was there before stays.
-    const done = new Set<string>();
-    for (let i = 0; i < 3; i++) {
-      const h = holding(screen, done);
-      if (!h) break;
-      any = true;
-      done.add(h.id);
-      const r = await this.act({ do: "type", text: h.rest, on: { n: h.n } }, { fast: true, own: true });
-      screen = r.screen;
-      if (!r.ok) {
-        failed = true;
-        break;
-      }
+    // Every field holding Bobby's text, found on one screen, each cleaned once: one copy of
+    // Bobby's text comes off, and what was there before stays.
+    const first = await this.readScreen();
+    const nodes: any[] = Array.isArray(first?.nodes) ? first!.nodes : [];
+    const jobs: { on: Target | null; was: string; rest: string }[] = [];
+    for (const nd of nodes) {
+      if (!nd.edit) continue;
+      const v = String(nd.text ?? "").trim();
+      if (!v || v === String(nd.hint ?? "").trim()) continue;
+      const t = ours.find((o) => v === o || v.endsWith(o));
+      if (t) jobs.push({ on: jobs.length === 0 ? { n: nd.n } : stableTarget(first!, nd.n), was: v, rest: v === t ? "" : v.slice(0, v.length - t.length).trimEnd() });
     }
-    if (!any) return "unseen";
-    return failed ? "left" : "cleared";
+    if (!jobs.length) return "unseen";
+    let left = false;
+    for (const j of jobs) {
+      const r = j.on ? await this.act({ do: "type", text: j.rest, on: j.on }, { fast: true, own: true }) : null;
+      // Done only when the field no longer shows the draft.
+      const after: any[] = Array.isArray(r?.screen?.nodes) ? r!.screen!.nodes : [];
+      if (!r?.ok || after.some((nd) => nd.edit && String(nd.text ?? "").trim() === j.was)) left = true;
+    }
+    return left ? "left" : "cleared";
   }
 
   /** Stops the running task after its current action; "all" also empties the queue. */

@@ -160,13 +160,16 @@ test("type into a field holding the user's own text is refused unless it appends
   // What may be replaced: a search box, text Bobby wrote itself, an empty field, or when the user asked to change it.
   const t = (nd: any) => holdsOthersText({ do: "type", text: "x", on: { n: 0 } }, scr("a", [node(0, { cls: "EditText", edit: true, ...nd })]), ["Starbucks"]);
   assert.equal(t({ text: "Starbucks555555", hint: "Search here" }), null);
-  assert.equal(t({ text: "Starbucks 555 Way" }), null, "Bobby typed it");
+  assert.equal(t({ text: "Starbucks" }), null, "Bobby typed it");
+  assert.equal(t({ text: "Thanks Starbucks" }), "Thanks Starbucks", "the user's text with Bobby's after it");
   assert.equal(t({ text: "", hint: "Title" }), null);
   assert.equal(t({ text: "Dinner with Sam" }), "Dinner with Sam");
   assert.equal(t({ text: "Original draft\nStarbucks" }), "Original draft\nStarbucks", "Bobby's text after the user's is still the user's field");
   assert.equal(asksToChange("Change the title to Lunch"), true);
   assert.equal(asksToChange("Add a note to Notion saying update the budget"), false, "a note's words aren't the request");
   assert.equal(asksToChange('Text Sam "please fix the sink"'), false);
+  assert.equal(asksToChange("Add to my shopping note, don't replace it"), false);
+  assert.equal(holdsOthersText({ do: "type", text: "x", on: { x: 500, y: 50 } }, scr("a", [node(0, { cls: "EditText", edit: true, text: "Dinner with Sam" })]), []), "Dinner with Sam", "a pixel target is the field under it");
 });
 
 test("every path types through one guard; a declined draft loses one copy of Bobby's text, not the user's", async () => {
