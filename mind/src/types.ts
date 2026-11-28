@@ -78,7 +78,7 @@ export type Timing = {
   confirmMs: number;
   /** A barge-in with nothing after it resumes the task after this long. */
   bargeMs: number;
-  /** Teaching: this long with no new action from the user (after at least one) ends the demo. */
+  /** Teaching: this long with no new action or new screen from the user (after at least one action) ends the demo. Long enough for someone explaining as they go. */
   teachIdleMs: number;
   /** Teaching: a demo is never watched for longer than this. */
   teachMaxMs: number;
@@ -103,7 +103,7 @@ export const DEFAULT_TIMING: Timing = {
   sayWaitMs: 4_000,
   confirmMs: 30_000,
   bargeMs: 4_000,
-  teachIdleMs: 25_000,
+  teachIdleMs: 40_000,
   teachMaxMs: 300_000,
   observeMs: 2_500,
   askMs: 30_000,

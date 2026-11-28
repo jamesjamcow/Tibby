@@ -23,12 +23,12 @@ export type ScriptOutcome = SubgoalResult & {
   ran: number;
 };
 
-const MAX_SEEK = 6;
+const MAX_SEEK = 4;
 /** With no scroll in the demo: how far down to look anyway before giving up (lists grow). */
 const MAX_LOOK = 3;
 const SETTLE_TRIES = 3;
 const SETTLE_MS = 400;
-const FOLD = " · ";
+export const FOLD = " · ";
 
 /** Fills `{{slot}}` placeholders. Unknown slots are left as they are. */
 export function fill(s: string, slots: Record<string, string>): string {
@@ -123,9 +123,19 @@ export function overlayExit(screen: { [k: string]: any } | null): ScreenNode | n
   return exits.length === 1 ? exits[0] : null;
 }
 
-function canScroll(screen: { [k: string]: any } | null): boolean {
+/** The way content moves into view for a swipe: a finger going up brings up what is further down. */
+const REVEALS: Record<string, string> = { up: "down", down: "up", left: "right", right: "left" };
+
+/** Can a swipe this way (the finger's direction) move anything on this screen? */
+function canScroll(screen: { [k: string]: any } | null, dir = "up"): boolean {
   const nodes: any[] = Array.isArray(screen?.nodes) ? screen!.nodes : [];
-  return nodes.some((n) => n.scroll && (!Array.isArray(n.scrollDirs) || n.scrollDirs.length === 0 || n.scrollDirs.includes("down")));
+  return nodes.some((n) => n.scroll && (!Array.isArray(n.scrollDirs) || n.scrollDirs.length === 0 || n.scrollDirs.includes(REVEALS[dir] ?? dir)));
+}
+
+/** Every label on a screen, lower-cased. */
+function screenWords(screen: { [k: string]: any } | null): string[] {
+  const nodes: any[] = Array.isArray(screen?.nodes) ? screen!.nodes : [];
+  return nodes.flatMap(labels);
 }
 
 /** A screen caught between two pages: nothing on it has a label. Never something to check against. */
@@ -170,20 +180,25 @@ export async function runScript(
     else if (step.want) {
       const want: Want = mapStrings(step.want, (s) => fill(s, slots));
       let node = locate(screen, want);
-      if (!node && !step.optional && !overlayExit(screen) && (step.seek || canScroll(screen))) {
-        // The way the user scrolled to reach it; or, when they didn't have to, a look further down:
-        // a list that has grown since the demo pushes its last rows and buttons off the screen.
-        const dirs = !step.seek ? ["up"] : step.seek === "any" ? ["up", "down"] : [step.seek];
+      // The way the user scrolled to reach it; or, when they didn't have to, a look further down:
+      // a list that has grown since the demo pushes its last rows and buttons off the screen.
+      // Only where something can scroll that way, and only while swiping shows something new:
+      // on a page that isn't the one from the demo, swiping blind just wastes seconds.
+      const dirs = (!step.seek ? ["up"] : step.seek === "any" ? ["up", "down"] : [step.seek]).filter((dir) => canScroll(screen, dir));
+      if (!node && !step.optional && !overlayExit(screen) && dirs.length) {
         const most = step.seek ? MAX_SEEK : MAX_LOOK;
         seek: for (const dir of dirs) {
+          const shown = new Set(screenWords(screen));
           for (let k = 0; k < most; k++) {
-            const before = screen?.hash;
             const r = await d.act({ do: "swipe", dir }, { fast: true });
             if (!r.ok) break;
             screen = r.screen;
             node = locate(screen, want);
             if (node) break seek;
-            if (before && screen?.hash === before) break; // the end of the list
+            // Nothing new came into view: the end of the list, or nothing that scrolls this way.
+            const fresh = screenWords(screen).filter((w) => !shown.has(w));
+            if (fresh.length === 0) break;
+            for (const w of fresh) shown.add(w);
           }
         }
       }

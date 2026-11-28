@@ -22,6 +22,8 @@ class SeenEvent(
   val editable: Boolean = false,
   val dx: Int = 0,
   val dy: Int = 0,
+  /** The event's own text items, one per child label (a list row reports each of its lines). */
+  val parts: List<String> = emptyList(),
 )
 
 /** A settled screen as the recorder sees it. */
@@ -38,6 +40,9 @@ class Snap(val app: String, val width: Int, val height: Int, val nodes: List<Scr
  *    `node` are from before the first keystroke. A password field sends `password:true`, no text.
  *  - `kind:"scroll"`: the first scroll of a burst, with `dir` as the finger moved (`up` shows
  *    what is further down), or no `dir` when the app didn't say.
+ *  - `kind:"key"`, `name:"enter"`: the keyboard's enter (search, go, next). It leaves no event of
+ *    its own; what gives it away is focus leaving the field just typed in for something that isn't
+ *    a field, with no tap in between.
  *
  * Nothing from this app or the keyboard is recorded. Every method is synchronized, so frames
  * leave in order.
@@ -52,15 +57,18 @@ class Recorder(
     // AccessibilityEvent constants, copied so this stays pure.
     const val TYPE_VIEW_CLICKED = 0x1
     const val TYPE_VIEW_LONG_CLICKED = 0x2
+    const val TYPE_VIEW_FOCUSED = 0x8
     const val TYPE_VIEW_TEXT_CHANGED = 0x10
     const val TYPE_VIEW_SCROLLED = 0x1000
     /** Event types the service also asks for while observing. */
-    const val EVENTS = TYPE_VIEW_CLICKED or TYPE_VIEW_LONG_CLICKED or TYPE_VIEW_TEXT_CHANGED or TYPE_VIEW_SCROLLED
+    const val EVENTS = TYPE_VIEW_CLICKED or TYPE_VIEW_LONG_CLICKED or TYPE_VIEW_FOCUSED or TYPE_VIEW_TEXT_CHANGED or TYPE_VIEW_SCROLLED
     /** Typing counts as finished after this long without a keystroke. */
     const val TYPING_IDLE_MS = 900L
+    /** Focus leaving a field this long after its last keystroke is no longer read as its enter. */
+    const val ENTER_WITHIN_MS = 10_000L
 
     fun wanted(type: Int): Boolean = type == TYPE_VIEW_CLICKED || type == TYPE_VIEW_LONG_CLICKED ||
-      type == TYPE_VIEW_TEXT_CHANGED || type == TYPE_VIEW_SCROLLED
+      type == TYPE_VIEW_FOCUSED || type == TYPE_VIEW_TEXT_CHANGED || type == TYPE_VIEW_SCROLLED
 
     /**
      * The way the finger moved, from the content's scroll deltas (a positive delta means later
@@ -75,7 +83,8 @@ class Recorder(
     /**
      * The node of a settled screen an event came from: the same platform node, else the same
      * resource id at the same place, else the tappable (or editable) node under the event's
-     * centre, else the first node with the event's words.
+     * centre, else (no source node at all) the one row whose folded label holds the event's own
+     * lines, else the first node with the event's words.
      */
     fun match(nodes: List<ScreenNode>, e: SeenEvent, wantEdit: Boolean = false): ScreenNode? {
       if (e.ref != null) nodes.firstOrNull { it.ref != null && it.ref == e.ref }?.let { return it }
@@ -91,9 +100,28 @@ class Recorder(
       if (b != null) {
         TargetMatcher.atPoint(nodes, cx, cy) { if (wantEdit) it.edit else it.tap || it.edit }?.let { return it }
       }
+      if (!wantEdit && e.ref == null && b == null) byParts(nodes, e.parts)?.let { return it }
       val words = e.text.ifEmpty { e.desc }
       if (!wantEdit && words.isNotEmpty()) return TargetMatcher.byText(nodes, words)
       return null
+    }
+
+    /**
+     * A click whose source node was recycled before it could be read (a list row in Maps) still
+     * carries the row's lines. The tappable node whose folded label ("Tim Hortons · Coffee shop ·
+     * 9731 Bridgeport Rd") holds the most of them, at least two, and more than any other row.
+     */
+    fun byParts(nodes: List<ScreenNode>, parts: List<String>): ScreenNode? {
+      val want = parts.map { it.trim() }.filter { p -> p.length >= 2 && p.any { it.isLetterOrDigit() } }.distinctBy { it.lowercase() }
+      if (want.size < 2) return null
+      val scored = nodes.filter { it.tap && !it.edit }.map { n ->
+        val have = (n.text.split(NodeFilter.FOLD_SEP) + n.desc).map { it.trim() }.filter { it.isNotEmpty() }
+        n to want.count { p -> have.any { it.equals(p, ignoreCase = true) } }
+      }.sortedByDescending { it.second }
+      val best = scored.firstOrNull() ?: return null
+      if (best.second < 2) return null
+      if (scored.size > 1 && scored[1].second == best.second) return null
+      return best.first
     }
 
     /** What an event alone says about its source, when no node of the screen matches it. */
@@ -119,6 +147,8 @@ class Recorder(
   private var current: Snap? = null
   private var sentHash: String? = null
   private var typing: Typing? = null
+  /** The burst last sent, while nothing else has happened since: its enter may still come. */
+  private var typed: Typing? = null
   private var lastKind = ""
 
   /** The screen when observing starts: adopted without a frame (it goes in `observe_result`). */
@@ -144,6 +174,7 @@ class Recorder(
     when (e.type) {
       TYPE_VIEW_CLICKED, TYPE_VIEW_LONG_CLICKED -> {
         flushTyping()
+        typed = null
         sendScreen()
         val node = current?.let { match(it.nodes, e) }
         action(if (e.type == TYPE_VIEW_CLICKED) "tap" else "long_press", e.pkg, current?.hash, node?.toJson(true) ?: bare(e))
@@ -155,6 +186,7 @@ class Recorder(
         // The same field while its text changes: the same platform node, or the same key.
         typing?.let { t -> if (!((t.ref != null && t.ref == e.ref) || t.field == field)) flushTyping() }
         if (typing == null) {
+          typed = null
           sendScreen()
           typing = Typing(field, e.ref, node?.toJson(true) ?: bare(e), current?.hash, e.pkg)
         }
@@ -163,6 +195,16 @@ class Recorder(
           it.text = if (e.password) "" else e.text
           it.lastAt = clock()
         }
+      }
+      TYPE_VIEW_FOCUSED -> {
+        // Focus moving to another field is a tap there (or the keyboard's "next"): its own event.
+        val t = typing ?: typed ?: return
+        if (e.editable || e.cls.endsWith("EditText") || e.pkg != t.app || (t.ref != null && t.ref == e.ref)) return
+        if (clock() - t.lastAt > ENTER_WITHIN_MS) { typed = null; return }
+        flushTyping()
+        typed = null
+        sendScreen()
+        send("key", frame("key", e.pkg, current?.hash, null).put("name", "enter"))
       }
       TYPE_VIEW_SCROLLED -> {
         // A field scrolls its own text as it fills, and one swipe is many events: neither is news.
@@ -195,6 +237,7 @@ class Recorder(
   private fun flushTyping() {
     val t = typing ?: return
     typing = null
+    typed = t
     val f = frame("type", t.app, t.hash, t.node)
     if (t.password) f.put("password", true) else f.put("text", t.text)
     send("type", f)

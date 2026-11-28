@@ -72,7 +72,7 @@ them, so a Mind can check before relying on one.
 | `act` | `fast:true` | Cursor glide 120-250 ms instead of 400-900 ms. |
 | `act` (secure lock) | | Any act except `wait`: `ok:false,"error":"no_permission","why":"locked"`. Swipe lock: woken and dismissed as before. |
 | `act` `do:"launch"` | `fresh:true` | Starts the app at its first screen instead of resuming where it was left (`FLAG_ACTIVITY_CLEAR_TASK`). |
-| request | `{"type":"observe","to":"hands","id":"m3","on":true}` | Teaching by showing: report what the **user** does as `observed` frames (taps, typed text, scrolls, and the settled screens between them) until `on:false` or 10 minutes. Replies `observe_result` (`ok`, and `screen` on start / `count` on stop). Frames and rules: `mind/PROTOCOL-V2.md`, "Teaching by showing". |
+| request | `{"type":"observe","to":"hands","id":"m3","on":true}` | Teaching by showing: report what the **user** does as `observed` frames (taps, typed text, the keyboard's enter, scrolls, and the settled screens between them) until `on:false` or 10 minutes. Replies `observe_result` (`ok`, and `screen` on start / `count` on stop). Frames and rules: `mind/PROTOCOL-V2.md`, "Teaching by showing". |
 
 **Observing** (`Observe.kt`): while it is on, the service adds `TYPE_VIEW_CLICKED`, `TYPE_VIEW_LONG_CLICKED`,
 `TYPE_VIEW_TEXT_CHANGED` and `TYPE_VIEW_SCROLLED` to its event types at run time (`setServiceInfo`; the
