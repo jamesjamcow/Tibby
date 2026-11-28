@@ -232,6 +232,10 @@ test("the search's check skips result rows even when an address has no numbers",
   const plain = results("h-plain", "Relevance", row("k1", "Tim Hortons · Coffee shop · University Avenue West", 1100), row("k2", "Tim Hortons · Coffee shop · King Street North", 1400));
   const c = changeBetween(suggest, plain, ["Tim Hortons"]);
   assert.ok(!(c.text_present ?? []).some((t) => t.includes("Tim Hortons")), JSON.stringify(c));
+  // Short rows listed before the chip: not picked as plain new labels either.
+  const short = scr("h-short", [field("Tim Hortons"), row("k1", "Tim Hortons · Cafe", 300), row("k2", "Tim Hortons · Bakery", 600), { key: "kc", desc: "Relevance", tap: true }]);
+  const d = changeBetween(suggest, short, ["Tim Hortons"]);
+  assert.deepEqual(d.text_present, ["Relevance"], JSON.stringify(d));
 });
 
 test("tap, a loading screen, the app scrolling, then the page: the page is the tap's", () => {

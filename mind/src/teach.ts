@@ -445,7 +445,8 @@ export function changeBetween(pre: Msg | null, post: Msg | null, typed: string[]
     const held = typed.find((t) => t.length >= 2 && k.includes(lc(t)));
     // Holding what was typed, and nothing else that changes from one search to the next: a
     // plain label ("Results for socks"), not a result row with its address and distance.
-    if (held && x.label.length <= 80 && !x.label.includes(FOLD) && !/\d/.test(k.replace(lc(held), ""))) ranked.push({ label: x.label, rank: 0 });
+    if (held && (x.label.includes(FOLD) || /\d/.test(k.replace(lc(held), "")))) continue;
+    if (held && x.label.length <= 80) ranked.push({ label: x.label, rank: 0 });
     else if (!looksLive(x.label)) ranked.push({ label: x.label, rank: x.active ? 1 : 2 });
   }
   ranked.sort((a, b) => a.rank - b.rank);
