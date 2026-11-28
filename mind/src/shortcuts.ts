@@ -485,8 +485,8 @@ const navigate: Shortcut = {
 };
 
 const NEAR = String.raw`(?:near me|nearby|near here|around here|close by|close to me)`;
-const NEAREST_RE = new RegExp(String.raw`^(?:please\s+)?(?:(?:find|show|get)(?:\s+me)?\s+|where'?s\s+|where is\s+|look for\s+|search for\s+)?(?:the\s+|a\s+)?(?:nearest|closest)\s+(.+?)(?:\s+${NEAR})?$`, "i");
-const NEAR_ME_RE = new RegExp(String.raw`^(?:please\s+)?(?!google\b|search\b|look up\b)(?:(?:find|show|get)(?:\s+me)?\s+|look for\s+|search for\s+|any\s+|is there\s+)?(?:a\s+|an\s+|some\s+)?(.+?)\s+${NEAR}$`, "i");
+const NEAREST_RE = new RegExp(String.raw`^(?:(?:find|show|get)(?:\s+me)?\s+|where'?s\s+|where is\s+|look for\s+|search for\s+)?(?:the\s+|a\s+)?(?:nearest|closest)\s+(.+?)(?:\s+${NEAR})?$`, "i");
+const NEAR_ME_RE = new RegExp(String.raw`^(?:(?:find|show|get)(?:\s+me)?\s+|look for\s+|search for\s+|any\s+|is there\s+)?(?:a\s+|an\s+|some\s+)?(.+?)\s+${NEAR}$`, "i");
 
 /** Places near the user: Maps searches around the phone's own location (geo:0,0). */
 const nearby: Shortcut = {
@@ -495,7 +495,10 @@ const nearby: Shortcut = {
   slots: [{ name: "query", required: true, desc: "what to find, e.g. Tim Hortons" }],
   keywords: ["nearest", "closest", "near me", "nearby", "around here"],
   match(text) {
-    const t = text.trim().replace(/[?.!\s]+$/, "");
+    const t = text.trim().replace(/[?.!\s]+$/, "").replace(/^please\s+/i, "");
+    // Web searches and directions keep their own shortcuts; questions ("what happened near me?") go to the router.
+    if (/^(?:google|look up|search (?:the web|google)|navigate|directions|(?:get|give|show) me directions|take me|drive)\b/i.test(t)) return null;
+    if (/^(?:what|who|why|how|when|which|did|does|do|was|were|are|can|could|should|would|will|tell me)\b|^is\b(?! there\b)/i.test(t)) return null;
     const m = NEAREST_RE.exec(t) ?? NEAR_ME_RE.exec(t);
     const q = m ? clean(m[1]).replace(/^(?:the|a|an|some)\s+/i, "") : "";
     return q ? { id: "maps.search", slots: { query: q }, confidence: "high" } : null;
