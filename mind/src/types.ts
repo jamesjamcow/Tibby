@@ -4,7 +4,7 @@
 export type Msg = { type: string; [k: string]: any };
 
 /** One model call: fixed instructions (cached), the changing part, and the JSON schema of the reply. */
-export type ModelRole = "router" | "exec" | "escalate" | "check" | "teach";
+export type ModelRole = "router" | "exec" | "escalate" | "check" | "teach" | "look";
 
 export type ModelRequest = {
   /** Short label for logs, e.g. "route", "exec", "escalate", "check". */

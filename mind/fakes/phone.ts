@@ -13,7 +13,7 @@
 
 type Bounds = [number, number, number, number];
 
-type PNode = {
+export type PNode = {
   key: string;
   id?: string;
   text?: string;
@@ -114,7 +114,9 @@ type Screen =
   | { kind: "proj_list" }
   | { kind: "proj_new" }
   | { kind: "proj_detail"; name: string }
-  | { kind: "app"; app: string };
+  | { kind: "app"; app: string }
+  /** Any screen a test shows with `phone.show(pkg, nodes)` (another app's chat, a photo, ...). */
+  | { kind: "custom"; pkg: string; nodes: PNode[]; label: string };
 
 export type PhoneNotification = { app: string; title: string; text: string; at: number };
 
@@ -301,7 +303,15 @@ export class Phone {
         return APPS.projects.pkg;
       case "app":
         return APPS[s.app]?.pkg ?? s.app;
+      case "custom":
+        return s.pkg;
     }
+  }
+
+  /** Shows a test's own screen: `pkg` in front with exactly these nodes. */
+  show(pkg: string, nodes: PNode[], label = pkg) {
+    this.popup = null;
+    this.screen = { kind: "custom", pkg, nodes, label };
   }
 
   where(): string {
@@ -310,6 +320,7 @@ export class Phone {
     if (s.kind === "proj_detail") return `project "${s.name}"`;
     if (s.kind === "home") return `home page ${s.page + 1}${s.folder ? " with Google folder open" : ""}`;
     if (s.kind === "app") return `${APPS[s.app]?.label ?? s.app} app`;
+    if (s.kind === "custom") return s.label;
     return s.kind.replace("_", " ");
   }
 
@@ -333,6 +344,10 @@ export class Phone {
     }
 
     switch (s.kind) {
+      case "custom":
+        statusBar();
+        out.push(...s.nodes);
+        break;
       case "home": {
         statusBar();
         if (s.folder) {

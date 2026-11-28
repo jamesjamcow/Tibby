@@ -8,6 +8,7 @@
 //   escalate - screenshot + tree + history -> re-plan or actions            (MIND_ESCALATE_MODEL)
 //   check    - cheap yes/no "is this sub-goal done?" when code can't tell   (uses the exec model)
 //   teach    - once per demo: names a taught skill and finds its slots     (MIND_TEACH_MODEL, else escalate)
+//   look     - screenshot + screen text -> what a picture the user points at shows (MIND_LOOK_MODEL, else escalate)
 
 import type { ModelFn, ModelReply, ModelRequest, ModelRole } from "./types";
 
@@ -23,16 +24,27 @@ export const DEFAULT_EFFORTS: Record<ModelRole, string> = {
   escalate: "medium",
   check: "none",
   teach: "low",
+  look: "low",
 };
+/**
+ * How finely the model sees an image, per role (`detail` on `input_image`). `low` fits the image
+ * in 512x512 first: plenty to tell what a photo shows, at a fraction of the tokens and time, but
+ * too coarse for small text or pixel taps, which is why escalation keeps `auto`.
+ */
+export const DEFAULT_DETAILS: Partial<Record<ModelRole, string>> = { look: "low" };
+const DETAILS = ["low", "high", "auto", "original"];
+
 export const OPENAI_BASE = "https://api.openai.com/v1";
 
 export type ModelOptions = {
   apiKey: string;
   /** Model id per role. Missing roles use DEFAULT_MODELS. */
-  models?: Partial<Record<"router" | "exec" | "escalate" | "teach", string>>;
+  models?: Partial<Record<"router" | "exec" | "escalate" | "teach" | "look", string>>;
   /** Reasoning effort per role ("none", "low", "medium", ...). Missing roles use DEFAULT_EFFORTS. */
   efforts?: Partial<Record<ModelRole, string>>;
   log: (line: string) => void;
+  /** Image detail per role ("low", "high", "auto", "original"). Missing roles use DEFAULT_DETAILS, else "auto". */
+  details?: Partial<Record<ModelRole, string>>;
   /** Optional fetch override (tests, expo/fetch). Defaults to the global fetch. */
   fetch?: typeof fetch;
   baseUrl?: string;
@@ -50,6 +62,7 @@ export function modelOptionsFromEnv(env: Record<string, string | undefined>): Om
       exec: pick("MIND_EXEC_MODEL"),
       escalate: pick("MIND_ESCALATE_MODEL"),
       teach: pick("MIND_TEACH_MODEL"),
+      look: pick("MIND_LOOK_MODEL"),
     },
     efforts: {
       router: pick("MIND_ROUTER_EFFORT"),
@@ -57,7 +70,9 @@ export function modelOptionsFromEnv(env: Record<string, string | undefined>): Om
       escalate: pick("MIND_ESCALATE_EFFORT"),
       check: pick("MIND_CHECK_EFFORT"),
       teach: pick("MIND_TEACH_EFFORT"),
+      look: pick("MIND_LOOK_EFFORT"),
     },
+    details: { look: DETAILS.includes(pick("MIND_LOOK_DETAIL") ?? "") ? pick("MIND_LOOK_DETAIL") : undefined },
     baseUrl: pick("MIND_OPENAI_BASE_URL"),
   };
 }
@@ -70,18 +85,20 @@ export function roleOf(req: ModelRequest): ModelRole {
 export function makeModel(opts: ModelOptions): ModelFn {
   const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const base = (opts.baseUrl || OPENAI_BASE).replace(/\/+$/, "");
-  const models: Record<"router" | "exec" | "escalate", string> & { teach?: string } = { ...DEFAULT_MODELS, ...stripUndef(opts.models ?? {}) };
+  const models: Record<"router" | "exec" | "escalate", string> & { teach?: string; look?: string } = { ...DEFAULT_MODELS, ...stripUndef(opts.models ?? {}) };
   const efforts = { ...DEFAULT_EFFORTS, ...stripUndef(opts.efforts ?? {}) };
   const retries = opts.retries ?? 1;
+  const details = { ...DEFAULT_DETAILS, ...stripUndef(opts.details ?? {}) };
 
   return async (req: ModelRequest): Promise<ModelReply> => {
     const role = roleOf(req);
-    const model = role === "check" ? models.exec : role === "teach" ? models.teach || models.escalate : models[role];
+    const model = role === "check" ? models.exec : role === "teach" ? models.teach || models.escalate : role === "look" ? models.look || models.escalate : models[role];
     const effort = req.effort ?? efforts[role];
     const t0 = Date.now();
+    const detail = details[role] ?? "auto";
     const userContent: any[] = [{ type: "input_text", text: req.user }];
     for (const img of req.images ?? []) {
-      userContent.push({ type: "input_image", image_url: img.startsWith("data:") ? img : `data:image/jpeg;base64,${img}`, detail: "auto" });
+      userContent.push({ type: "input_image", image_url: img.startsWith("data:") ? img : `data:image/jpeg;base64,${img}`, detail });
     }
     const body: any = {
       model,
@@ -98,7 +115,7 @@ export function makeModel(opts: ModelOptions): ModelFn {
       prompt_cache_key: `bobby-mind-${role}`,
       store: false,
     };
-    opts.log(`model> ${req.purpose} [${role} ${model} ${effort}] (${req.user.length} chars${req.images?.length ? `, ${req.images.length} image` : ""}): ${oneLine(req.user, 1500)}`);
+    opts.log(`model> ${req.purpose} [${role} ${model} ${effort}] (${req.user.length} chars${req.images?.length ? `, ${req.images.length} image (${detail})` : ""}): ${oneLine(req.user, 1500)}`);
     let lastErr = "";
     for (let attempt = 0; attempt <= retries; attempt++) {
       const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;

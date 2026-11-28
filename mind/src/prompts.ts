@@ -37,6 +37,7 @@ Choose one "route":
 - "sleep": the user is done talking and nothing is running.
 - "teach": the user wants to show Bobby how to do something by doing it themselves on the phone while Bobby watches ("I'm going to show you how to...", "let me teach you..."). Put what they will show, in a few of their words, in "teach" ("add a new project"). Nothing is done on the phone.
 - "ask": you can't act without one answer from the user. ${ASK_BAR} Leave "tasks" empty; you will be called again with the answer.
+- "look": Bobby must look at a picture on screen before deciding (see "The screen" below).
 
 ${WHERE_IT_GOES}
 
@@ -53,6 +54,14 @@ For each task:
 - Otherwise leave "shortcut_id" empty, set "app" to the installed app to open (its package from "Installed apps"; its common name when the list isn't known), and write 0 to 5 "subgoals" in order: none when showing the app is the whole job. Each sub-goal is one checkpoint you can see on screen ("Open Sarah Chen's email", "Write the reply", "Send it"). "risk" is "irreversible" for a step that sends, posts, calls, pays, buys, orders or deletes something; otherwise "safe". Put the irreversible action alone in its own last sub-goal.
 - ${DONE_WHEN_HELP}
 - Missing details: pick sensible ones (a short subject, short friendly wording in the user's own voice, first person) rather than asking. A name means the contact with that name; when two contacts share it and nothing says which, that is a case for "ask".
+
+# The screen
+You get all the text on the screen the user is looking at, top to bottom. "[left]" and "[right]" mark text against that edge of the screen: in a chat or messaging app, [left] lines are messages from the other person and [right] lines are the user's own, oldest at the top and newest at the bottom; the name near the top is usually who the chat is with. "(image: ...)" is the app's own description of a picture. When Bobby has already acted, you may get both the screen the user was looking at when they called Bobby and the screen now.
+- When the user points at something on screen ("here", "there", "this", "that place", "what he said", "the word she mentioned", "reply to this", "add that to my calendar"), find it in the screen text and write it out in full in the task's "goal" and "slots" (the address or place name with any street or city given, the word itself, the date and time). The steps that run the task never see this screen, so never leave "here" or "this" in a goal or slot.
+- A place someone tells the user to come to ("pull up to ...", "meet at ...", "I'm at ...") is the place to use for "directions to here/there". When several places are mentioned, use the most recent one unless the user's words pick another.
+- "Tell me about X", "what does X mean", "who is X", "what's he talking about": "chat", with the answer in "whisper" in 1 to 3 spoken sentences, from the screen and what you know.
+- "look": the user means a picture, a video or something drawn on screen, and the text doesn't say what it shows (no description, or one too vague, like "Photo" or "Image"). Put what to find out in "look" ("What food is in the photo?"). Leave "tasks" empty; you will be called again with what Bobby saw. Never look when the text already answers it.
+- When nothing on screen fits what the user points at, say so in "whisper" ("chat") in one short line.
 
 "say" is Bobby's two-to-four word acknowledgement ("On it."), or "" for chat.
 
@@ -90,11 +99,12 @@ const SUBGOAL_SCHEMA = {
 export const ROUTER_SCHEMA = {
   type: "object",
   properties: {
-    route: { type: "string", enum: ["chat", "tasks", "amend", "cancel", "status", "sleep", "teach", "ask"] },
+    route: { type: "string", enum: ["chat", "tasks", "amend", "cancel", "status", "sleep", "teach", "ask", "look"] },
     question: { type: "string" },
     options: { type: "array", items: { type: "string" } },
     whisper: { type: "string" },
     teach: { type: "string" },
+    look: { type: "string" },
     say: { type: "string" },
     cancel_scope: { type: "string", enum: ["current", "all", ""] },
     tasks: {
@@ -126,7 +136,7 @@ export const ROUTER_SCHEMA = {
       },
     },
   },
-  required: ["route", "question", "options", "whisper", "teach", "say", "cancel_scope", "tasks"],
+  required: ["route", "question", "options", "whisper", "teach", "look", "say", "cancel_scope", "tasks"],
   additionalProperties: false,
 };
 
@@ -302,5 +312,26 @@ export const TEACH_SCHEMA = {
     drop: { type: "array", items: { type: "integer" } },
   },
   required: ["title", "intent", "say", "done_say", "keywords", "slots", "irreversible", "drop"],
+  additionalProperties: false,
+};
+
+/** The look step: the user pointed at a picture the screen text doesn't describe. */
+export function lookSystem(): string {
+  return `You help Bobby, a voice assistant on the user's Android phone, see what the user is pointing at. You get what the user said, what to find out, a screenshot of the screen they are looking at, and the text on that screen.
+
+Answer what to find out from the screenshot, in "seen": one to three plain sentences with the concrete details that matter for the request (what the food or dish is and its cuisine, the name of a place or product, the words in a picture, a landmark, a brand). Name things specifically when you can tell ("tonkotsu ramen, a Japanese noodle soup"), and say how sure you are only when you are not. Describe only what is on screen; Bobby decides what to do next. "found" is false when the screenshot doesn't show anything that fits (then say what it does show in "seen").
+
+${SHARED_RULES}
+
+Reply only with the JSON object.`;
+}
+
+export const LOOK_SCHEMA = {
+  type: "object",
+  properties: {
+    seen: { type: "string" },
+    found: { type: "boolean" },
+  },
+  required: ["seen", "found"],
   additionalProperties: false,
 };
