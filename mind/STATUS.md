@@ -1,5 +1,14 @@
 # Mind: status (James C, 10x)
 
+## Maps and reminders (2026-11-28, branch `t3/fix-maps-and-reminders`, from the device session)
+
+- **Directions vs navigation.** `maps.directions` ("directions to X", "how do I get to X") opens the Maps route preview (`maps/dir/?api=1&destination=`), checked on the S21: it shows the route and "Start" without starting. `maps.navigate` (google.navigation:) is only for "navigate", "start navigation" and "take me to". The old regex kept "directions to" in the place.
+- **The nearest X.** `maps.nearest`: a Maps search for "X near me", then a grounded sub-goal to sort by Distance (the "Relevance" chip opens "Sort by"), skip "Sponsored" rows and open the nearest X. Done is judged by the model, because the results list also shows the name and "Directions". `maps.search` shows a results list ("coffee near me").
+- **Waiting for a loading app.** A direct sub-goal can set `settleMs`: the check is re-run after Hands `wait`s until then. Maps showed a 2-node splash for over a second after an open, and that splash used to count as done.
+- **Reminders are alarms.** "remind me to X at 7", "add a reminder for 7:30" go to `alarm.set` with the label set to the reminder text ("Reminder" when none is given). The router asks only when there is no time. Later days than tomorrow go to the calendar.
+- **"tomorrow" before 05:00 means the coming morning.** At 04:53 the user hasn't slept, so "7:30 tomorrow morning" is 7:30 today, which is what the Clock sets. Bobby says "in the morning". After 05:00, a "tomorrow" time that would otherwise ring today gets a grounded sub-goal that changes the alarm's date ("Set date" in the editor). That path has not been run on the phone yet. The router prompt uses the same rule for every date it fills in.
+- **Router's "Phone shows".** If nothing has read the screen in the last 3 s and no task is running, it is read before routing (800 ms at most). A read older than that is left out instead of naming an app that has gone.
+
 ## Questions back to the user (2026-11-26, branch `t3/tibby-clarifying-questions`, rebased on main after teaching, in a pull request)
 Bobby can now ask one question with options when a guess would matter, and takes "the second one", a label, "you pick", "never mind" or free speech as the answer.
 - **One round trip, three askers.** `ask_request{id, task, question, options, say}` → `ask_reply{re, option, text, heard}` (`PROTOCOL-V2.md`). Asked by code (a shortcut is about to act on a first name two contacts share: "Which Sam?"; no model call; a mere mention of Sam asks nothing), by the router (new route `ask`, before anything starts) and by the executor or escalation (new status `ask`, for a choice the screen shows). The same sentence in each prompt sets the bar for asking (`ASK_BAR` in `src/prompts.ts`).

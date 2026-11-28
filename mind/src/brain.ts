@@ -98,6 +98,10 @@ const DONE_RE =
   /\b(all (done|set)|(it|that|this)('?s| is| has been) (done|sent|finished|on its way)|i('?m| am) (done|finished)|i('?ve| have)? (just |already )?(sent|finished|replied|completed)|(message|email|reply|text) (is|was|has been) sent)\b|^\W*(done|sent|finished)\W*$/i;
 const MAX_ESCALATIONS = 2;
 const SUBGOAL_BUDGET = 10;
+/** A screen read this recent still says what the phone shows, for the router. */
+const SCREEN_FRESH_MS = 3000;
+/** How long routing waits for a fresh screen read before going without it. */
+const ROUTER_SCREEN_MS = 800;
 
 /** v1 export, kept for callers: name -> E.164 number. */
 export const parseContacts = parseContactsV1;
@@ -687,6 +691,7 @@ export class Brain {
     }
     this.decidesInFlight += 1;
     this.stats.route += 1;
+    await this.freshScreen();
     const r = await this.o
       .model({ purpose: "route", role: "router", system: this.routerSys, user: this.routerInput(text, clar), schema: ROUTER_SCHEMA, timeoutMs: 12_000, maxTokens: 2500 })
       .finally(() => {
@@ -776,7 +781,8 @@ export class Brain {
     const id = String(t.shortcut_id ?? "").trim();
     if (id && this.shortcuts.get(id)) {
       const p = this.shortcuts.plan(id, slots, this.contactsCtx());
-      if (!("error" in p)) return { ...p, ...(t.done_say ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
+      // An alarm's line says the day it really rings, which the router can't know.
+      if (!("error" in p)) return { ...p, ...(t.done_say && id !== "alarm.set" ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
       this.o.log(`mind: shortcut ${id} rejected its slots (${p.error}); using the router's sub-goals`);
       if (id === "call.ai" || id === "phone.dial" || id === "sms.send") {
         // No number: say so instead of driving the screen.
@@ -809,6 +815,12 @@ export class Brain {
     } as TaskPlan;
   }
 
+  /** Re-reads the screen for the router (a quick read, by hash; skipped while a task runs and reads it itself). */
+  private async freshScreen() {
+    if (this.current || !this.peers.hands) return;
+    await this.readScreen({ ms: ROUTER_SCREEN_MS }).catch(() => null);
+  }
+
   private routerInput(heard: string, clar?: Clarified): string {
     const lines: string[] = [];
     const now = this.now;
@@ -823,7 +835,10 @@ export class Brain {
     const t = this.current;
     lines.push(t ? `Running task: ${t.plan.title} (goal: ${t.plan.goal}; at step ${t.idx + 1} of ${t.plan.subgoals.length})` : "Running task: none");
     if (this.queue.length) lines.push(`Queued: ${this.queue.map((q) => q.plan.title).join("; ")}`);
-    if (this.lastScreen?.app) lines.push(`Phone shows: ${appLabel(this.lastScreen.app)}`);
+    const shown = this.lastScreen;
+    // Only a screen read just now (or by the running task) says what the phone shows: an old
+    // read names an app that may be long gone.
+    if (shown?.app && (t || Date.now() - Number(shown.readAt ?? 0) <= SCREEN_FRESH_MS)) lines.push(`Phone shows: ${appLabel(shown.app)}`);
     const people = this.contactsCtx().contacts.map((c) => `${c.name}${c.phone ? " (phone)" : ""}${c.email ? " (email)" : ""}`);
     lines.push(`Contacts: ${people.join(", ") || "none"}`);
     const notifs = this.notifications.slice(-8);
@@ -937,7 +952,7 @@ export class Brain {
         }
         this.setStep(task, n, "failed");
         if (!this.peers.hands) return this.finishTask(task, "failed", "I've lost touch with the phone, so I had to stop.");
-        return this.finishTask(task, "failed", r.say || "Sorry, I couldn't get that done.");
+        return this.finishTask(task, "failed", sg.failSay || r.say || "Sorry, I couldn't get that done.");
       }
       this.setStep(task, n, "done");
     }
@@ -981,7 +996,7 @@ export class Brain {
     } else if (sg.guide) run.mustAct = true;
     const appBefore = this.lastScreen?.app ?? "";
     const verBefore = String(this.lastScreen?.app_version ?? "");
-    const recipe = this.recipes.lookup(appBefore, sg, task.plan, verBefore);
+    const recipe = sg.noRecipe ? null : this.recipes.lookup(appBefore, sg, task.plan, verBefore);
     if (recipe) {
       const r = await this.recipes.replay(recipe, run, task.plan, { act: (a, o) => this.act(a, o), narrate: (t) => this.narrate(t), gate: () => this.gate(task), isDone: (dw, s) => this.exec.isDone(dw, s) });
       if (r.ok) {
@@ -991,7 +1006,7 @@ export class Brain {
       if (r.cancelled) return r;
     }
     const r = await this.exec.runGrounded(run, task.history);
-    if (r.ok && r.trace.length) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore);
+    if (r.ok && r.trace.length && !sg.noRecipe) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore);
     return r;
   }
 
@@ -1369,9 +1384,9 @@ export class Brain {
   }
 
   /** Reads the screen compactly; with Hands' hash, an unchanged screen costs no nodes. */
-  async readScreen(opts: { image?: boolean } = {}): Promise<Msg | null> {
+  async readScreen(opts: { image?: boolean; ms?: number } = {}): Promise<Msg | null> {
     const id = this.o.hub.nextId();
-    const wait = this.waitHands(id);
+    const wait = this.waitHands(id, opts.ms);
     const req: Msg = { type: "screen", to: "hands", id, compact: true };
     if (opts.image) req.image = true;
     else if (this.handsHash) req.since = this.handsHash;
