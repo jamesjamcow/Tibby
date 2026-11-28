@@ -57,6 +57,8 @@ export type SubgoalResult =
   | { ok: false; cancelled?: boolean; reason: string; say: string; replan?: SubgoalSpec[]; degrade?: boolean };
 
 const MAX_BATCH = 4;
+/** One pause while a direct sub-goal's screen settles (see SubgoalSpec.settleMs). */
+const SETTLE_STEP_MS = 700;
 export const IRREVERSIBLE_LABEL = /^\s*(send|send sms|send message|post|publish|pay|buy|purchase|place order|delete|remove|call|submit|confirm purchase)\b/i;
 
 export class Executor {
@@ -99,7 +101,21 @@ export class Executor {
       screen = res.screen;
       app = res.app;
     }
-    const why = await this.isDone(spec.done_when, screen, app);
+    let why = await this.isDone(spec.done_when, screen, app);
+    // An app that is still loading (Maps right after an open shows 2 nodes) gets a moment. The
+    // pause is Hands' own `wait`, which also returns the settled screen.
+    const settleUntil = Date.now() + (spec.settleMs ?? 0);
+    while (why !== null && why !== "cancelled" && Date.now() < settleUntil) {
+      if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
+      const res = await this.d.act({ do: "wait", ms: SETTLE_STEP_MS }, { fast: true });
+      if (!res.ok) break;
+      if (res.screen) {
+        screen = res.screen;
+        app = res.app ?? res.screen.app;
+      }
+      why = await this.isDone(spec.done_when, screen, app);
+    }
+    if (why === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
     if (why === null) return { ok: true, trace: [], how: "direct" };
     this.d.log(`exec: direct acts ran but "${spec.done_when.describe}" isn't true yet (${why})`);
     return { ok: false, reason: why, say: "", degrade: true };

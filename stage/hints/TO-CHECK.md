@@ -17,3 +17,4 @@ Calendar: which calendar app opens from the "Calendar" icon on the S21 (Samsung 
 Calendar: add-event button description ("Add event" or "Create"), bottom right
 YouTube: search button description "Search" at the top right, field hint "Search YouTube"
 YouTube: result rows carry the title in their description; ads marked "Sponsored"
+Clock: the "Set date" picker's labels, and how a dated alarm's row shows its date in the list

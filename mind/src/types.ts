@@ -180,6 +180,11 @@ export type SubgoalSpec = {
   risk: Risk;
   /** Deterministic acts to try first (from a shortcut). On failure the grounded executor takes over. */
   direct?: HandsAct[];
+  /**
+   * How long the direct acts' result may take to show (an app still loading after an open): the
+   * screen is re-read and done_when re-checked until then, before the screen-driven fallback.
+   */
+  settleMs?: number;
   /** For irreversible sub-goals: the one-line summary the user confirms ("Email to Sam: 'I'm late'"). */
   confirm?: string;
   /** Bobby's line when this sub-goal starts. */

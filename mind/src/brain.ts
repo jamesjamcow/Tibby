@@ -98,6 +98,10 @@ const DONE_RE =
   /\b(all (done|set)|(it|that|this)('?s| is| has been) (done|sent|finished|on its way)|i('?m| am) (done|finished)|i('?ve| have)? (just |already )?(sent|finished|replied|completed)|(message|email|reply|text) (is|was|has been) sent)\b|^\W*(done|sent|finished)\W*$/i;
 const MAX_ESCALATIONS = 2;
 const SUBGOAL_BUDGET = 10;
+/** A screen read this recent still says what the phone shows, for the router. */
+const SCREEN_FRESH_MS = 3000;
+/** How long routing waits for a fresh screen read before going without it. */
+const ROUTER_SCREEN_MS = 800;
 
 /** v1 export, kept for callers: name -> E.164 number. */
 export const parseContacts = parseContactsV1;
@@ -687,6 +691,7 @@ export class Brain {
     }
     this.decidesInFlight += 1;
     this.stats.route += 1;
+    await this.freshScreen();
     const r = await this.o
       .model({ purpose: "route", role: "router", system: this.routerSys, user: this.routerInput(text, clar), schema: ROUTER_SCHEMA, timeoutMs: 12_000, maxTokens: 2500 })
       .finally(() => {
@@ -809,6 +814,13 @@ export class Brain {
     } as TaskPlan;
   }
 
+  /** Re-reads the screen for the router when nothing has read it lately (a quick read; skipped while a task runs). */
+  private async freshScreen() {
+    if (this.current || !this.peers.hands) return;
+    if (this.lastScreen && Date.now() - Number(this.lastScreen.readAt ?? 0) <= SCREEN_FRESH_MS) return;
+    await this.readScreen({ ms: ROUTER_SCREEN_MS }).catch(() => null);
+  }
+
   private routerInput(heard: string, clar?: Clarified): string {
     const lines: string[] = [];
     const now = this.now;
@@ -823,7 +835,10 @@ export class Brain {
     const t = this.current;
     lines.push(t ? `Running task: ${t.plan.title} (goal: ${t.plan.goal}; at step ${t.idx + 1} of ${t.plan.subgoals.length})` : "Running task: none");
     if (this.queue.length) lines.push(`Queued: ${this.queue.map((q) => q.plan.title).join("; ")}`);
-    if (this.lastScreen?.app) lines.push(`Phone shows: ${appLabel(this.lastScreen.app)}`);
+    const shown = this.lastScreen;
+    // Only a screen read just now (or by the running task) says what the phone shows: an old
+    // read names an app that may be long gone.
+    if (shown?.app && (t || Date.now() - Number(shown.readAt ?? 0) <= SCREEN_FRESH_MS)) lines.push(`Phone shows: ${appLabel(shown.app)}`);
     const people = this.contactsCtx().contacts.map((c) => `${c.name}${c.phone ? " (phone)" : ""}${c.email ? " (email)" : ""}`);
     lines.push(`Contacts: ${people.join(", ") || "none"}`);
     const notifs = this.notifications.slice(-8);
@@ -1369,9 +1384,9 @@ export class Brain {
   }
 
   /** Reads the screen compactly; with Hands' hash, an unchanged screen costs no nodes. */
-  async readScreen(opts: { image?: boolean } = {}): Promise<Msg | null> {
+  async readScreen(opts: { image?: boolean; ms?: number } = {}): Promise<Msg | null> {
     const id = this.o.hub.nextId();
-    const wait = this.waitHands(id);
+    const wait = this.waitHands(id, opts.ms);
     const req: Msg = { type: "screen", to: "hands", id, compact: true };
     if (opts.image) req.image = true;
     else if (this.handsHash) req.since = this.handsHash;
