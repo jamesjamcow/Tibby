@@ -463,7 +463,7 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   if (!held || held === String(nd.hint ?? "").trim()) return null;
   if (/search/i.test(`${nd.hint ?? ""} ${nd.desc ?? ""} ${nd.id ?? ""}`)) return null;
   // Exactly what Bobby wrote (an app's completion after it is a search box's, handled above).
-  if (wrote.some((w) => w.trim() === held)) return null;
+  if (held.length >= 2 && wrote.some((w) => w.trim() === held)) return null;
   return held;
 }
 
