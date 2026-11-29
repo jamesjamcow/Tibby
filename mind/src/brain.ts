@@ -11,7 +11,7 @@ import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
-import { escapeRe, findContact, parseContactBook, parseContacts as parseContactsV1, sharedFirstName, type Contact } from "./contacts";
+import { contactsFromHands, escapeRe, findContact, mentioned, parseContactBook, parseContacts as parseContactsV1, sharedRecipient, type Contact } from "./contacts";
 import { InMemoryStore, Memory, type KeyValueStore } from "./memory";
 import { RecipeBook } from "./recipes";
 import { closeOverlay, firstTargetVisible, runScript } from "./script";
@@ -187,6 +187,9 @@ export class Brain {
   /** What is installed on this phone, as far as the Mind knows. */
   apps: AppInventory;
   private appsAskedAt = 0;
+  /** The phone's address book, from Hands. Kept in memory only; see contactsCtx and routerInput. */
+  private phoneBook: Contact[] = [];
+  private contactsAskedAt = 0;
   /** Hands answered `apps` at least once, so asking again is worth it. */
   private handsListsApps = false;
   memory: Memory;
@@ -272,9 +275,17 @@ export class Brain {
     return this.o.askMax ?? 1;
   }
 
-  private contactsCtx() {
+  /** The people the owner typed into CONTACTS, and the ones Bobby learned. */
+  private ownContacts(): Contact[] {
     const learned = this.memory.contacts.filter((c) => !this.book.some((b) => b.name === c.name));
-    return { contacts: [...this.book, ...learned], now: this.now, apps: this.apps };
+    return [...this.book, ...learned];
+  }
+
+  /** Everyone a shortcut can reach: the owner's own list first, then the phone's address book. */
+  private contactsCtx() {
+    const own = this.ownContacts();
+    const names = new Set(own.map((c) => c.name.toLowerCase()));
+    return { contacts: [...own, ...this.phoneBook.filter((c) => !names.has(c.name.toLowerCase()))], now: this.now, apps: this.apps };
   }
 
   stop() {
@@ -391,7 +402,7 @@ export class Brain {
         }
         if (!m.hands) for (const id of [...this.handsWaits]) this.o.hub.cancelWait(id);
         if (!m.hands && this.teaching?.phase === "watching") void this.endTeach(this.teaching.actions > 0);
-        if (!handsWas && m.hands) void this.askCaps().then(() => this.askApps());
+        if (!handsWas && m.hands) void this.askCaps().then(() => Promise.all([this.askApps(), this.askContacts()]));
         if (!m.caller && this.current?.callId) this.o.hub.cancelWait(this.current.callId);
         break;
       }
@@ -505,6 +516,25 @@ export class Brain {
     else if (!this.handsListsApps) this.o.log(`mind: hands sent no app list; ${this.apps.complete ? "using MIND_APPS" : "installed apps are unknown until they are seen or tried"}`);
   }
 
+  /**
+   * Asks Hands for the phone's address book (PROTOCOL-V2.md, "Contacts"). An older Hands doesn't
+   * list the feature and isn't asked. The names and numbers are never logged.
+   */
+  private async askContacts() {
+    const features = this.caps?.features;
+    if (!this.peers.hands || this.stopped || !Array.isArray(features) || !features.includes("contacts")) return;
+    const id = this.o.hub.nextId();
+    const wait = this.o.hub.waitFor(id, 4000);
+    this.send({ type: "contacts", to: "hands", id });
+    const r = await wait;
+    // No answer: what is held stays, and the next wake asks again.
+    if (!r || r.type !== "contacts_result") return void (this.contactsAskedAt = 0);
+    this.phoneBook = contactsFromHands(r.contacts);
+    // Only a list that arrived is fresh for ten minutes. No answer, or not allowed yet: the next wake asks again.
+    this.contactsAskedAt = Array.isArray(r.contacts) ? Date.now() : 0;
+    this.o.log(Array.isArray(r.contacts) ? `mind: contacts: ${this.phoneBook.length} from the phone's address book` : `mind: the phone's address book can't be read (${r.error ?? "no reason given"})`);
+  }
+
   private takeApps(list: unknown) {
     const apps = appsFromHands(list);
     if (!apps.length) return;
@@ -533,6 +563,8 @@ export class Brain {
     this.peers.mouth = true;
     // Apps come and go: a list that is getting old is fetched again while the user starts talking.
     if (this.handsListsApps && Date.now() - this.appsAskedAt > APPS_FRESH_MS) void this.askApps();
+    // So is the address book, and the permission to read it may have been granted since.
+    if (Date.now() - this.contactsAskedAt > APPS_FRESH_MS) void this.askContacts();
     const count = Math.min(this.undigested, 8);
     const fresh = count > 0 ? this.notifications.slice(-count) : [];
     this.undigested = 0;
@@ -728,7 +760,9 @@ export class Brain {
       let local = this.shortcuts.matchUtterance(text, ctx);
       // A shortcut is about to act on a first name two contacts share: settled in code, with no
       // model call. (Anything else that mentions the name is the router's to judge.)
-      const shared = local && this.askMax > 0 ? sharedFirstName(ctx.contacts, text) : null;
+      // Who each matched command is for, in the order said (one plan per command).
+      const forWhom = (l: NonNullable<typeof local>, only?: string) => sharedRecipient(ctx.contacts, text, l.matches.map((m, i) => ({ said: l.plans[i].said ?? "", to: m.slots.to ?? "" })), only);
+      const shared = local && this.askMax > 0 ? forWhom(local) : null;
       if (shared) {
         const q: Question = { question: `Which ${shared.first}?`, options: shared.names.slice(0, 4) };
         const a = await this.askUser(null, q);
@@ -737,8 +771,14 @@ export class Brain {
         if (a.kind === "free") return this.utter(text, raw, false, { q, answer: a.text, assumed: false });
         const name = a.kind === "option" ? a.label : q.options[0];
         if (a.kind === "none") void this.progress(null, `Going with ${name}.`, "when_idle");
-        text = text.replace(new RegExp(`\\b${escapeRe(shared.first)}\\b`, "gi"), name);
-        local = this.shortcuts.matchUtterance(text, ctx);
+        // The answer goes to every command that is for that first name ("text Priya ..., then call
+        // Priya"), and only to who it is for: the same name inside a message stays as it was said.
+        // Each pass settles one command, so there are at most as many passes as commands.
+        for (let at: number | undefined = shared.at, left = local!.matches.length; at !== undefined && left > 0; left--) {
+          text = text.slice(0, at) + name + text.slice(at + shared.first.length);
+          local = this.shortcuts.matchUtterance(text, ctx);
+          at = local ? forWhom(local, shared.first)?.at : undefined;
+        }
       }
       if (local) {
         this.stats.local += 1;
@@ -876,7 +916,7 @@ export class Brain {
     }
     if (!subgoals.length) subgoals.push({ goal: String(t.goal || t.title || ""), done_when: { describe: String(t.goal || "") }, risk: "safe" });
     const goal = String(t.goal || t.title || "");
-    const who = this.contactsCtx().contacts.find((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
+    const who = this.ownContacts().find((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
     return {
       kind: "phone",
       title: String(t.title || "Task"),
@@ -940,7 +980,11 @@ export class Brain {
     // Only a screen read just now (or by the running task) says what the phone shows: an old
     // read names an app that may be long gone.
     if (shown?.app && (t || Date.now() - Number(shown.readAt ?? 0) <= SCREEN_FRESH_MS)) lines.push(`Phone shows: ${appLabel(shown.app)}`);
-    const people = this.contactsCtx().contacts.map((c) => `${c.name}${c.phone ? " (phone)" : ""}${c.email ? " (email)" : ""}`);
+    // The owner's own list as always. From the phone's address book, only the people named in what
+    // was said: the rest of it stays on the phone.
+    const own = this.ownContacts();
+    const talk = [heard, clar?.answer ?? "", ...this.convo.slice(-9, -1).map((c) => c.text)].join(" ");
+    const people = [...own, ...mentioned(this.contactsCtx().contacts.slice(own.length), talk)].map((c) => `${c.name}${c.phone ? " (phone)" : ""}${c.email ? " (email)" : ""}`);
     lines.push(`Contacts: ${people.join(", ") || "none"}`);
     const notifs = this.notifications.slice(-8);
     lines.push(notifs.length ? `Recent notifications, newest last:\n${notifs.map((n) => `- ${notifLine(n)} (${ago(n.at)})`).join("\n")}` : "Recent notifications: none");
@@ -1563,7 +1607,7 @@ export class Brain {
     const t0 = Date.now();
     const r = await wait;
     // One line per act: on a real phone this is the only record of what was done and how it went.
-    const what = `${a.do}${a.on ? ` ${JSON.stringify(a.on)}` : ""}${a.app ? ` ${a.app}${a.fresh ? " (fresh)" : ""}` : ""}${a.name ? ` ${a.name}` : ""}${a.dir ? ` ${a.dir}` : ""}${a.uri ? ` ${a.uri.slice(0, 60)}` : ""}`;
+    const what = `${a.do}${a.on ? ` ${JSON.stringify(a.on)}` : ""}${a.app ? ` ${a.app}${a.fresh ? " (fresh)" : ""}` : ""}${a.name ? ` ${a.name}` : ""}${a.dir ? ` ${a.dir}` : ""}${a.uri ? ` ${/^(?:sms|smsto|tel|mailto):/i.test(a.uri) ? `${a.uri.split(":")[0]}:…` : a.uri.slice(0, 60)}` : ""}`;
     const task = this.current;
     if (task && a.do !== "wait") {
       task.acts += 1;
@@ -1753,7 +1797,7 @@ export class Brain {
     task.callId = id;
     const result = this.o.hub.waitFor(id, this.o.timing.callMs);
     this.send({ type: "call", to: "caller", id, number: c.number, goal: c.goal, context: `You are calling on behalf of the phone's owner. ${c.name} is someone they know.` });
-    this.o.log(`mind: calling ${c.name} (${c.number}): ${c.goal}`);
+    this.o.log(`mind: calling ${c.name}: ${c.goal}`);
     this.narrate(`I'm calling ${c.name} now.`);
     const r = await Promise.race([result, task.cancelSignal.then(() => CANCELLED)]);
     if (r === CANCELLED || task.cancelled) {
@@ -1827,7 +1871,7 @@ export class Brain {
     if (!t || t.correctedName) return null;
     const about = t.plan.kind === "call" ? t.plan.call!.name : `${t.plan.title} ${t.plan.goal}`;
     const people = new Set<string>();
-    for (const c of this.contactsCtx().contacts) people.add(c.name.split(/\s+/)[0]);
+    for (const c of this.ownContacts()) people.add(c.name.split(/\s+/)[0]);
     for (const n of this.notifications) {
       const first = n.title.split(/\s+/)[0];
       if (/^[A-Z][a-z]+$/.test(first)) people.add(first);

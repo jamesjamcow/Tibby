@@ -130,11 +130,20 @@ export default function App() {
     } else open('notifications');
   };
 
+  const askContacts = async () => {
+    quietFor(30000);
+    const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
+    log(`contacts: ${r}`);
+    if (r === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) open('app');
+  };
+
   const checklist: { label: string; ok: boolean; fix: () => void }[] = [
     { label: 'Accessibility service (Bobby Hands)', ok: status.accessibility, fix: () => open('accessibility') },
     { label: 'Notification access', ok: status.notificationAccess, fix: () => open('notificationAccess') },
     { label: 'Post notifications', ok: status.notifications, fix: askNotifications },
     { label: 'Microphone', ok: status.microphone, fix: askMic },
+    // Optional: not in missing(). Without it Bobby knows only the people typed into CONTACTS.
+    { label: 'Contacts (optional): text, call and email people by name', ok: status.contacts, fix: askContacts },
   ];
   const lights: { label: string; on: boolean }[] = [
     { label: 'hub', on: status.hubRunning },

@@ -8,6 +8,8 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
   <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- `contacts`: the address book, for texting, calling and emailing people by name. Optional. -->
+  <uses-permission android:name="android.permission.READ_CONTACTS" />
   <!-- `open` with SET_ALARM / SET_TIMER: the clock app only accepts them from holders (normal permission). -->
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 

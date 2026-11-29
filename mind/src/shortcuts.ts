@@ -176,6 +176,19 @@ function recipient(ctx: ShortcutCtx, name: string): { contact: Contact | null; n
   return { contact, name: contact?.name ?? cap(clean(name)) };
 }
 
+/**
+ * Someone the owner typed into CONTACTS (or Bobby learned). The whole address book is not that:
+ * with MIND_CONFIRM=unknown_contacts, a send to someone only found there is still confirmed.
+ */
+const trusted = (c: Contact | null | undefined) => !!c && !c.fromPhone;
+
+/**
+ * " (+14155550123)" for a sub-goal's words. A sub-goal can be read by the model when its direct
+ * act fails, and it is published as the plan: someone's number or address from the phone's
+ * address book doesn't belong there. The act itself carries it, and their name finds them in any app.
+ */
+const reach = (c: Contact | null | undefined, value: string | undefined) => (value && !c?.fromPhone ? ` (${value})` : "");
+
 function err(e: string) {
   return { error: e };
 }
@@ -230,7 +243,7 @@ const email: Shortcut = {
     const uri = `mailto:${address}?subject=${enc(subject)}&body=${enc(body)}`;
     const subgoals: SubgoalSpec[] = [
       {
-        goal: `Open a new email draft to ${r.name}${address ? ` (${address})` : ""} with subject "${subject}" and body "${body}"`,
+        goal: `Open a new email draft to ${r.name}${reach(r.contact, address)} with subject "${subject}" and body "${body}"`,
         done_when: { text_present: [body], describe: `An email draft is open with the body "${body}"` },
         risk: "safe",
         direct: [{ do: "open", uri }],
@@ -260,7 +273,7 @@ const email: Shortcut = {
       shortcut: "email.send",
       doneSay: `Sent it to ${r.name}.`,
       slots: { to: r.name, subject, body },
-      recipient: { name: r.name, known: !!r.contact },
+      recipient: { name: r.name, known: trusted(r.contact) },
     };
   },
 };
@@ -295,7 +308,7 @@ const sms: Shortcut = {
       goal: `Text ${r.name}: "${body}"`,
       subgoals: [
         {
-          goal: `Open a text message to ${r.name} (${number}) with "${body}" typed in`,
+          goal: `Open a text message to ${r.name}${reach(r.contact, number)} with "${body}" typed in`,
           done_when: { text_present: [body], describe: `A message to ${r.name} with "${body}" is ready to send` },
           risk: "safe",
           direct: [{ do: "open", uri: `smsto:${number}?body=${enc(body)}` }],
@@ -313,7 +326,7 @@ const sms: Shortcut = {
       shortcut: "sms.send",
       doneSay: `Texted ${r.name}.`,
       slots: { to: r.name, body },
-      recipient: { name: r.name, known: !!r.contact },
+      recipient: { name: r.name, known: trusted(r.contact) },
     };
   },
 };
@@ -354,7 +367,7 @@ const callAi: Shortcut = {
       ],
       shortcut: "call.ai",
       slots: { to: name, goal },
-      recipient: { name, known: true },
+      recipient: { name, known: trusted(c) },
       call: { name, number: c.phone, goal },
     };
   },
@@ -384,7 +397,7 @@ const dial: Shortcut = {
       goal: `Start a phone call to ${name}`,
       subgoals: [
         {
-          goal: `Open the dialer with ${name}'s number (${number})`,
+          goal: `Open the dialer with ${name}'s number${reach(c, number)}`,
           done_when: { app: "dialer", describe: "The dialer shows the number" },
           risk: "safe",
           direct: [{ do: "open", uri: `tel:${number}` }],
@@ -402,7 +415,7 @@ const dial: Shortcut = {
       shortcut: "phone.dial",
       doneSay: `It's ringing ${name}.`,
       slots: { to: name },
-      recipient: { name, known: !!c },
+      recipient: { name, known: trusted(c) },
     };
   },
 };

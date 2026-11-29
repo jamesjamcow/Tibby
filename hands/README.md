@@ -34,7 +34,7 @@ import * as Hands from 'bobby-hands';
 
 Hands.configure({ token });          // hub token, stored on the phone (survives restarts)
 Hands.status();                      // {accessibility, serviceRunning, notificationAccess, notifications,
-                                     //  microphone, hubRunning, tokenSet, keepAlive, peers}
+                                     //  microphone, contacts, hubRunning, tokenSet, keepAlive, peers}
 Hands.openSettings('accessibility'); // | 'notificationAccess' | 'notifications' | 'microphone' | 'app'
 Hands.moveToBack();                  // show whatever was on screen before
 Hands.startKeepAlive('Bobby is listening'); // foreground service + notification
@@ -51,6 +51,7 @@ them, so a Mind can check before relying on one.
 | Where | Addition | Meaning |
 |---|---|---|
 | request | `{"type":"apps","to":"hands","id":"m5"}` | Reply `apps_result` with `apps:[{"pkg","label"}]`: every app the app drawer shows (the label under its icon), then apps with only a home-screen widget (their app label, e.g. Samsung Weather), sorted by label. |
+| request | `{"type":"contacts","to":"hands","id":"m7"}` | Reply `contacts_result` with `ok:true` and `contacts:[{"name","phone"?,"email"?}]`: one entry per person in the address book who has a number or an address (the default number, else a mobile, else the first). `ok:false` with `error:"no_permission"` until READ_CONTACTS is granted. Watch clients get `count` instead of `contacts`. Nothing of it is logged. |
 | request | `{"type":"caps","to":"hands","id":"m1"}` | Reply `caps_result`: `sdk`, `release`, `oem`, `brand`, `model`, `locale`, `size`, `density`, `orientation`, `launcher`, `ime`, `secureLock`, `locked`, `gestureNav`, `imeTyping`, `screenshot`, `displays`, `features`. Best effort: any may be `null`. |
 | `screen` | `since:"<hash>"` | Same hash now: `{"type":"screen_result","re","same":true,"hash","app","size"}`, no `nodes`. Otherwise a full result. |
 | `screen` | `compact:true` | Nodes drop `false` booleans and `""` strings (`tap`, `edit`, `scroll`, `text`, `desc`, `cls`). |

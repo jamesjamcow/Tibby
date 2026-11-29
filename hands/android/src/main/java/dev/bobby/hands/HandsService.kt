@@ -155,6 +155,15 @@ class HandsService : AccessibilityService() {
           JSONObject().put("type", "apps_result").apply { reId(o)?.let { put("re", it) } }.put("error", e.toString())
         })
       }
+      "contacts" -> side.execute {
+        // Names and numbers go to the Mind only; nothing of them is logged.
+        reply(try {
+          if (Contacts.granted(this)) Protocol.contactsResult(reId(o), Contacts.read(this))
+          else Protocol.contactsResult(reId(o), null, "no_permission")
+        } catch (e: Exception) {
+          Protocol.contactsResult(reId(o), null, e.javaClass.simpleName)
+        })
+      }
       "caps" -> side.execute {
         val (w, h) = screenSize()
         reply(try { Caps.collect(this, reId(o), w, h) } catch (e: Exception) {
@@ -1019,7 +1028,9 @@ class HandsService : AccessibilityService() {
     } catch (e: SecurityException) {
       return "no_permission" to (e.message ?: "Android refused ${plan.what}")
     }
-    Hub.log("open ${plan.action} ${plan.uri ?: ""} -> ${expected ?: "?"}")
+    // A number, an address and a message's words stay out of the log.
+    val shown = plan.uri?.let { if (Regex("^(sms|smsto|tel|mailto):", RegexOption.IGNORE_CASE).containsMatchIn(it)) it.substringBefore(':') + ":…" else it } ?: ""
+    Hub.log("open ${plan.action} $shown -> ${expected ?: "?"}")
     frontAfter = waitForApp(expected, mark)
     return null
   }

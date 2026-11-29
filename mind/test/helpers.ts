@@ -36,6 +36,10 @@ export async function setup(
     sleepMs?: number;
     contacts?: string;
     env?: Record<string, string>;
+    /** The pretend phone's address book, read through Hands. */
+    phoneContacts?: { name: string; phone?: string; email?: string }[];
+    /** The owner hasn't allowed reading it: Hands answers `contacts` with this error. */
+    phoneContactsError?: string;
     legacy?: boolean;
     /** Apps the pretend phone lacks ("weather", "uber", "maps"). */
     without?: string[];
@@ -58,6 +62,8 @@ export async function setup(
   const log = (s: string) => lines.push(s);
   const hub = startFakeHub({ port: 0, log, speed: 0, legacy: opts.legacy, without: opts.without, noAppList: opts.noAppList, noIcon: opts.noIcon });
   await hub.ready;
+  if (opts.phoneContacts) hub.phone.addressBook = opts.phoneContacts;
+  if (opts.phoneContactsError) hub.phone.contactsError = opts.phoneContactsError;
   if (opts.now) hub.phone.today = opts.now;
   const port = hub.port;
   const ai: FakeOpenAI = fakeOpenAI({ latency: opts.latency });

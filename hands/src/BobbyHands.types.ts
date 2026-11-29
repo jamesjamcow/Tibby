@@ -26,6 +26,8 @@ export type HandsStatus = {
   notifications: boolean;
   /** Microphone permission (RECORD_AUDIO) is granted. */
   microphone: boolean;
+  /** The address book may be read (READ_CONTACTS). Optional: without it Bobby knows only CONTACTS. */
+  contacts: boolean;
   /** The hub is listening on 127.0.0.1:8765. */
   hubRunning: boolean;
   /** Whether a hub token has been configured. */
