@@ -293,6 +293,7 @@ export default function App() {
             value={value}
             onChangeText={setValue}
             placeholder="value"
+            secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
           />
