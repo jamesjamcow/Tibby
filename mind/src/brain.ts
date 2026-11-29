@@ -527,7 +527,8 @@ export class Brain {
     const wait = this.o.hub.waitFor(id, 4000);
     this.send({ type: "contacts", to: "hands", id });
     const r = await wait;
-    if (!r || r.type !== "contacts_result") return;
+    // No answer: what is held stays, and the next wake asks again.
+    if (!r || r.type !== "contacts_result") return void (this.contactsAskedAt = 0);
     this.phoneBook = contactsFromHands(r.contacts);
     // Only a list that arrived is fresh for ten minutes. No answer, or not allowed yet: the next wake asks again.
     this.contactsAskedAt = Array.isArray(r.contacts) ? Date.now() : 0;
@@ -759,7 +760,9 @@ export class Brain {
       let local = this.shortcuts.matchUtterance(text, ctx);
       // A shortcut is about to act on a first name two contacts share: settled in code, with no
       // model call. (Anything else that mentions the name is the router's to judge.)
-      const shared = local && this.askMax > 0 ? sharedRecipient(ctx.contacts, text, local.matches.map((m) => ({ to: m.slots.to ?? "", words: m.slots.body ?? m.slots.goal }))) : null;
+      // Who each matched command is for, in the order said (one plan per command).
+      const forWhom = (l: NonNullable<typeof local>) => sharedRecipient(ctx.contacts, text, l.matches.map((m, i) => ({ said: l.plans[i].said ?? "", to: m.slots.to ?? "" })));
+      const shared = local && this.askMax > 0 ? forWhom(local) : null;
       if (shared) {
         const q: Question = { question: `Which ${shared.first}?`, options: shared.names.slice(0, 4) };
         const a = await this.askUser(null, q);
@@ -768,9 +771,14 @@ export class Brain {
         if (a.kind === "free") return this.utter(text, raw, false, { q, answer: a.text, assumed: false });
         const name = a.kind === "option" ? a.label : q.options[0];
         if (a.kind === "none") void this.progress(null, `Going with ${name}.`, "when_idle");
-        // Only the recipient: the same first name inside the message stays as it was said.
-        text = text.slice(0, shared.at) + name + text.slice(shared.at + shared.first.length);
-        local = this.shortcuts.matchUtterance(text, ctx);
+        // The answer goes to every command that is for that first name ("text Priya ..., then call
+        // Priya"), and only to who it is for: the same name inside a message stays as it was said.
+        for (let at: number | undefined = shared.at, n = 0; at !== undefined && n < 8; n++) {
+          text = text.slice(0, at) + name + text.slice(at + shared.first.length);
+          local = this.shortcuts.matchUtterance(text, ctx);
+          const next = local ? forWhom(local) : null;
+          at = next && next.first === shared.first ? next.at : undefined;
+        }
       }
       if (local) {
         this.stats.local += 1;
@@ -1789,7 +1797,7 @@ export class Brain {
     task.callId = id;
     const result = this.o.hub.waitFor(id, this.o.timing.callMs);
     this.send({ type: "call", to: "caller", id, number: c.number, goal: c.goal, context: `You are calling on behalf of the phone's owner. ${c.name} is someone they know.` });
-    this.o.log(`mind: calling ${c.name} (${c.number}): ${c.goal}`);
+    this.o.log(`mind: calling ${c.name}: ${c.goal}`);
     this.narrate(`I'm calling ${c.name} now.`);
     const r = await Promise.race([result, task.cancelSignal.then(() => CANCELLED)]);
     if (r === CANCELLED || task.cancelled) {

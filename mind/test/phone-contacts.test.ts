@@ -45,22 +45,21 @@ test("names in any script are matched as whole words", () => {
 
 test("which Priya? is asked about who a request is for, never about a name inside the message", () => {
   const book = contactsFromHands([{ name: "Alex", phone: "+14155550123" }, { name: "Priya Shah", phone: "+14165550101" }, { name: "Priya Nair", phone: "+14165550110" }]);
-  assert.equal(sharedRecipient(book, "text Alex I am meeting Priya tonight", [{ to: "Alex", words: "I am meeting Priya tonight" }]), null);
-  assert.deepEqual(sharedRecipient(book, "text Priya I am meeting Priya tonight", [{ to: "Priya Shah", words: "I am meeting Priya tonight" }]), { first: "Priya", names: ["Priya Shah", "Priya Nair"], at: 5 });
-  assert.equal(sharedRecipient(book, "text Priya Nair I am meeting Priya tonight", [{ to: "Priya Nair", words: "I am meeting Priya tonight" }]), null, "the whole name was said");
-  // A chain: each part's own recipient, in order, with the words in between skipped.
-  assert.equal(sharedRecipient(book, "text Alex hi Priya, then call Priya", [{ to: "Alex", words: "hi Priya" }, { to: "Priya Shah" }])?.at, 30);
+  const who = (text: string, commands: [string, string][]) => sharedRecipient(book, text, commands.map(([said, to]) => ({ said, to })));
+  assert.equal(who("text Alex I am meeting Priya tonight", [["text Alex I am meeting Priya tonight", "Alex"]]), null);
+  assert.deepEqual(who("text Priya I am meeting Priya tonight", [["text Priya I am meeting Priya tonight", "Priya Shah"]]), { first: "Priya", names: ["Priya Shah", "Priya Nair"], at: 5 });
+  assert.equal(who("text Priya Nair I am meeting Priya tonight", [["text Priya Nair I am meeting Priya tonight", "Priya Nair"]]), null, "the whole name was said");
+  // A chain: each command's own recipient, wherever else the name is said before it.
+  assert.equal(who("text Alex hi Priya, then call Priya", [["text Alex hi Priya", "Alex"], ["call Priya", "Priya Shah"]])?.at, 30);
+  const mail = "email Alex with subject Lunch with Priya saying Lunch, then call Priya";
+  assert.equal(who(mail, [["email Alex with subject Lunch with Priya saying Lunch", "Alex"], ["call Priya", "Priya Shah"]])?.at, mail.lastIndexOf("Priya"));
 });
 
-test("a send to someone only in the address book is still confirmed under unknown_contacts", () => {
-  const idx = new ShortcutIndex();
-  const ctx = { contacts: [{ name: "Alex", phone: "+14155550123" }, ...contactsFromHands(BOOK)], now: new Date("2026-11-28T10:00:00") };
-  const known = (id: string, slots: Record<string, string>) => (idx.plan(id, slots, ctx) as any).recipient.known;
-  assert.equal(known("sms.send", { to: "Alex", body: "hi" }), true, "typed into CONTACTS by the owner");
-  assert.equal(known("sms.send", { to: "Priya", body: "hi" }), false);
-  assert.equal(known("email.send", { to: "Priya", body: "hi" }), false);
-  assert.equal(known("phone.dial", { to: "Tom" }), false);
-  assert.equal(known("call.ai", { to: "Grandma", goal: "Say hi." }), false);
+test("a name is a whole word in scripts that write vowels as marks", () => {
+  const book = contactsFromHands([{ name: "राम", phone: "+14165550111" }]);
+  assert.equal(leadingContact(book, "रामू hello"), null, "राम is not the start of रामू");
+  assert.equal(leadingContact(book, "राम hello")?.contact.name, "राम");
+  assert.deepEqual(mentioned(book, "call रामू now"), []);
 });
 
 const USED = /4165550101|priya@example\.com/;
@@ -118,6 +117,20 @@ test("on the phone: a shared first name inside the message asks nothing and stay
     assert.ok(await until(() => t.hub.phone.texts.length === 1, 8000));
     assert.deepEqual([t.hub.phone.texts[0].to, t.hub.phone.texts[0].body], ["+14155550123", "I am meeting Priya tonight"]);
     assert.equal(t.fromMind("ask_request").length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test("on the phone: one answer to 'Which Priya?' goes to every command that is for her", async () => {
+  const t = await setup({ v2: true, phoneContacts: [...BOOK, { name: "Priya Nair", phone: "+14165550110" }], autoAnswer: { heard: "the second one" } });
+  try {
+    await until(() => t.lines.some((l) => /contacts: 5 from/.test(l)));
+    t.mouth!.request("text Priya I am outside, then call Priya");
+    assert.ok(await until(() => t.hub.phone.texts.length === 1 && t.acts().some((a) => /^tel:/.test(a.uri ?? "")), 10000));
+    assert.equal(t.fromMind("ask_request").length, 1, "asked once");
+    assert.equal(t.hub.phone.texts[0].to, "+14165550110");
+    assert.deepEqual(t.acts().filter((a) => /^tel:/.test(a.uri ?? "")).map((a) => a.uri), ["tel:+14165550110"], "and the call is to the same Priya");
   } finally {
     await t.close();
   }

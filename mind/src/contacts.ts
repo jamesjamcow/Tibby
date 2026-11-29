@@ -39,10 +39,10 @@ export function contactsFromHands(list: unknown): Contact[] {
   return out;
 }
 
-/** A letter or a digit in any script. (`\b` only knows ASCII, so it can't end a name like 李雷.) */
-const WORD_CHAR = "[\\p{L}\\p{N}]";
+/** A letter, a mark on one, or a digit, in any script. (`\b` only knows ASCII, so it can't end a name like 李雷.) */
+const WORD_CHAR = "[\\p{L}\\p{M}\\p{N}]";
 /** `name` as whole words, with a possessive allowed: group 1 is what comes before it. */
-const nameIn = (name: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(name)}(?:['’]s)?(?!${WORD_CHAR})`, "iu");
+const nameIn = (name: string) => new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])${escapeRe(name)}(?:['’]s)?(?!${WORD_CHAR})`, "iu");
 
 /**
  * The people in `book` that `text` names: their whole name is in it (any case), or one word of
@@ -54,14 +54,14 @@ export function mentioned(book: Contact[], text: string, max = 12): Contact[] {
   const names = new Set<string>();
   let sentenceStart = true;
   let last = 0;
-  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+  for (const m of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
     if (/[.!?\n]/.test(text.slice(last, m.index))) sentenceStart = true;
     const w = m[0];
     if (!sentenceStart && w[0] !== w[0].toLowerCase()) names.add(w.toLowerCase());
     sentenceStart = false;
     last = m.index + w.length;
   }
-  return book.filter((c) => nameIn(c.name).test(text) || c.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => names.has(w))).slice(0, max);
+  return book.filter((c) => nameIn(c.name).test(text) || c.name.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).some((w) => names.has(w))).slice(0, max);
 }
 
 /** Name -> phone, the v1 shape (only contacts with a number). */
@@ -104,26 +104,24 @@ export function sharedFirstName(book: Contact[], text: string): { first: string;
 
 /**
  * sharedFirstName for who the matched shortcuts are for, and nothing else in the request: a first
- * name inside a message's own words ("text Alex I'm meeting Priya") is not a recipient.
- * `recipients` are, in the order said, the name each shortcut settled on and the words it will
- * send (skipped over). `at` is where the shared first name sits in `text`.
+ * name inside a message's own words or its subject ("text Alex I'm meeting Priya") is not a
+ * recipient. `commands` are, in the order said, each matched command as it stands in `text` and
+ * the name its shortcut settled on; the recipient is the first place that command has the name.
+ * `at` is where the shared first name sits in `text`.
  */
-export function sharedRecipient(book: Contact[], text: string, recipients: { to: string; words?: string }[]): { first: string; names: string[]; at: number } | null {
+export function sharedRecipient(book: Contact[], text: string, commands: { said: string; to: string }[]): { first: string; names: string[]; at: number } | null {
   let from = 0;
-  for (const { to, words } of recipients) {
+  for (const { said, to } of commands) {
+    const start = Math.max(text.indexOf(said, from), from);
+    from = start + said.length;
     const first = to.trim().split(/\s+/)[0];
-    const m = first ? nameIn(first).exec(text.slice(from)) : null;
+    const m = first ? nameIn(first).exec(text.slice(start, from)) : null;
     if (!m) continue;
-    const at = from + m.index + m[1].length;
+    const at = start + m.index + m[1].length;
     // What was said of the name: the first name, or a contact's whole name when that is what follows.
     const whole = book.map((c) => c.name).sort((a, b) => b.length - a.length).find((n) => new RegExp(`^${escapeRe(n)}(?!${WORD_CHAR})`, "iu").test(text.slice(at)));
-    const said = whole ?? text.slice(at, at + first.length);
-    from = at + said.length;
-    const shared = sharedFirstName(book, said);
+    const shared = sharedFirstName(book, whole ?? text.slice(at, at + first.length));
     if (shared) return { ...shared, at };
-    const sent = (words ?? "").toLowerCase().replace(/\.$/, "");
-    const i = sent ? text.toLowerCase().indexOf(sent, from) : -1;
-    if (i >= 0) from = i + sent.length;
   }
   return null;
 }
