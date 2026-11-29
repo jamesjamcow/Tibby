@@ -133,7 +133,9 @@ test("'tomorrow' before dawn is the coming morning; after dawn a time still to c
 test("directions on the phone: Maps still loading is waited for, then done with no model call", async () => {
   const t = await setup({ v2: true });
   try {
+    // Hands waits for content after an open, but gives up first when Maps is this slow.
     t.hub.phone.mapsLoadMs = 1200;
+    t.hub.phone.openReadyMaxMs = 300;
     t.mouth!.request("get me directions to UW Place");
     assert.ok(await until(() => ended(t).length > 0, 8000), "ended");
     assert.equal(ended(t)[0].status, "done");
@@ -183,6 +185,39 @@ test("nearest Tim Hortons on the phone: not done on the results list, done once 
   }
 });
 
+test("'tomorrow' after dawn on the phone: the alarm's date is moved in Clock's editor, then saved", async () => {
+  const now = () => new Date(2026, 10, 28, 6, 0);
+  const t = await setup({ v2: true, now });
+  try {
+    const n = (user: string, label: RegExp) => Number(new RegExp(`\\[(\\d+)\\] "${label.source}"`).exec(user.split("Current screen")[1] ?? user)?.[1] ?? -1);
+    const tap = (k: number) => ({ do: "tap", n: k, expect: { app: "", text_present: "", text_absent: "", field_label: "", field_value: "" } });
+    const act = (...actions: any[]) => ({ status: "act", say: "", note: "", question: "", options: [], actions });
+    t.ai.override("exec", (user) => {
+      if (!/change its date/.test(user)) return null;
+      const screen = user.split("Current screen")[1] ?? user;
+      if (/"Sun, Nov 29" \(TextView\)\s+\[\d+\] "AM"/.test(screen)) return { ...act(), status: "done" };
+      if (/"Done"/.test(screen)) return act(tap(n(user, /Sun, Nov 29/)), tap(n(user, /Done/)));
+      if (/Tomorrow-Sun, Nov 29/.test(screen)) return act(tap(n(user, /Save/)));
+      if (/"Save"/.test(screen)) return act(tap(n(user, /Set date/)));
+      return act(tap(n(user, /7:30/)));
+    });
+    t.ai.override("check", (user) => {
+      if (!/saved for Sunday, November 29/.test(user)) return null;
+      const screen = user.split("Current screen")[1] ?? "";
+      const saved = /"Sun, Nov 29"/.test(screen) && !/"Save"/.test(screen);
+      return { done: saved, why: saved ? "the alarm list shows it for Sunday" : "not saved for Sunday yet" };
+    });
+    t.mouth!.request("set an alarm for 7:30 tomorrow");
+    assert.ok(await until(() => ended(t).length > 0, 10_000), "ended");
+    assert.equal(ended(t)[0].status, "done", ended(t)[0].text);
+    const a = t.hub.phone.alarms.at(-1)!;
+    assert.equal(a.date.toDateString(), new Date(2026, 10, 29).toDateString(), "rings Sunday, not this morning");
+    assert.equal(ended(t)[0].text, "Alarm set for 7:30 tomorrow morning.");
+  } finally {
+    await t.close();
+  }
+});
+
 test("the router hears what the phone shows now, not an app from an old screen read", async () => {
   const t = await setup({ v2: true });
   const seen: string[] = [];
@@ -215,7 +250,8 @@ test("a routed alarm keeps its own done line (the day it really rings), not the 
     assert.ok(await until(() => ended(t).length > 0, 5000), "ended");
     assert.equal(ended(t)[0].status, "done");
     assert.match(ended(t)[0].text, /^Alarm set for 7:30 (tonight|tomorrow): Stretch\.$/);
-    assert.deepEqual(t.hub.phone.alarms.at(-1), { h: 19, m: 30, label: "Stretch" });
+    const a = t.hub.phone.alarms.at(-1)!;
+    assert.deepEqual({ h: a.h, m: a.m, label: a.label }, { h: 19, m: 30, label: "Stretch" });
   } finally {
     await t.close();
   }

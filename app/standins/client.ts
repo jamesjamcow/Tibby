@@ -26,7 +26,15 @@ export function connect(
   const open = () => {
     if (stopped) return;
     const url = `${hubUrl}/${role}?token=${encodeURIComponent(token)}`;
-    const sock = new WebSocket(url);
+    let sock: WebSocket;
+    try {
+      sock = new WebSocket(url);
+    } catch (e) {
+      // A bad URL or no socket support right now: try again later, like a close.
+      log(`hub connect failed: ${String(e)}`);
+      timer = setTimeout(open, backoff[Math.min(attempt++, backoff.length - 1)]);
+      return;
+    }
     ws = sock;
     sock.onopen = () => sock.send(JSON.stringify({ type: 'hello', role, v: 1 }));
     sock.onmessage = (ev) => {

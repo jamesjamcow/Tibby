@@ -42,6 +42,8 @@ data class Act(
   val fresh: Boolean = false,
   /** `type` only: "append" adds the text after what the field holds; null or "replace" replaces it. */
   val mode: String? = null,
+  /** `type` only: replace only while the field holds exactly this (trimmed), else "protected". */
+  val ifHolds: String? = null,
 )
 
 /** Text-field edits that must not lose what the user wrote. */
@@ -56,6 +58,14 @@ object TextEdit {
     if (add.isEmpty() || existing.last().isWhitespace()) return existing + add
     return existing + (if (multiLine) "\n" else " ") + add
   }
+
+  /**
+   * A `type` with no mode must not replace [held]: the field holds text, and it isn't a password
+   * or a search box ([hintAndId] is the field's hint and resource id), whose old query is fair to
+   * replace.
+   */
+  fun protects(held: String, password: Boolean, hintAndId: String): Boolean =
+    held.isNotBlank() && !password && !Regex("search", RegexOption.IGNORE_CASE).containsMatchIn(hintAndId)
 }
 
 /** One entry of `screen_result.nodes`. `bounds` is [left, top, right, bottom]. */
@@ -88,6 +98,8 @@ data class ScreenNode(
   val viewId: String = "",
   /** Not sent: the package of the window this node is in. */
   val pkg: String = "",
+  /** Extra: for a row that took its children's labels, where those labels are (inside [bounds]). */
+  val textBounds: IntArray? = null,
 ) {
   val centerX: Int get() = (bounds[0] + bounds[2]) / 2
   val centerY: Int get() = (bounds[1] + bounds[3]) / 2
@@ -114,6 +126,7 @@ data class ScreenNode(
     if (id.isNotEmpty()) put("id", id)
     if (key.isNotEmpty()) put("key", key)
     if (scrollDirs.isNotEmpty()) put("scrollDirs", JSONArray().apply { scrollDirs.forEach { put(it) } })
+    textBounds?.let { tb -> put("textBounds", JSONArray().apply { tb.forEach { put(it) } }) }
   }
 
   override fun equals(other: Any?): Boolean =
@@ -121,7 +134,7 @@ data class ScreenNode(
       bounds.contentEquals(other.bounds) && tap == other.tap && edit == other.edit && scroll == other.scroll &&
       hint == other.hint && checked == other.checked && disabled == other.disabled && focused == other.focused &&
       selected == other.selected && password == other.password && id == other.id && key == other.key &&
-      scrollDirs == other.scrollDirs
+      scrollDirs == other.scrollDirs && textBounds.contentEquals(other.textBounds)
 
   override fun hashCode(): Int = n * 31 + text.hashCode()
 }
@@ -239,6 +252,7 @@ object Protocol {
       fast = o.optBoolean("fast", false),
       fresh = o.optBoolean("fresh", false),
       mode = str(o, "mode"),
+      ifHolds = if (o.has("if_holds") && !o.isNull("if_holds")) o.optString("if_holds") else null,
     )
     when (what) {
       "tap", "long_press", "point" -> if (on == null) throw BadRequest("$what needs on")
@@ -300,6 +314,14 @@ object Protocol {
   /**
    * `detail` is the v1 field name; `why` carries the same text (the name newer Minds read).
    */
+  /** The reply to `apps`: every app the user can open, as {pkg, label}. */
+  fun appsResult(re: String?, apps: List<Pair<String, String>>): JSONObject =
+    JSONObject().apply {
+      put("type", "apps_result")
+      if (re != null) put("re", re)
+      put("apps", JSONArray().apply { apps.forEach { (pkg, label) -> put(JSONObject().put("pkg", pkg).put("label", label)) } })
+    }
+
   fun actResult(re: String?, ok: Boolean, error: String? = null, detail: String? = null): JSONObject =
     JSONObject().apply {
       put("type", "act_result")

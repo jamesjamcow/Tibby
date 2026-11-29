@@ -83,6 +83,7 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
     storage: config.storage,
     teachMode: teachMode(env.MIND_TEACH_MODE, log),
     apps: env.MIND_APPS,
+    ...(config.now ? { now: config.now } : {}),
   });
   hub.start();
   log(

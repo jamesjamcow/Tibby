@@ -2,6 +2,8 @@
 
 Nobody edits this file unless the team agrees a change.
 
+The additions every part now speaks (protocol v2: tools in the Mouth, questions, teaching, `open`, installed apps and more) are in `mind/PROTOCOL-V2.md` until they are folded in here.
+
 Everything runs on the phone. There is no server on a laptop. The parts are three packages that end up inside one Expo app, and they talk to each other through a small WebSocket hub on the phone itself.
 
 ```

@@ -28,7 +28,7 @@ type Item =
   /** v2 `progress` / `confirm_request` / `ask_request` lines: spoken in order, no say_started/say_done.
    *  `mic` reopens the microphone once the line has been spoken, for the user's answer.
    *  `queuedAt` (progress lines only) makes the line go stale after lineStaleMs. */
-  | { kind: "line"; text: string; mic?: boolean; queuedAt?: number };
+  | { kind: "line"; text: string; mic?: boolean; queuedAt?: number; ask?: string };
 
 /** Bobby's tools (protocol v2), announced in `voice_caps`. */
 export const V2_TOOLS = ["request", "amend", "cancel", "confirm", "status", "teach", "answer"];
@@ -60,6 +60,8 @@ export class Mouth {
   private pendingConfirm: { id: string; summary: string; task: string } | null = null;
   /** A question from the Mind waiting for the user. `heard` is the raw transcript since it was asked. */
   private pendingAsk: { id: string; task: string; heard: string; options?: string[] } | null = null;
+  /** The last question the Mind closed, and whether the user had spoken to it by then. */
+  private closedAsk: { id: string; spoken: boolean } | null = null;
   private statusCalls = new Map<string, { callId: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
   private lastBargeAt = 0;
@@ -146,6 +148,9 @@ export class Mouth {
     if (this.state === "asleep") {
       // Asleep: say nothing. A say is answered straight away; whisper/correct/hush/sleep ignored.
       if (msg.type === "say" && typeof msg.id === "string") this.d.send({ type: "say_done", re: msg.id, spoken: false });
+      // Nobody can hear a question: answer it with nothing now, so the Mind goes on with its own
+      // guess at once instead of waiting out its 30 s.
+      if (msg.type === "ask_request" && typeof msg.id === "string") this.d.send({ type: "ask_reply", re: msg.id, option: 0, text: "", heard: "" });
       return;
     }
     this.armBackstop();
@@ -205,6 +210,10 @@ export class Mouth {
         this.pump();
         return;
       }
+      case "ask_closed":
+        // The Mind stopped waiting (no answer in time, or the task was cancelled).
+        if (this.pendingAsk && this.pendingAsk.id === msg.re) this.closeAsk();
+        return;
       case "ask_request": {
         if (typeof msg.id !== "string") return;
         const question = String(msg.question ?? "");
@@ -216,7 +225,7 @@ export class Mouth {
           `QUESTION id=${msg.id}: ${question}${numbered ? ` Options: ${numbered}.` : ""} When the user replies, call answer with id "${msg.id}", the number of the option they chose (0 if they said something else) and what they said.`,
         );
         // The Mind sends the line to read, options included; the bare question is the fallback.
-        this.queue.unshift({ kind: "line", text: typeof msg.say === "string" && msg.say ? msg.say : question, mic: true });
+        this.queue.unshift({ kind: "line", text: typeof msg.say === "string" && msg.say ? msg.say : question, mic: true, ask: msg.id });
         this.openMic(); // the user may answer before the options are all read out
         this.pump();
         return;
@@ -229,8 +238,9 @@ export class Mouth {
         // A confirmation ends with its task.
         const ended = ["cancelled", "done", "failed"].includes(st);
         if (ended && this.pendingConfirm && (!this.pendingConfirm.task || this.pendingConfirm.task === id)) this.pendingConfirm = null;
-        // So does a question that task asked. One asked before any task has no task id and stays.
-        if (ended && this.pendingAsk && this.pendingAsk.task === id) this.pendingAsk = null;
+        // A question is over once its task is anything but waiting for the answer: the Mind gave
+        // up on it and took its own guess. One asked before any task ends with `ask_closed`.
+        if (this.pendingAsk?.task && this.pendingAsk.task === id && st !== "waiting_answer") this.closeAsk();
         return;
       }
       case "status_result": {
@@ -283,11 +293,18 @@ export class Mouth {
       case "answer": {
         const ask = this.pendingAsk;
         const id = typeof args.id === "string" && args.id ? args.id : ask?.id;
-        if (!id) return reply({ error: "no question is waiting for an answer" }, false);
+        // A question the Mind has closed takes no answer: the words are a new request, so the
+        // voice model gets a turn to send it even if it already spoke.
+        // The Mind closed it after the user spoke: it already took that speech as the answer.
+        if (id && id !== ask?.id && this.closedAsk?.id === id && this.closedAsk.spoken) {
+          this.closedAsk = null; // once: the next call with this id is a new turn
+          return reply({ recorded: true, note: "Bobby already has this answer. Say nothing about what happens next until an UPDATE." }, false);
+        }
+        if (!id || id !== ask?.id) return reply({ error: "no question is waiting for an answer; send what the user said with request" }, true, false);
         const option = Number.isInteger(args.option) ? Number(args.option) : 0;
         // The Mind reads the raw transcript first; the voice model's pick only stands in for it.
-        this.d.send({ type: "ask_reply", re: id, option, text, heard: ask?.id === id ? ask.heard : "" });
-        if (ask?.id === id) this.pendingAsk = null;
+        this.d.send({ type: "ask_reply", re: id, option, text, heard: ask?.heard ?? "" });
+        this.closeAsk(false);
         return reply({ recorded: true, note: "Say nothing about what happens next until an UPDATE." }, false);
       }
       case "status": {
@@ -361,6 +378,18 @@ export class Mouth {
   /** Sessions with respond() never answer on their own; the Mouth starts every response. */
   private get gated(): boolean {
     return typeof this.session?.respond === "function";
+  }
+
+  /**
+   * Drops the open question, and its line if it is still waiting to be read out. [byMind]: the
+   * Mind closed it (remembered, so a late `answer` to it is told apart from new speech).
+   */
+  private closeAsk(byMind = true): void {
+    const ask = this.pendingAsk;
+    if (!ask) return;
+    this.pendingAsk = null;
+    if (byMind) this.closedAsk = { id: ask.id, spoken: !!ask.heard };
+    this.queue = this.queue.filter((q) => !(q.kind === "line" && q.ask === ask.id));
   }
 
   private toolReply(callId: string, output: string, respond: boolean, skipIfSpoke: boolean): void {
@@ -442,6 +471,8 @@ export class Mouth {
     this.current = null;
     if (this.sayTimer) clearTimeout(this.sayTimer);
     this.sayTimer = null;
+    // A question that closed meanwhile isn't asked again.
+    if (c.kind === "line" && c.ask && this.pendingAsk?.id !== c.ask) return;
     const { started: _s, dispatchedAt: _d, ...item } = c;
     this.queue.unshift(item as Item);
     this.armStale();
@@ -508,6 +539,8 @@ export class Mouth {
     }
     this.lastHeard = t;
     if (this.pendingAsk) this.pendingAsk.heard = `${this.pendingAsk.heard} ${t}`.trim();
+    // New words after a question closed are a new turn, never its late answer.
+    this.closedAsk = null;
     // A typed test turn may be echoed back as a transcript: it was already sent as heard.
     const i = this.typedTurns.findIndex((x) => x.text === t && this.now() - x.at < 10_000);
     if (i >= 0) {
@@ -539,6 +572,8 @@ export class Mouth {
       this.current = null;
       if (this.sayTimer) clearTimeout(this.sayTimer);
       this.sayTimer = null;
+      // A question that closed meanwhile isn't asked again.
+      if (c.kind === "line" && c.ask && this.pendingAsk?.id !== c.ask) return;
       const { started: _s, dispatchedAt: _d, ...item } = c;
       this.queue.unshift(item as Item);
       // Re-sent when the answer ends (mode -> listening), or after a while if no answer comes.

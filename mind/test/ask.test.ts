@@ -157,6 +157,10 @@ test("nobody answers: the first option stands, and the confirmation still guards
     assert.match(t.mouth!.pendingConfirm.summary, /Sam Lee/);
     assert.ok(t.fromMind("progress").some((m) => /Going with Sam Lee/.test(m.text)));
     assert.equal(t.hub.phone.texts.length, 0, "not sent without a yes");
+    // The question came before any task, so only ask_closed tells the Mouth it is over.
+    const asked = t.fromMind("ask_request")[0];
+    assert.deepEqual(t.fromMind("ask_closed").map((m) => m.re), [asked.id]);
+    assert.equal(t.mouth!.pendingAsk, null);
   } finally {
     await t.close();
   }

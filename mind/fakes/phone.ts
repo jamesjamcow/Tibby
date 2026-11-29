@@ -26,6 +26,8 @@ type PNode = {
   scroll?: boolean;
   checked?: boolean;
   focused?: boolean;
+  /** Which way the content can move, as Hands reports it. */
+  scrollDirs?: string[];
 };
 
 type AppDef = { label: string; pkg: string };
@@ -99,6 +101,8 @@ type Screen =
   | { kind: "dialer" }
   | { kind: "in_call" }
   | { kind: "clock" }
+  | { kind: "alarm_edit"; i: number; date: Date }
+  | { kind: "alarm_date"; i: number; date: Date }
   | { kind: "timer" }
   | { kind: "cal_edit" }
   | { kind: "cal_view" }
@@ -127,7 +131,7 @@ export type PhoneOptions = {
   legacy?: boolean;
   /** Apps (keys of APPS, e.g. "weather") this phone doesn't have. */
   without?: string[];
-  /** Hands that can't list its apps, like the real one today: `apps` gets no answer. */
+  /** Hands that can't list its apps, like an older one: `apps` gets no answer. */
   noAppList?: boolean;
   /**
    * Apps that are installed but have no icon in the app drawer, like Samsung Weather: `launch`
@@ -177,13 +181,20 @@ export class Phone {
   texts: { to: string; body: string; at: number }[] = [];
   dialNumber = "";
   calls: { number: string; at: number }[] = [];
-  alarms: { h: number; m: number; label: string }[] = [];
+  /** `date` is the day it rings next ("Set date" in the editor changes it). */
+  alarms: { h: number; m: number; label: string; date: Date }[] = [];
+  /** The phone's clock; tests pin it to the Mind's. */
+  today: () => Date = () => new Date();
   timerSec = 0;
   calDraft = { title: "", begin: 0 };
   events: { title: string; begin: number }[] = [];
   navPlace = "";
   /** Maps after an open shows only a splash (2 nodes) for this long, like the S21 does. */
   mapsLoadMs = 0;
+  /** Like Hands, an `open` waits at most this long for the app to show its content. */
+  openReadyMaxMs = 3500;
+  /** A screenshot fails with this `image_error` ("secure", "rate_limited") instead of coming back. */
+  imageError = "";
   private mapsReadyAt = 0;
   /** Search results: name, distance, sponsored. */
   mapsRows: { name: string; km: number; ad?: boolean }[] = [];
@@ -276,6 +287,8 @@ export class Phone {
       case "in_call":
         return APPS.phone.pkg;
       case "clock":
+      case "alarm_edit":
+      case "alarm_date":
       case "timer":
         return APPS.clock.pkg;
       case "cal_edit":
@@ -349,7 +362,7 @@ export class Phone {
           if (a === "folder:google") out.push({ key: "folder:google", text: "Google", desc: "Folder: Google, 5 apps", cls: "FolderIcon", bounds: b, tap: true });
           else out.push({ key: `open:${a}`, text: APPS[a].label, desc: APPS[a].label, cls: "TextView", bounds: b, tap: true });
         });
-        out.push({ key: "pager", desc: `Page ${s.page + 1} of ${PAGES.length}`, cls: "PageIndicator", bounds: [440, 1880, 640, 1920], scroll: true });
+        out.push({ key: "pager", desc: `Page ${s.page + 1} of ${PAGES.length}`, cls: "PageIndicator", bounds: [440, 1880, 640, 1920], scroll: true, scrollDirs: ["left", "right"] });
         DOCK.forEach((a, i) => {
           const x = 120 + i * 300;
           out.push({ key: `open:${a}`, text: APPS[a].label, desc: APPS[a].label, cls: "TextView", bounds: [x, 2050, x + 200, 2250], tap: true });
@@ -381,7 +394,7 @@ export class Phone {
           { key: "row_google", desc: "Google, Security alert, A new sign-in on Android, 9:15 AM", cls: "LinearLayout", bounds: [0, 540, 1080, 740], tap: true },
           { key: "row_linkedin", desc: "LinkedIn, You appeared in 5 searches this week, Yesterday", cls: "LinearLayout", bounds: [0, 740, 1080, 940], tap: true },
           { key: "compose", id: `${GM}compose_button`, text: "Compose", cls: "Button", bounds: [700, 2100, 1040, 2240], tap: true },
-          { key: "list", cls: "RecyclerView", bounds: [0, 340, 1080, 2000], scroll: true },
+          { key: "list", cls: "RecyclerView", bounds: [0, 340, 1080, 2000], scroll: true, scrollDirs: ["down"] },
         );
         snack();
         break;
@@ -471,12 +484,37 @@ export class Phone {
         this.alarms.forEach((a, i) => {
           const h12 = a.h % 12 === 0 ? 12 : a.h % 12;
           out.push(
-            { key: `clk.alarm${i}`, text: `${h12}:${String(a.m).padStart(2, "0")}`, cls: "TextView", bounds: [40, 300 + i * 200, 500, 400 + i * 200] },
+            { key: `clk.alarm${i}`, text: `${h12}:${String(a.m).padStart(2, "0")}`, cls: "TextView", bounds: [40, 300 + i * 200, 500, 400 + i * 200], tap: true },
+            { key: `clk.date${i}`, text: this.dayWords(a.date), cls: "TextView", bounds: [520, 400 + i * 200, 880, 460 + i * 200] },
             { key: `clk.ampm${i}`, text: a.h < 12 ? "AM" : "PM", cls: "TextView", bounds: [520, 300 + i * 200, 640, 400 + i * 200] },
             { key: `clk.switch${i}`, desc: a.label || "Alarm", cls: "Switch", bounds: [900, 300 + i * 200, 1040, 400 + i * 200], tap: true, checked: true },
           );
         });
         break;
+      case "alarm_edit": {
+        statusBar();
+        const a = this.alarms[s.i];
+        const h12 = a.h % 12 === 0 ? 12 : a.h % 12;
+        out.push(
+          { key: "ae.cancel", text: "Cancel", cls: "Button", bounds: [40, 2200, 520, 2300], tap: true },
+          { key: "ae.save", text: "Save", cls: "Button", bounds: [560, 2200, 1040, 2300], tap: true },
+          { key: "ae.time", text: `${h12}:${String(a.m).padStart(2, "0")} ${a.h < 12 ? "AM" : "PM"}`, cls: "TextView", bounds: [200, 300, 880, 500] },
+          { key: "ae.day", text: this.dayWords(s.date, true), cls: "TextView", bounds: [40, 700, 800, 780] },
+          { key: "ae.setdate", desc: "Set date", cls: "ImageButton", bounds: [880, 700, 1000, 780], tap: true },
+        );
+        break;
+      }
+      case "alarm_date": {
+        statusBar();
+        out.push({ key: "ad.title", text: "Set date", cls: "TextView", bounds: [40, 300, 1040, 380] });
+        for (let k = 0; k < 7; k++) {
+          const d = this.dayAfter(k);
+          const picked = d.toDateString() === s.date.toDateString();
+          out.push({ key: `ad.day${k}`, text: d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), cls: "TextView", bounds: [40, 420 + k * 120, 1040, 520 + k * 120], tap: true, checked: picked });
+        }
+        out.push({ key: "ad.done", text: "Done", cls: "Button", bounds: [560, 2200, 1040, 2300], tap: true });
+        break;
+      }
       case "timer":
         statusBar();
         out.push(
@@ -609,7 +647,7 @@ export class Phone {
           const b: Bounds = this.drift.moved ? [60, 2060, 400, 2200] : [700, 2100, 1040, 2240];
           out.push({ key: this.drift.renamed ? "pj.fab2" : "pj.fab", id: `${PJ}fab_new`, text: this.drift.renamed ? "Add project" : "New project", cls: "Button", bounds: b, tap: true });
         }
-        out.push({ key: "pj.list", id: `${PJ}list`, cls: "RecyclerView", bounds: [0, 280, 1080, 2000], scroll: true });
+        out.push({ key: "pj.list", id: `${PJ}list`, cls: "RecyclerView", bounds: [0, 280, 1080, 2000], scroll: true, scrollDirs: this.projScrolled ? ["up"] : ["down"] });
         snack();
         break;
       }
@@ -684,12 +722,13 @@ export class Phone {
     }
     if (opts.image) {
       this.reads.images += 1;
-      out.image = Buffer.from(`FAKEJPEG ${this.where()}`).toString("base64");
+      if (this.imageError) out.image_error = this.imageError;
+      else out.image = Buffer.from(`FAKEJPEG ${this.where()}`).toString("base64");
     }
     return out;
   }
 
-  /** `apps`: every app with an icon, as the Hands the Mind hopes for would send it. Null = no answer. */
+  /** `apps`: every app with an icon, as Hands sends it. Null = no answer. */
   apps(): { pkg: string; label: string }[] | null {
     if (this.legacy || this.noAppList) return null;
     return Object.keys(APPS).filter((a) => !this.missing.has(a) && !this.noIcon.has(a)).map((a) => ({ pkg: APPS[a].pkg, label: APPS[a].label }));
@@ -830,6 +869,21 @@ export class Phone {
     if (next.kind === "proj_list" || next.kind === "proj_detail") this.projLeft = next;
   }
 
+  /** The day [k] days from the phone's today, at midnight. */
+  private dayAfter(k: number): Date {
+    const d = this.today();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + k);
+  }
+
+  /** "Today", or like Samsung's Clock: "Tomorrow-Sun, Nov 29" (editor) / "Sun, Nov 29" (list). */
+  private dayWords(date: Date, editor = false): string {
+    const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const short = day.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    if (day.getTime() === this.dayAfter(0).getTime()) return editor ? `Today-${short}` : "Today";
+    if (day.getTime() === this.dayAfter(1).getTime()) return editor ? `Tomorrow-${short}` : short;
+    return short;
+  }
+
   private openApp(id: string) {
     if (id === "gmail") return this.go({ kind: "gmail_inbox" });
     if (id === "tickets") return this.go({ kind: "tickets" });
@@ -874,6 +928,30 @@ export class Phone {
       return;
     }
     if (k.startsWith("pj.row:")) return this.go({ kind: "proj_detail", name: k.slice(7) });
+    if (k.startsWith("clk.alarm")) {
+      const i = Number(k.slice(9));
+      return this.go({ kind: "alarm_edit", i, date: this.alarms[i].date });
+    }
+    const sc = this.screen;
+    if (sc.kind === "alarm_edit") {
+      if (k === "ae.setdate") return this.go({ kind: "alarm_date", i: sc.i, date: sc.date });
+      if (k === "ae.save") {
+        this.alarms[sc.i].date = sc.date;
+        this.log(`phone: ALARM ${sc.i} SAVED for ${sc.date.toDateString()}`);
+        return this.go({ kind: "clock" });
+      }
+      if (k === "ae.cancel") return this.go({ kind: "clock" });
+    }
+    if (sc.kind === "alarm_date") {
+      if (k.startsWith("ad.day")) {
+        this.screen = { ...sc, date: this.dayAfter(Number(k.slice(6))) };
+        return;
+      }
+      if (k === "ad.done") {
+        this.screen = { kind: "alarm_edit", i: sc.i, date: sc.date };
+        return;
+      }
+    }
     if (k.startsWith("mq.row")) return this.go({ kind: "maps_place", row: Number(k.slice(6)) });
     if (k.startsWith("notif:")) {
       const app = k.slice(6);
@@ -1123,7 +1201,12 @@ export class Phone {
       const h = Number(ex["android.intent.extra.alarm.HOUR"]);
       const mm = Number(ex["android.intent.extra.alarm.MINUTES"] ?? 0);
       if (!Number.isFinite(h)) return { ok: false, error: "bad_request", why: "no HOUR" };
-      this.alarms.push({ h, m: mm, label: String(ex["android.intent.extra.alarm.MESSAGE"] ?? "") });
+      // The Clock's own rule: the next time it reads h:mm, today or tomorrow.
+      const now = this.today();
+      const ring = new Date(now);
+      ring.setHours(h, mm, 0, 0);
+      if (ring.getTime() <= now.getTime()) ring.setDate(ring.getDate() + 1);
+      this.alarms.push({ h, m: mm, label: String(ex["android.intent.extra.alarm.MESSAGE"] ?? ""), date: ring });
       this.log(`phone: ALARM SET ${h}:${String(mm).padStart(2, "0")}`);
       this.go({ kind: "clock" });
       return { ok: true };
@@ -1203,10 +1286,12 @@ export class Phone {
         }
         if (!key) return { ok: false, error: "not_editable" };
         await sleep(Math.min(1500, 20 * m.text.length) * d);
-        // `mode:"append"` adds after what the field holds (a newline between), like Hands.
+        // `mode:"append"` adds after what the field holds, like Hands: a newline between in a
+        // multi-line field (a body), a space in a one-line one (a title, a name).
         const held: Record<string, string> = { body_field: this.replyText, "gm.to": this.compose.to, "gm.subject": this.compose.subject, "gm.body": this.compose.body, "sms.field": this.sms.body, "cal.title": this.calDraft.title, "pj.name": this.projName };
         const prev = held[key] ?? "";
-        const text = m.mode === "append" && prev ? `${prev}${/\s$/.test(prev) ? "" : "\n"}${m.text}` : m.text;
+        const multiLine = key === "body_field" || key === "gm.body" || key === "sms.field";
+        const text = m.mode === "append" && prev ? `${prev}${/\s$/.test(prev) ? "" : multiLine ? "\n" : " "}${m.text}` : m.text;
         if (key === "body_field") this.replyText = text;
         else if (key === "gm.to") this.compose.to = text;
         else if (key === "gm.subject") this.compose.subject = text;
@@ -1277,6 +1362,11 @@ export class Phone {
       case "open": {
         const r = this.openIntent(m);
         await sleep(250 * d);
+        // Hands holds its reply until the app shows content, for at most openReadyMaxMs.
+        if (r.ok && !this.legacy) {
+          const until = Math.min(this.mapsReadyAt, Date.now() + this.openReadyMaxMs);
+          while (Date.now() < until) await sleep(50);
+        }
         if (r.ok) this.log(`phone: opened ${m.uri ?? m.action}; now on ${this.where()}`);
         return r;
       }

@@ -69,11 +69,15 @@ class NodeFilterTest {
     assertEquals("Search mail", out[0].hint)
   }
 
-  @Test fun hintEqualToTextDropped() {
+  @Test fun hintEqualToTextDroppedExceptOnAnEditor() {
+    // A label that repeats itself as a hint says nothing more.
+    val label = flat(RawNode(text = "To", hint = "To", bounds = b(0, 0, 100, 100)))
+    assertEquals("", label[0].hint)
+    assertFalse(label[0].toJson().has("hint"))
+    // A field whose text is its hint is showing the placeholder: the Mind must see that.
     val out = flat(RawNode(text = "To", hint = "To", editable = true, bounds = b(0, 0, 100, 100)))
     assertEquals("To", out[0].text)
-    assertEquals("", out[0].hint)
-    assertFalse(out[0].toJson().has("hint"))
+    assertEquals("To", out[0].hint)
   }
 
   @Test fun whitespaceCollapsed() {

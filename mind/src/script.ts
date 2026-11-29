@@ -5,7 +5,7 @@
 
 import type { Check, DoneWhen, HandsAct, Msg, ScreenNode, ScriptStep, Want } from "./types";
 import type { ActResult, SubgoalResult } from "./exec";
-import { checkScreen } from "./screen";
+import { checkScreen, stableTarget } from "./screen";
 
 export type ScriptDeps = {
   act(a: HandsAct, o: { fast: boolean }): Promise<ActResult>;
@@ -132,6 +132,14 @@ function canScroll(screen: { [k: string]: any } | null, dir = "up"): boolean {
   return nodes.some((n) => n.scroll && (!Array.isArray(n.scrollDirs) || n.scrollDirs.length === 0 || n.scrollDirs.includes(REVEALS[dir] ?? dir)));
 }
 
+/** The node a swipe this way should go on: the biggest one that says it scrolls that way. */
+function scroller(screen: { [k: string]: any } | null, dir: string): { n: number } | null {
+  const nodes: any[] = Array.isArray(screen?.nodes) ? screen!.nodes : [];
+  const area = (b: any) => (Array.isArray(b) ? (b[2] - b[0]) * (b[3] - b[1]) : 0);
+  const named = nodes.filter((n) => n.scroll && Array.isArray(n.scrollDirs) && n.scrollDirs.includes(REVEALS[dir] ?? dir));
+  return named.sort((a, b) => area(b.bounds) - area(a.bounds))[0] ?? null;
+}
+
 /** Every label on a screen, lower-cased. */
 function screenWords(screen: { [k: string]: any } | null): string[] {
   const nodes: any[] = Array.isArray(screen?.nodes) ? screen!.nodes : [];
@@ -190,7 +198,10 @@ export async function runScript(
         seek: for (const dir of dirs) {
           const shown = new Set(screenWords(screen));
           for (let k = 0; k < most; k++) {
-            const r = await d.act({ do: "swipe", dir }, { fast: true });
+            // On the list that scrolls, not the middle of the screen (on Maps that pans the map).
+            const list = scroller(screen, dir);
+            const on = list ? stableTarget(screen!, list.n) : null;
+            const r = await d.act({ do: "swipe", dir, ...(on ? { on } : {}) }, { fast: true });
             if (!r.ok) break;
             screen = r.screen;
             node = locate(screen, want);

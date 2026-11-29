@@ -200,6 +200,42 @@ test("every path types through one guard; a declined draft loses one copy of Bob
   }
 });
 
+test("Hands refuses to type over text it found behind a tap; Bobby's own text is replaced on a second try", async () => {
+  const t = await setup({ v2: true });
+  try {
+    const p = t.hub.phone;
+    p.user.open("Projects");
+    p.user.tap("New project");
+    p.user.type("Thanks");
+    const sent: any[] = [];
+    const real = p.act.bind(p);
+    // The field only shows up once tapped, so the Mind's own guard can't see inside it. The fake
+    // Hands answers like the real one, with the screen read after the tap.
+    const protect = (held: string) => (p.act = async (m: any) => {
+      sent.push(m);
+      if (m.do === "type" && !m.mode) return { ok: false, error: "protected", why: "the field already holds", held };
+      return m.do === "type" ? { ok: true } : real(m);
+    });
+    protect("Thanks");
+    const r = await t.brain.act({ do: "type", text: "milk", on: { x: 540, y: 600 } }, { fast: true });
+    assert.equal(r.error, "protected", "not Bobby's text (no task wrote it): no retry");
+    assert.equal(sent.length, 1);
+    // Bobby's own text: retried as an explicit replace, into the field the tap focused.
+    sent.length = 0;
+    const own = await t.brain.act({ do: "type", text: "", on: { x: 540, y: 600 } }, { fast: true, own: true });
+    assert.equal(own.ok, true);
+    assert.deepEqual(sent.map((m) => [m.mode ?? null, m.on ?? null, m.if_holds ?? null]), [[null, { x: 540, y: 600 }, null], ["replace", null, "Thanks"]]);
+    // The focused field no longer holds what Hands saw: nothing is retried.
+    sent.length = 0;
+    protect("Thanks for lunch");
+    const moved = await t.brain.act({ do: "type", text: "", on: { x: 540, y: 600 } }, { fast: true, own: true });
+    assert.equal(moved.error, "protected");
+    assert.equal(sent.length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
 test("a declined text clears the draft Bobby wrote, and says so", async () => {
   const t = await setup({ v2: true, autoConfirm: { ok: false, heard: "no, don't send it" } });
   try {

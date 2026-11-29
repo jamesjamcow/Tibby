@@ -52,6 +52,8 @@ class HandsService : AccessibilityService() {
   private var fast = false
   /** The package in front after a launch/open (worker thread only). */
   private var frontAfter: String? = null
+  /** What a field held when a `type` was refused as "protected" (worker thread only). */
+  private var heldOut: String? = null
   /** True while Hands has hidden the keyboard with the soft-keyboard controller. */
   private var keyboardHiddenByUs = false
   /** Types the owner's PIN on a locked phone when it hears their phrase (see [LockedUnlock]). */
@@ -148,6 +150,11 @@ class HandsService : AccessibilityService() {
       "unlock_probe" -> worker.execute {
         reply(unlock?.probe(reId(o)) ?: JSONObject().put("type", "unlock_probe_result").put("error", "not ready"))
       }
+      "apps" -> side.execute {
+        reply(try { Protocol.appsResult(reId(o), InstalledApps.list(launchCandidates(), widgetApps())) } catch (e: Exception) {
+          JSONObject().put("type", "apps_result").apply { reId(o)?.let { put("re", it) } }.put("error", e.toString())
+        })
+      }
       "caps" -> side.execute {
         val (w, h) = screenSize()
         reply(try { Caps.collect(this, reId(o), w, h) } catch (e: Exception) {
@@ -235,7 +242,9 @@ class HandsService : AccessibilityService() {
     }
     val snap = snapshot()
     lastNodes = snap.nodes
-    return Protocol.screenReply(re, snap.app, snap.width, snap.height, snap.nodes, snap.hash, req)
+    val res = Protocol.screenReply(re, snap.app, snap.width, snap.height, snap.nodes, snap.hash, req)
+    if (snap.loading && !res.optBoolean("same")) res.put("loading", true)
+    return res
   }
 
   /**
@@ -317,6 +326,7 @@ class HandsService : AccessibilityService() {
     }
     fast = act.fast
     frontAfter = null
+    heldOut = null
     var locked = false
     val res = try {
       if (act.what != "wait") ensureAwake()
@@ -335,6 +345,7 @@ class HandsService : AccessibilityService() {
       cursor?.scheduleFade()
     }
     frontAfter?.let { res.put("app", it) }
+    heldOut?.let { res.put("held", it) }
     if (act.thenScreen) {
       val s = try {
         if (locked) { val (w, h) = screenSize(); Protocol.lockedScreen(null, w, h) }
@@ -470,8 +481,9 @@ class HandsService : AccessibilityService() {
 
   // --- screen reading ---
 
-  class Snapshot(val app: String, val width: Int, val height: Int, val nodes: List<ScreenNode>) {
-    val hash: String by lazy { ScreenHash.of(app, width, height, nodes) }
+  /** [loading]: a web view still had no content after the second read. */
+  class Snapshot(val app: String, val width: Int, val height: Int, val nodes: List<ScreenNode>, val loading: Boolean = false) {
+    val hash: String by lazy { ScreenHash.of(app, width, height, nodes, loading) }
   }
 
   private fun screenSize(): Pair<Int, Int> {
@@ -484,7 +496,8 @@ class HandsService : AccessibilityService() {
     // A web view that's still loading shows up with no content yet; give it a moment.
     if (first.second) {
       Thread.sleep(700)
-      return snapshotOnce().first
+      val (s, empty) = snapshotOnce()
+      return if (empty) Snapshot(s.app, s.width, s.height, s.nodes, loading = true) else s
     }
     return first.first
   }
@@ -685,7 +698,7 @@ class HandsService : AccessibilityService() {
         settle(mark)
         return null
       }
-      "type" -> return type(a.text!!, target, w, h, append = a.mode == "append")
+      "type" -> return type(a.text!!, target, w, h, mode = a.mode, ifHolds = a.ifHolds)
     }
     return "bad_request" to "unknown do"
   }
@@ -747,11 +760,16 @@ class HandsService : AccessibilityService() {
   }
 
   /**
-   * Types [text] into the target field. Replaces what it holds, unless [append]: then the text
-   * goes after it (a person adding to a note, not wiping it). Typing through the input method
-   * inserts at the caret, so it never wipes the field either.
+   * Types [text] into the target field. Replaces what it holds, unless [mode] is "append": then
+   * the text goes after it (a person adding to a note, not wiping it). Typing through the input
+   * method inserts at the caret, so it never wipes the field either.
+   *
+   * A target that only becomes a field once tapped is one the Mind couldn't look inside: when that
+   * field turns out to hold text and [mode] is unset, nothing is typed and the act fails with
+   * "protected" (the text goes back as `held`). "replace" says the Mind meant to replace it.
    */
-  private fun type(text: String, target: Resolved?, w: Int, h: Int, append: Boolean = false): Pair<String, String?>? {
+  private fun type(text: String, target: Resolved?, w: Int, h: Int, mode: String? = null, ifHolds: String? = null): Pair<String, String?>? {
+    val append = mode == "append"
     var node: AccessibilityNodeInfo? = null
     if (target != null) {
       var sn = target.node
@@ -768,12 +786,22 @@ class HandsService : AccessibilityService() {
         settler.await(mark)
         node = focusedInput()
         if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
-        if (node == null) return if (commitViaInputMethod(text)) { settler.await(); null }
+        if (node == null && ifHolds != null) return "protected" to "can't check the hidden field's text before replacing it"
+        if (node == null) return if (commitViaInputMethod(text, replace = mode == "replace")) { settler.await(); null }
+          else if (mode == "replace") "not_editable" to "can't select the hidden field's text to replace it"
           else "not_editable" to "the target isn't a text field"
+        if (mode == null) {
+          val held = heldText(node).trim()
+          if (TextEdit.protects(held, node.isPassword, "${node.hintText ?: ""} ${node.viewIdResourceName ?: ""}")) {
+            heldOut = held
+            return "protected" to "the field already holds \"${held.take(60)}\"; append to it or make a new one"
+          }
+        }
       }
     } else {
       node = focusedInput()
       if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
+      if (node == null && ifHolds != null) return "protected" to "can't check the hidden field's text before replacing it"
       if (node == null) {
         // Web views (e.g. Gmail's reply body) hide their editor from the tree, but the
         // focused editor still has an input connection.
@@ -782,7 +810,9 @@ class HandsService : AccessibilityService() {
           val r = Rect(); any.getBoundsInScreen(r)
           glide(r.exactCenterX(), r.exactCenterY(), w, h)
         }
-        return if (commitViaInputMethod(text) || (any != null && paste(any, text))) { settler.await(); null }
+        val replace = mode == "replace"
+        return if (commitViaInputMethod(text, replace) || (!replace && any != null && paste(any, text) == true)) { settler.await(); null }
+          else if (replace && any != null) "not_editable" to "can't select the hidden field's text to replace it"
           else "not_found" to "no text field has focus"
       }
       val r = Rect(); node.getBoundsInScreen(r)
@@ -790,6 +820,15 @@ class HandsService : AccessibilityService() {
     }
     val mark = settler.mark()
     node.refresh()
+    // `if_holds`: checked again right before every write, after the glide and any wait, so text
+    // the user changed meanwhile stays. A node that can't be re-read counts as changed.
+    val field: AccessibilityNodeInfo = node
+    fun stillHolds(): Boolean = ifHolds == null || (field.refresh() && heldText(field).trim() == ifHolds.trim())
+    val changed = "protected" to "the field no longer holds the text it was to replace"
+    if (!stillHolds()) {
+      heldOut = heldText(field).trim()
+      return changed
+    }
     if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     val held = if (append) heldText(node) else ""
     val full = if (append) TextEdit.append(held, text, node.isMultiLine) else text
@@ -804,11 +843,23 @@ class HandsService : AccessibilityService() {
       // Some fields only accept text once they've been clicked.
       node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       Thread.sleep(150)
+      if (!stillHolds()) return changed
       if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
         // These insert at the caret: for append, put it after what the field holds first.
         val add = if (append) full.substring(held.length) else text
         if (append && !caretAt(held.length)) return "not_editable" to "can't put the caret after the field's text"
-        if (commitViaInputMethod(add) || paste(node, add)) { settler.await(mark); return null }
+        // A replace that falls back to inserting at the caret must first select what is there,
+        // or the field ends up with its old text and the new.
+        if (!append && heldText(node).isNotEmpty() && !selectAll(node)) return "not_editable" to "can't select the field's text to replace it"
+        if (!stillHolds()) return changed
+        // The input connection belongs to the focused editor: it must still be this one.
+        if (ifHolds != null && !field.isFocused) return changed
+        if (commitViaInputMethod(add)) { settler.await(mark); return null }
+        when (paste(node, add) { stillHolds() }) {
+          true -> { settler.await(mark); return null }
+          null -> return changed
+          false -> {}
+        }
         return "not_editable" to "the field refused the text"
       }
     }
@@ -818,11 +869,28 @@ class HandsService : AccessibilityService() {
     return null
   }
 
-  /** Types through the service's own input-method connection (Android 13+). */
-  private fun commitViaInputMethod(text: String): Boolean {
+  /** Selects all of [node]'s text, so typing at the caret replaces it. */
+  private fun selectAll(node: AccessibilityNodeInfo): Boolean = node.performAction(
+    AccessibilityNodeInfo.ACTION_SET_SELECTION,
+    Bundle().apply {
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, node.text?.length ?: 0)
+    },
+  )
+
+  /**
+   * Types through the service's own input-method connection (Android 13+). It inserts at the
+   * caret; [replace] first selects all of the field's text, and fails when it can't be seen to.
+   */
+  private fun commitViaInputMethod(text: String, replace: Boolean = false): Boolean {
     if (android.os.Build.VERSION.SDK_INT < 33) return false
     return try {
       val ic = inputMethod?.currentInputConnection ?: return false
+      if (replace) {
+        ic.performContextMenuAction(android.R.id.selectAll)
+        val st = ic.getSurroundingText(100_000, 100_000, 0) ?: return false
+        if (st.offset != 0 || st.selectionStart != 0 || st.selectionEnd != st.text.length) return false
+      }
       ic.commitText(text, 1, null)
       true
     } catch (e: Exception) {
@@ -831,15 +899,18 @@ class HandsService : AccessibilityService() {
     }
   }
 
-  /** Last resort: put the text on the clipboard and paste it into [node]. */
-  private fun paste(node: AccessibilityNodeInfo, text: String): Boolean = try {
+  /**
+   * Last resort: put the text on the clipboard and paste it into [node]. [guard] is checked once
+   * the clipboard is set, right before pasting: false there returns null and pastes nothing.
+   */
+  private fun paste(node: AccessibilityNodeInfo, text: String, guard: () -> Boolean = { true }): Boolean? = try {
     val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
     val latch = CountDownLatch(1)
     android.os.Handler(mainLooper).post {
       try { cm.setPrimaryClip(android.content.ClipData.newPlainText("bobby", text)) } finally { latch.countDown() }
     }
     latch.await(1, TimeUnit.SECONDS)
-    node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    if (!guard()) null else node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
   } catch (e: Exception) { false }
 
   private fun key(name: String): Pair<String, String?>? {
@@ -872,9 +943,31 @@ class HandsService : AccessibilityService() {
     }
   }
 
+  /**
+   * Apps with a home-screen widget, by package and label: some (Samsung Weather) have no icon in
+   * the app drawer, so they are in no launcher query.
+   */
+  private fun widgetApps(): Map<String, String> {
+    val pm = packageManager
+    val out = LinkedHashMap<String, String>()
+    val providers = try { android.appwidget.AppWidgetManager.getInstance(this).installedProviders } catch (e: Exception) { emptyList() }
+    for (p in providers) {
+      val pkg = p.provider.packageName
+      if (pkg in out) continue
+      out[pkg] = try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { continue }
+    }
+    return out
+  }
+
   private fun launch(app: String, fresh: Boolean = false): Pair<String, String?>? {
     val pm = packageManager
     var intent = try { pm.getLaunchIntentForPackage(app.trim()) } catch (e: Exception) { null }
+    if (intent == null && Regex("^[A-Za-z][\\w]*(\\.[A-Za-z][\\w]*)+$").matches(app.trim())) {
+      // A package with no icon in the app drawer (widget-only apps): any exported MAIN activity.
+      val main = Intent(Intent.ACTION_MAIN).setPackage(app.trim())
+      val ai = try { pm.queryIntentActivities(main, 0).firstOrNull { it.activityInfo.exported }?.activityInfo } catch (e: Exception) { null }
+      if (ai != null) intent = Intent(Intent.ACTION_MAIN).setClassName(ai.packageName, ai.name)
+    }
     if (intent == null) {
       val hit = LaunchRanker.pick(app, launchCandidates())
       val ai = (hit?.ref as? android.content.pm.ResolveInfo)?.activityInfo
