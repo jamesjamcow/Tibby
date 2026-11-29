@@ -734,9 +734,14 @@ export class Phone {
     return Object.keys(APPS).filter((a) => !this.missing.has(a) && !this.noIcon.has(a)).map((a) => ({ pkg: APPS[a].pkg, label: APPS[a].label }));
   }
 
+  /** The pretend phone's address book; null = a Hands that can't read contacts (the feature isn't listed). */
+  addressBook: { name: string; phone?: string; email?: string }[] | null = null;
+  /** The owner hasn't allowed reading it yet: `contacts` is answered with this error. */
+  contactsError = "";
+
   caps(): any {
     if (this.legacy) return null;
-    return { sdk: 35, oem: "Fake", model: "Pretend 1", locale: "en-US", size: [W, H], density: 2.625, launcher: LAUNCHER_PKG, ime: "com.google.android.inputmethod.latin", secureLock: true, locked: this.locked, gestureNav: true, imeTyping: true, screenshot: true, features: ["open", "since", "compact", "then_screen", "fast", "target_id", "target_key", "locked", "caps", "observe", "launch_fresh"] };
+    return { sdk: 35, oem: "Fake", model: "Pretend 1", locale: "en-US", size: [W, H], density: 2.625, launcher: LAUNCHER_PKG, ime: "com.google.android.inputmethod.latin", secureLock: true, locked: this.locked, gestureNav: true, imeTyping: true, screenshot: true, features: ["open", "since", "compact", "then_screen", "fast", "target_id", "target_key", "locked", "caps", "observe", "launch_fresh", ...(this.addressBook ? ["contacts"] : [])] };
   }
 
   // ---------- observing the user (teaching by showing) ----------

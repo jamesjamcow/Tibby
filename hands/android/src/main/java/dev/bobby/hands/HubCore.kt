@@ -200,7 +200,7 @@ class HubCore(
       put("from", from)
       put("to", to)
       put("at", clock())
-      put("msg", msg)
+      put("msg", Protocol.forWatch(msg))
     }.toString()
     for (w in watches.toList()) send(w, wire)
   }

@@ -322,6 +322,32 @@ object Protocol {
       put("apps", JSONArray().apply { apps.forEach { (pkg, label) -> put(JSONObject().put("pkg", pkg).put("label", label)) } })
     }
 
+  /** The reply to `contacts`: the address book as {name, phone?, email?}, or why it can't be read. */
+  fun contactsResult(re: String?, contacts: List<PhoneContact>?, error: String? = null): JSONObject =
+    JSONObject().apply {
+      put("type", "contacts_result")
+      if (re != null) put("re", re)
+      put("ok", contacts != null)
+      if (contacts == null) put("error", error ?: "failed")
+      else put("contacts", JSONArray().apply {
+        contacts.forEach { c ->
+          put(JSONObject().put("name", c.name).apply {
+            if (c.phone != null) put("phone", c.phone)
+            if (c.email != null) put("email", c.email)
+          })
+        }
+      })
+    }
+
+  /** What a watch client sees of a frame: an address book is replaced by how many people it holds. */
+  fun forWatch(msg: JSONObject): JSONObject {
+    if (msg.optString("type") != "contacts_result" || !msg.has("contacts")) return msg
+    val o = JSONObject(msg.toString())
+    o.put("count", o.optJSONArray("contacts")?.length() ?: 0)
+    o.remove("contacts")
+    return o
+  }
+
   fun actResult(re: String?, ok: Boolean, error: String? = null, detail: String? = null): JSONObject =
     JSONObject().apply {
       put("type", "act_result")

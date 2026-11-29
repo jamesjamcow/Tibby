@@ -32,6 +32,7 @@ export const emptyStatus: HandsStatus = {
   notificationAccess: false,
   notifications: false,
   microphone: false,
+  contacts: false,
   hubRunning: false,
   tokenSet: false,
   keepAlive: false,
