@@ -32,6 +32,8 @@ class ActV2Test {
     assertNull(act("""{"do":"type","text":"hi"}""").mode)
     assertEquals("append", act("""{"do":"type","text":"hi","mode":"append"}""").mode)
     assertEquals("replace", act("""{"do":"type","text":"hi","mode":"replace"}""").mode)
+    assertEquals("Thanks", act("""{"do":"type","text":"","mode":"replace","if_holds":"Thanks"}""").ifHolds)
+    assertNull(act("""{"do":"type","text":"hi"}""").ifHolds)
     bad("""{"do":"type","text":"hi","mode":"wipe"}""")
   }
 
@@ -182,13 +184,43 @@ class ActV2Test {
     assertNull(LaunchRanker.pick("  ", apps))
   }
 
-  @Test fun contentReadyNeedsTwoUsefulNodesFromTheApp() {
+  @Test fun contentReadyNeedsFourUsefulNodesFromTheApp() {
     fun n(text: String, pkg: String, tap: Boolean = false, scroll: Boolean = false) =
       ScreenNode(0, text, "", "View", intArrayOf(0, 0, 10, 10), tap, false, scroll, pkg = pkg)
     assertFalse(LaunchRanker.contentReady(emptyList(), "a"))
     assertFalse(LaunchRanker.contentReady(listOf(n("", "a", scroll = true)), "a")) // an empty list: still drawing
     assertFalse(LaunchRanker.contentReady(listOf(n("Hi", "a"), n("Other app", "b")), "a"))
-    assertTrue(LaunchRanker.contentReady(listOf(n("Welcome", "a"), n("", "a", tap = true)), "a"))
+    // A splash (logo + one button) is still loading for the Mind too.
+    assertFalse(LaunchRanker.contentReady(listOf(n("Welcome", "a"), n("", "a", tap = true)), "a"))
+    assertTrue(LaunchRanker.contentReady(listOf(n("Welcome", "a"), n("", "a", tap = true), n("Search", "a"), n("Saved", "a")), "a"))
+  }
+
+  @Test fun launchByALongerNameEndingInTheLabel() {
+    val apps = listOf(c("com.google.android.apps.maps", "Maps"), c("com.example.go", "Go"))
+    assertEquals("com.google.android.apps.maps", LaunchRanker.pick("Google Maps", apps)?.pkg)
+    assertNull(LaunchRanker.pick("Let's go", apps)) // labels under three letters only match as typed
+    assertNull(LaunchRanker.pick("Google Mapsy", apps))
+  }
+
+  @Test fun installedAppsListsDrawerAppsThenWidgetOnlyApps() {
+    val apps = InstalledApps.list(
+      listOf(c("com.ubercab", "Uber"), c("com.google.android.apps.maps", "Maps"), c("com.hidden", "Hidden", shown = false), c("com.ubercab", "Uber 2")),
+      mapOf("com.sec.android.daemonapp" to "Weather", "com.ubercab" to "Uber widget", "com.hidden" to "Hidden"),
+    )
+    assertEquals(listOf("com.google.android.apps.maps" to "Maps", "com.ubercab" to "Uber", "com.sec.android.daemonapp" to "Weather"), apps)
+    val r = Protocol.appsResult("m5", apps)
+    assertEquals("apps_result", r.getString("type"))
+    assertEquals("m5", r.getString("re"))
+    assertEquals("Weather", r.getJSONArray("apps").getJSONObject(2).getString("label"))
+    assertTrue("apps" in Caps.FEATURES)
+  }
+
+  @Test fun typeWithNoModeProtectsTextFoundBehindATap() {
+    assertTrue(TextEdit.protects("Meeting notes from Monday", password = false, hintAndId = "Type something com.notion:id/block"))
+    assertFalse(TextEdit.protects("  ", password = false, hintAndId = ""))
+    assertFalse(TextEdit.protects("hunter2", password = true, hintAndId = ""))
+    assertFalse(TextEdit.protects("tim hortons", password = false, hintAndId = "Search here com.google.android.apps.maps:id/search_omnibox_edit_text"))
+    assertTrue("type_protect" in Caps.FEATURES && "type_append" in Caps.FEATURES)
   }
 
   @Test fun prefixTieShorterLabelWins() {

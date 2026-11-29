@@ -101,7 +101,7 @@ export class AppInventory {
 
   private rebuild() {
     const m = new Map<string, AppInfo>();
-    // Later sources win on the label; a link from the env survives (Hands doesn't send one yet).
+    // Later sources win on the label; a link from the env survives (Hands sends none).
     for (const a of [...this.seen.values(), ...this.fromEnv, ...(this.fromHands ?? [])]) {
       const old = m.get(a.pkg);
       m.set(a.pkg, { ...old, ...a, ...(a.uri ?? old?.uri ? { uri: a.uri ?? old?.uri } : {}) });

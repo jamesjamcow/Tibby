@@ -101,6 +101,11 @@ export function startFakeMouth(opts: FakeMouthOptions) {
           break;
         case "task_update":
           log(`(task ${m.task} ${m.status}${m.text ? `: ${m.text}` : ""})`);
+          // Like the real Mouth: a question is over once its task is anything but waiting for the answer.
+          if (lastAsk?.task && lastAsk.task === m.task && m.status !== "waiting_answer") lastAsk = null;
+          break;
+        case "ask_closed":
+          if (lastAsk?.id === m.re) lastAsk = null;
           break;
         case "status_result":
           log(`(status) ${m.text}`);

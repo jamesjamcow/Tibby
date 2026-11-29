@@ -50,18 +50,21 @@ them, so a Mind can check before relying on one.
 
 | Where | Addition | Meaning |
 |---|---|---|
+| request | `{"type":"apps","to":"hands","id":"m5"}` | Reply `apps_result` with `apps:[{"pkg","label"}]`: every app the app drawer shows (the label under its icon), then apps with only a home-screen widget (their app label, e.g. Samsung Weather), sorted by label. |
 | request | `{"type":"caps","to":"hands","id":"m1"}` | Reply `caps_result`: `sdk`, `release`, `oem`, `brand`, `model`, `locale`, `size`, `density`, `orientation`, `launcher`, `ime`, `secureLock`, `locked`, `gestureNav`, `imeTyping`, `screenshot`, `displays`, `features`. Best effort: any may be `null`. |
 | `screen` | `since:"<hash>"` | Same hash now: `{"type":"screen_result","re","same":true,"hash","app","size"}`, no `nodes`. Otherwise a full result. |
 | `screen` | `compact:true` | Nodes drop `false` booleans and `""` strings (`tap`, `edit`, `scroll`, `text`, `desc`, `cls`). |
 | `screen` | `image:true` (existing) | Cursor overlay hidden during capture; one retry after 350 ms when Android rate-limits; `image_error`: `secure`, `rate_limited`, `no_permission`, ... |
 | `screen_result` | `hash` (always) | 16 hex chars over app + node labels/flags/bounds (8 px rounding). System UI in the status-bar strip is ignored and clock/battery numbers in system UI are masked. |
+| `screen_result` | `loading:true` | A web view still had no content after the read waited 700 ms for it. Only sent when true. |
 | `screen_result` | `locked:true` | A secure lock (PIN/pattern/password) is showing: `nodes:[]`, `app:""`, `hash:"locked"`. |
 | node | `checked` | Only on checkable nodes (`true`/`false`, kept in compact). A row whose switch is a plain child gets the switch's state. |
 | node | `disabled`, `focused`, `selected`, `password` | Only when `true`. A password field's `text` is always `""`. |
 | node | `id` | Short resource id (`compose_button`), when the app sets one. |
 | node | `key` | Stable id: hash of package + resource id + class + label prefix + position bucket (screen in 8 x 16 cells); twins get `-2`, `-3`. Same element on an unchanged screen = same key; a scroll that moves it to another cell changes it. Editable fields key on hint/desc, not typed text. |
 | node | `scrollDirs` | On scrollable nodes: `up`/`down`/`left`/`right` from the node's scroll actions. |
-| nodes | folding | A plain text/desc child inside a tappable ancestor with no label of its own becomes part of that ancestor's `text`, joined with ` · ` (max 120 chars; overflow stays separate; ancestors over a third of the screen don't fold). `{text}` matches any one part exactly before falling back to contains. |
+| nodes | folding | A plain text/desc child inside a tappable ancestor with no label of its own becomes part of that ancestor's `text`, joined with ` · ` (max 120 chars; overflow stays separate; ancestors over a third of the screen don't fold). `{text}` matches any one part exactly before falling back to contains. A folded node also sends `textBounds`: the box around the folded labels, inside its own `bounds`. |
+| node | `hint` | An editable field keeps its hint even when it equals the field's text (the field is showing its placeholder). Other nodes drop a hint that repeats their text. |
 | `act` target | `{"id":"compose_button"}` | By resource id: full `pkg:id/name` or short `name`. Tappable/editable match wins. |
 | `act` target | `{"key":"k1a2b3c4d"}` | By node `key` (on a fresh read). |
 | `act` `{n}` | freshness | The node is refreshed first; gone or hidden: `ok:false,"error":"not_found","why":"stale"`. Bounds re-read. |
@@ -72,10 +75,13 @@ them, so a Mind can check before relying on one.
 | `act` | `fast:true` | Cursor glide 120-250 ms instead of 400-900 ms. |
 | `act` (secure lock) | | Any act except `wait`: `ok:false,"error":"no_permission","why":"locked"`. Swipe lock: woken and dismissed as before. |
 | `act` `do:"launch"` | `fresh:true` | Starts the app at its first screen instead of resuming where it was left (`FLAG_ACTIVITY_CLEAR_TASK`). |
+| `act` `do:"launch"` | by name or package | A package with no launcher icon opens through any exported activity that answers MAIN. A name matches a label exactly, then as a prefix or word prefix, then contained, then as the end of the query ("Google Maps" finds "Maps", for labels of three letters or more). |
+| `act` `do:"type"` | `mode:"append"` / `"replace"` | `append` adds after what the field holds (a newline in a multi-line field, a space otherwise); `replace` replaces. No `mode` replaces too, except in a field Hands only reaches by tapping the target: if it holds text and isn't a password or search box, nothing is typed and the reply is `ok:false,"error":"protected"` with the text as `held`. `if_holds:"<text>"` makes a replace conditional: checked right before typing, a field that no longer holds exactly that text is left alone (`protected`). A replace that has to fall back to typing at the caret selects the field's text first. Caps features `type_append` and `type_protect`. |
 | request | `{"type":"observe","to":"hands","id":"m3","on":true}` | Teaching by showing: report what the **user** does as `observed` frames (taps, typed text, the keyboard's enter, scrolls, and the settled screens between them) until `on:false` or 10 minutes. Replies `observe_result` (`ok`, and `screen` on start / `count` on stop). Frames and rules: `mind/PROTOCOL-V2.md`, "Teaching by showing". |
 
 **Observing** (`Observe.kt`): while it is on, the service adds `TYPE_VIEW_CLICKED`, `TYPE_VIEW_LONG_CLICKED`,
-`TYPE_VIEW_TEXT_CHANGED` and `TYPE_VIEW_SCROLLED` to its event types at run time (`setServiceInfo`; the
+`TYPE_VIEW_TEXT_CHANGED`, `TYPE_VIEW_FOCUSED` (focus leaving a field just typed in is the keyboard's
+enter) and `TYPE_VIEW_SCROLLED` to its event types at run time (`setServiceInfo`; the
 XML and the permission are unchanged) and takes them off again afterwards. A click is matched to the
 node of the last settled screen it came from (same platform node, else same resource id at that
 place, else the tappable node under it, else its words). Typing is one frame per burst with the
@@ -87,8 +93,8 @@ is reported. `Recorder` is plain Kotlin and unit-tested (`ObserveTest`).
 Done 400 ms after the action if nothing happened, else after 150 ms of quiet, 2 s at most.
 When a window or activity changed, Hands also waits (up to 600 ms) until two reads 100 ms apart
 match, because slide-in animations send no events. `launch`/`open`: 250 ms floor, first-event
-window 1 s, then wait (up to 3.5 s in all) for the expected app to be in front with at least two
-readable nodes that hold still. Constants: `SettleTiming` in `Settle.kt`.
+window 1 s, then wait (up to 3.5 s in all) for the expected app to be in front with at least four
+readable nodes that hold still (the Mind's own "still loading" line, `SPARSE_NODES`). Constants: `SettleTiming` in `Settle.kt`.
 
 Try them: `node tools/drive.mjs --script tools/v2.txt` (caps, hash/since, compact, open geo/https/
 mailto, not_found) and `tools/v2-emu.txt` (stale `{n}`, launch ranking, then_screen = next read,
@@ -207,7 +213,7 @@ Just the unit tests: `cd hands/example/android && ./gradlew :bobby-hands:testDeb
 - **Typing into the Gmail reply body does nothing.** The body is a web view, which ignores
   `ACTION_SET_TEXT`. Hands then falls back to the accessibility input-method connection (Android 13+,
   `flagInputMethodEditor`), then to a clipboard paste. Normal fields use `ACTION_SET_TEXT`, which
-  replaces the field's text rather than appending.
+  replaces the field's text, or the text plus the addition for `mode:"append"`.
 - **`drive.mjs` can't connect.** Check `adb devices`, that `adb forward tcp:8765 tcp:8765` worked,
   and that `status().serviceRunning` is true (the hub only runs while the service does).
 - **Builds can't find the SDK.** Set `ANDROID_HOME`, or write `sdk.dir=...` to

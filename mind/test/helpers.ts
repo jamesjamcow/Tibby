@@ -39,7 +39,7 @@ export async function setup(
     legacy?: boolean;
     /** Apps the pretend phone lacks ("weather", "uber", "maps"). */
     without?: string[];
-    /** The pretend Hands can't list its apps, like the real one today. */
+    /** The pretend Hands can't list its apps, like an older one. */
     noAppList?: boolean;
     /** Installed apps with no icon in the app drawer ("weather"): they open only from their link. */
     noIcon?: string[];
@@ -50,12 +50,15 @@ export async function setup(
     msPerChar?: number;
     callerStepMs?: number;
     storage?: InMemoryStore;
+    /** The clock the Mind plans by; the pretend phone's "today" follows it. */
+    now?: () => Date;
   } = {},
 ) {
   const lines: string[] = [];
   const log = (s: string) => lines.push(s);
   const hub = startFakeHub({ port: 0, log, speed: 0, legacy: opts.legacy, without: opts.without, noAppList: opts.noAppList, noIcon: opts.noIcon });
   await hub.ready;
+  if (opts.now) hub.phone.today = opts.now;
   const port = hub.port;
   const ai: FakeOpenAI = fakeOpenAI({ latency: opts.latency });
   const door = makeModel({ apiKey: "sk-fake", log, fetch: ai.fetch });
@@ -68,6 +71,7 @@ export async function setup(
     hints: [],
     model: opts.model ? opts.model(hub, door) : door,
     storage,
+    ...(opts.now ? { now: opts.now } : {}),
     timing: { actMs: 2000, sayMs: 2000, callMs: 5000, sleepMs: opts.sleepMs ?? 60_000, commandMs: 40, listenMs: 300, confirmMs: 3000, askMs: 3000, bargeMs: 1500, ...(opts.timing ?? {}) },
   });
   const url = (role: string) => `ws://localhost:${port}/${role}?token=test`;

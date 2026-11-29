@@ -22,7 +22,7 @@ export type FakeHubOptions = {
   legacy?: boolean;
   /** Apps the pretend phone doesn't have (keys of its app table: "weather", "uber", "maps"). */
   without?: string[];
-  /** Like the real Hands today: `apps` gets no answer, so the Mind isn't told what is installed. */
+  /** Like an older Hands: `apps` gets no answer, so the Mind isn't told what is installed. */
   noAppList?: boolean;
   /** Installed apps with no icon in the app drawer (see the pretend phone). */
   noIcon?: string[];

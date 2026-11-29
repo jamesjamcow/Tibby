@@ -301,6 +301,96 @@ test("no barge_in while a question is out; a question ends with its task", async
   assert.equal(s.of("barge_in").length, 1);
 });
 
+test("a question the Mind gave up on is closed: barge-in works again and a late answer is refused", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "waiting_answer" });
+  s.m.onHub(ASK);
+  // 30 s with no answer: the Mind takes its first option and the task runs on.
+  s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "running" });
+  s.v.cb.onSpeechStarted!();
+  assert.equal(s.of("barge_in").length, 1, "the rest of the task can be interrupted");
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 1, text: "Alex Chen" }, "c7");
+  assert.equal(s.of("ask_reply").length, 0, "no answer to a dead question");
+  assert.match(s.v.results.at(-1)!.output.error, /request/, "the voice model is told to send it as a request");
+  // One asked before any task ends with ask_closed.
+  s.m.onHub({ ...ASK, id: "m9", task: "" });
+  s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "done" });
+  s.v.cb.onToolCall!("answer", { id: "m9", option: 1, text: "Alex Chen" }, "c8");
+  assert.equal(s.of("ask_reply").length, 1, "another task's update doesn't close it");
+  s.m.onHub({ ...ASK, id: "m10", task: "" });
+  s.m.onHub({ type: "ask_closed", to: "mouth", re: "m10" });
+  s.v.cb.onToolCall!("answer", { id: "m10", option: 1, text: "Alex Chen" }, "c9");
+  assert.equal(s.of("ask_reply").length, 1);
+});
+
+test("a closed question that is still waiting to be read out is never read", async () => {
+  const s = await live();
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Writing to Alex.", priority: "when_idle" });
+  s.v.cb.onModeChange("speaking");
+  s.m.onHub({ ...ASK, task: "" });
+  assert.deepEqual(s.v.spoken, ["Writing to Alex."], "the question waits behind the line being spoken");
+  s.m.onHub({ type: "ask_closed", to: "mouth", re: "m8" });
+  s.v.cb.onModeChange("listening");
+  assert.deepEqual(s.v.spoken, ["Writing to Alex."]);
+});
+
+test("an answer before the question is read out drops its queued line", async () => {
+  const s = await live();
+  s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Writing to Alex.", priority: "when_idle" });
+  s.v.cb.onModeChange("speaking");
+  s.m.onHub({ ...ASK, task: "" });
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 2, text: "Kim" }, "c1");
+  s.v.cb.onModeChange("listening");
+  assert.deepEqual(s.v.spoken, ["Writing to Alex."]);
+});
+
+test("an answer to a question the Mind closed after the user spoke isn't sent again as a request", async () => {
+  const s = await live();
+  s.m.onHub({ ...ASK, task: "" });
+  s.v.cb.onUserTranscript("the second one");
+  // The Mind took the transcript itself and closed the question; the voice model's call comes late.
+  s.m.onHub({ type: "ask_closed", to: "mouth", re: "m8" });
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 2, text: "the second one" }, "c1");
+  assert.equal(s.of("ask_reply").length, 0);
+  const out = s.v.results.at(-1)!;
+  assert.equal(out.output.recorded, true, JSON.stringify(out.output));
+  assert.equal(out.respond, false);
+  // A new turn that reuses the old id is not swallowed: it is told to go out as a request.
+  s.v.cb.onUserTranscript("open spotify");
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 0, text: "open spotify" }, "c2");
+  assert.match(s.v.results.at(-1)!.output.error, /request/);
+});
+
+test("new words end a closed question's late acknowledgement, even with another question out", async () => {
+  const s = await live();
+  s.m.onHub({ ...ASK, task: "" });
+  s.v.cb.onUserTranscript("the second one");
+  s.m.onHub({ type: "ask_closed", to: "mouth", re: "m8" });
+  s.m.onHub({ ...ASK, id: "m9", task: "" });
+  s.v.cb.onUserTranscript("open spotify");
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 0, text: "open spotify" }, "c1");
+  assert.match(s.v.results.at(-1)!.output.error, /request/);
+});
+
+test("gated: an answer to a closed question gets the voice model a turn, to send it as a request", async () => {
+  const s = await gated();
+  s.m.onHub({ ...ASK, task: "" });
+  s.m.onHub({ type: "ask_closed", to: "mouth", re: "m8" });
+  const before = s.v.responds;
+  s.v.cb.onToolCall!("answer", { id: "m8", option: 1, text: "Alex Chen" }, "c1");
+  assert.equal(s.of("ask_reply").length, 0);
+  // The question line is still being spoken: the turn comes once it ends, even though it spoke.
+  assert.equal(s.v.responds, before);
+  assert.deepEqual((s.m as any).replyWanted, { skipIfSpoke: false });
+});
+
+test("asleep, a question is answered with nothing at once, so the Mind doesn't wait 30 s", () => {
+  const sent: Frame[] = [];
+  const m = new Mouth({ send: (f) => sent.push(f), voice: async () => new ToolVoice(), log: () => {}, listenSettleMs: 0 });
+  m.onHub(ASK);
+  assert.deepEqual(sent.filter((f) => f.type === "ask_reply"), [{ type: "ask_reply", re: "m8", option: 0, text: "", heard: "" }]);
+});
+
 // ---------- one response at a time, real words only (OpenAI Realtime sessions have respond()) ----------
 
 class GatedVoice extends ToolVoice {

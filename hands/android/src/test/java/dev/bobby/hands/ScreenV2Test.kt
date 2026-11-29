@@ -34,6 +34,19 @@ class ScreenV2Test {
     assertEquals(0, out[0].n)
   }
 
+  @Test fun foldedRowSendsWhereItsWordsAre() {
+    val out = flat(row(400, "Sarah Chen", "Running late")).single()
+    assertTrue(out.textBounds!!.contentEquals(b(160, 420, 1000, 550)))
+    assertTrue(out.toJson().has("textBounds"))
+  }
+
+  @Test fun editorKeepsAHintEqualToItsText() {
+    val field = flat(RawNode(text = "Add title", hint = "Add title", editable = true, bounds = b(0, 500, 1000, 600))).single()
+    assertEquals("Add title", field.hint)
+    val label = flat(RawNode(text = "Add title", hint = "Add title", bounds = b(0, 500, 1000, 600))).single()
+    assertEquals("", label.hint)
+  }
+
   @Test fun labelledAncestorDoesNotFold() {
     val r = RawNode(desc = "Open", clickable = true, bounds = b(0, 0, 500, 200),
       children = listOf(RawNode(text = "Inner", bounds = b(10, 10, 200, 100))))
@@ -179,6 +192,17 @@ class ScreenV2Test {
     assertNotEquals(h, ScreenHash.of("app", W, H, snap(RawNode(text = "A", clickable = true, checkable = true, checked = true, bounds = b(0, 0, 100, 100)))))
     // A 2 px wobble (rounding) doesn't.
     assertEquals(h, ScreenHash.of("app", W, H, snap(RawNode(text = "A", clickable = true, bounds = b(1, 1, 101, 101)))))
+  }
+
+  @Test fun hashChangesWithLoadingScrollDirsAndFoldedTextBounds() {
+    val list = { dirs: List<String> -> snap(RawNode(cls = "RecyclerView", scrollable = true, scrollDirs = dirs, bounds = b(0, 0, W, 1000))) }
+    val h = ScreenHash.of("app", W, H, list(listOf("down")))
+    assertNotEquals(h, ScreenHash.of("app", W, H, list(listOf("down")), loading = true))
+    assertNotEquals(h, ScreenHash.of("app", W, H, list(listOf("up", "down"))))
+    // Same labels and row bounds, the words moved inside the row (a bubble from left to right).
+    fun bubble(l: Int) = NodeFilter.flatten(listOf(RawNode(clickable = true, bounds = b(0, 400, W, 600),
+      children = listOf(RawNode(text = "hi", bounds = b(l, 420, l + 300, 580))))), W, H)
+    assertNotEquals(ScreenHash.of("app", W, H, bubble(40)), ScreenHash.of("app", W, H, bubble(700)))
   }
 
   @Test fun hashIgnoresSystemUiClockAndStatusBar() {

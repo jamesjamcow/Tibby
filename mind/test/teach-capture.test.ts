@@ -162,9 +162,11 @@ test("the skill's end check names the opened place's page, not something the res
 test("a step's control isn't there: the replay swipes only while that shows something new", async () => {
   const list = scr("h-l", [{ key: "kl", cls: "RecyclerView", scroll: true, scrollDirs: ["down"] }, { key: "ka", text: "Alpha" }, { key: "kb", text: "Beta" }]);
   const acts: string[] = [];
+  const ons: unknown[] = [];
   const deps: ScriptDeps = {
     act: async (a) => {
       acts.push(String(a.do));
+      ons.push(a.on);
       return { ok: true, screen: list } as any;
     },
     read: async () => list,
@@ -178,6 +180,7 @@ test("a step's control isn't there: the replay swipes only while that shows some
   const r = await runScript([step], {}, { done_when: { describe: "" } }, [], deps);
   assert.equal(r.ok, false);
   assert.deepEqual(acts, ["swipe"], "one swipe that changed nothing, not six");
+  assert.deepEqual(ons, [{ key: "kl" }], "on the list that scrolls that way, not the middle of the screen");
   // Nothing on the screen scrolls that way: no swipe at all.
   acts.length = 0;
   const flat = scr("h-f", [{ key: "ka", text: "Alpha" }, { key: "kb", text: "Beta" }]);

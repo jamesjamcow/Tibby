@@ -1430,6 +1430,9 @@ export class Brain {
     clearTimeout(timeout);
     if (this.pendingAsk?.grace) clearTimeout(this.pendingAsk.grace);
     this.pendingAsk = null;
+    // However it ended (an answer, the transcript, no answer in time, a cancel), the Mouth stops
+    // waiting too. Closing an already answered question does nothing.
+    if (this.mouthV2 && this.mouthAsks) this.send({ type: "ask_closed", to: "mouth", re: id });
     this.lastActivity = Date.now();
     this.o.log(`mind: ask ${id}: ${a.kind === "option" ? `option ${a.index + 1} (${a.label})` : a.kind === "free" ? `"${a.text}"` : a.kind === "cancel" ? "never mind" : "no answer"}`);
     if (a.kind === "option") this.memory.addAnswer(key, q.question, a.label);
@@ -1572,6 +1575,22 @@ export class Brain {
     this.o.log(`mind: act ${what} -> ${!r ? "no reply" : r.ok ? "ok" : `${r.error}${r.why ? ` (${r.why})` : ""}`} in ${Date.now() - t0} ms${r?.screen?.app ? `, then ${appLabel(r.screen.app)} with ${Array.isArray(r.screen.nodes) ? r.screen.nodes.length : 0} nodes` : ""}`);
     if (!r) return { ok: false, error: "timeout", screen: null };
     if (asked && a.do === "launch" && !r.ok && r.error === "not_found") this.apps.noteMissing(asked);
+    // Hands found text in a field it could only reach by tapping, and left it. When that text is
+    // Bobby's own from this task, replacing it loses nothing: type once more, into the field the
+    // tap focused (the old target's {n} is from before the re-read), and only while it still
+    // holds exactly that text.
+    if (a.do === "type" && !a.mode && r.error === "protected" && typeof r.held === "string" && (opts.own || (task && !task.cancelled && wroteIt(task.wrote, r.held)))) {
+      // The screen after the tap is the one the retry is judged on (and guarded against).
+      if (r.screen && typeof r.screen === "object") this.remember({ type: "screen_result", ...r.screen });
+      const nodes: any[] = Array.isArray(this.lastScreen?.nodes) ? this.lastScreen!.nodes : [];
+      const focused = nodes.find((nd) => nd.edit && nd.focused);
+      if (focused && String(focused.text ?? "").trim() === r.held.trim()) {
+        this.o.log(`mind: act type: the field holds Bobby's own text; replacing it`);
+        const { on: _on, ...rest } = a;
+        // Hands checks the field again right before it replaces, so an edit made since stays.
+        return this.act({ ...rest, mode: "replace", if_holds: r.held }, opts);
+      }
+    }
     // Hands found an app by this name: remember which one, under the name that found it.
     if (asked && r.ok && typeof r.app === "string") this.apps.noteSeen(r.app, asked);
     let screen: Msg | null = null;
@@ -1666,10 +1685,11 @@ export class Brain {
         left = true;
         continue;
       }
-      const r = j.on ? await this.act({ do: "type", text: j.rest, on: j.on }, { fast: true, own: true }) : null;
-      // Done only when a readable screen shows no field still holding the draft.
+      const r = j.on ? await this.act({ do: "type", text: j.rest, on: j.on, mode: "replace" }, { fast: true, own: true }) : null;
+      // Done only when a readable screen shows no field still holding the draft (or holding it
+      // twice over, from a field that took the text at the caret instead of replacing).
       const after: any[] = Array.isArray(r?.screen?.nodes) && !r!.screen!.locked ? r!.screen!.nodes : [];
-      if (!r?.ok || !after.length || after.some((nd) => nd.edit && String(nd.text ?? "").trim() === j.was)) {
+      if (!r?.ok || !after.length || after.some((nd) => nd.edit && String(nd.text ?? "").includes(j.was))) {
         left = true;
         // The screen is unknown now: touch nothing else.
         if (!r?.ok || !after.length) break;
@@ -1884,6 +1904,12 @@ function actWords(a: HandsAct): string {
     default:
       return `${a.do}${a.on?.text ? ` "${a.on.text}"` : ""}`;
   }
+}
+
+/** [held] is exactly something Bobby wrote in this task (as `holdsOthersText` judges it). */
+function wroteIt(wrote: string[], held: string): boolean {
+  const h = held.trim();
+  return h.length >= 2 && wrote.some((w) => w.trim() === h);
 }
 
 /** Text an act puts on the screen: what it types, or a body an `open` prefills. */

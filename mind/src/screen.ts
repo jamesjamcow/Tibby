@@ -217,6 +217,8 @@ const SPARSE_NODES = 4;
 /** A screen with almost nothing on it yet (an app still loading, a page mid-transition). */
 export function settling(r: { [k: string]: any } | null): boolean {
   if (!r || r.locked) return false;
+  // Hands says so when a web view still has no content after its own wait.
+  if (r.loading === true) return true;
   const nodes: any[] = Array.isArray(r.nodes) ? r.nodes : [];
   return nodes.filter((n) => LABEL(n).length > 0 || n.tap || n.edit).length < SPARSE_NODES;
 }

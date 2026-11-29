@@ -54,6 +54,8 @@ export type MindConfig = {
   storage?: import("./memory").KeyValueStore;
   /** Not in the contract: test-only speedups (timeouts in ms). */
   timing?: Partial<Timing>;
+  /** Not in the contract: the clock the Mind plans by (tests pin it). */
+  now?: () => Date;
 };
 
 export type Timing = {
@@ -157,6 +159,8 @@ export type HandsAct = {
   fresh?: boolean;
   /** `type` only: "append" adds the text after what the field holds; absent replaces it. */
   mode?: "append" | "replace";
+  /** `type` with replace: Hands replaces only while the field still holds exactly this. */
+  if_holds?: string;
 };
 
 /** A condition checked in code against a screen. Every given field must hold. */

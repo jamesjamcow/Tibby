@@ -55,6 +55,12 @@ object NodeFilter {
     val parts = ArrayList<String>()
     var len = 0
     var checked: Boolean? = null
+    /** The union of the folded labels' boxes: where the words are, inside a wider row. */
+    var textBox: IntArray? = null
+    fun addBox(b: IntArray) {
+      val t = textBox
+      textBox = if (t == null) b.copyOf() else intArrayOf(minOf(t[0], b[0]), minOf(t[1], b[1]), maxOf(t[2], b[2]), maxOf(t[3], b[3]))
+    }
   }
 
   /**
@@ -88,7 +94,8 @@ object NodeFilter {
             if (hint.isEmpty()) hint = if (node.password) "" else clean(node.text)
             text = ""
           }
-          if (hint == text) hint = ""
+          // An editor keeps a hint equal to its text: the Mind then knows that text is the placeholder.
+          if (hint == text && !node.editable) hint = ""
           val desc = clean(node.desc)
           val tap = node.clickable || node.longClickable
           val plain = !tap && !node.editable && !node.scrollable
@@ -114,6 +121,7 @@ object NodeFilter {
               val add = (if (foldInto.parts.isEmpty()) 0 else FOLD_SEP.length) + label.length
               if (foldInto.parts.none { it.equals(label, true) } && foldInto.len + add <= MAX_FOLD) {
                 foldInto.parts.add(label); foldInto.len += add
+                foldInto.addBox(box)
                 folded = true
               } else if (foldInto.parts.any { it.equals(label, true) }) {
                 folded = true // same words twice in one row: once is enough
@@ -164,6 +172,7 @@ object NodeFilter {
       out[i] = n.copy(
         text = if (f.parts.isEmpty()) n.text else f.parts.joinToString(FOLD_SEP),
         checked = n.checked ?: f.checked,
+        textBounds = if (f.parts.isEmpty()) null else f.textBox?.takeUnless { it.contentEquals(n.bounds) },
       )
     }
     return withKeys(out, width, height)
@@ -218,9 +227,9 @@ object ScreenHash {
    * nodes in the status-bar strip are left out, and clock/battery numbers in system UI text
    * are masked, so a ticking clock doesn't change the hash.
    */
-  fun of(app: String, width: Int, height: Int, nodes: List<ScreenNode>): String {
+  fun of(app: String, width: Int, height: Int, nodes: List<ScreenNode>, loading: Boolean = false): String {
     val sb = StringBuilder()
-    sb.append(app).append('|').append(width).append('x').append(height).append('\n')
+    sb.append(app).append('|').append(width).append('x').append(height).append(if (loading) "|loading" else "").append('\n')
     val strip = (height * 0.06).toInt()
     for (n in nodes) {
       val sys = n.pkg == SYSTEMUI
@@ -232,7 +241,10 @@ object ScreenHash {
       sb.append(if (n.tap) 't' else '-').append(if (n.edit) 'e' else '-').append(if (n.scroll) 's' else '-')
         .append(when (n.checked) { true -> 'C'; false -> 'c'; null -> '-' })
         .append(if (n.disabled) 'd' else '-').append(if (n.focused) 'f' else '-').append(if (n.selected) 'S' else '-')
-        .append('\n')
+      // Fields `since` must not hide: a list that can now scroll the other way, folded words that moved.
+      if (n.scrollDirs.isNotEmpty()) sb.append(n.scrollDirs.joinToString(",", "|"))
+      n.textBounds?.let { tb -> sb.append('|'); for (v in tb) sb.append((v + 4) / 8).append(',') }
+      sb.append('\n')
     }
     return sha16(sb.toString())
   }
@@ -308,14 +320,20 @@ data class LaunchCandidate(val pkg: String, val label: String, val launcherVisib
 object LaunchRanker {
   private fun norm(s: String) = s.replace(Regex("\\s+"), " ").trim().lowercase()
 
-  /** After a launch: [pkg]'s window shows at least two nodes with a label or a tap target. */
+  /**
+   * After a launch: [pkg]'s window shows at least [READY_NODES] nodes with a label or a tap
+   * target. The Mind calls a screen with fewer still loading (`SPARSE_NODES` in mind/src/screen.ts).
+   */
   fun contentReady(nodes: List<ScreenNode>, pkg: String): Boolean =
-    nodes.count { it.pkg == pkg && (it.text.isNotEmpty() || it.desc.isNotEmpty() || it.tap || it.edit) } >= 2
+    nodes.count { it.pkg == pkg && (it.text.isNotEmpty() || it.desc.isNotEmpty() || it.tap || it.edit) } >= READY_NODES
+
+  const val READY_NODES = 4
 
   /**
    * The app [query] means. A package name matches exactly. Otherwise, by label ignoring case:
    * exact beats prefix beats contains (a word prefix like "Maps" in "Google Maps" counts as a
-   * prefix). Ties prefer an app the launcher shows, then the shorter label.
+   * prefix), then a query that ends with the whole label ("Google Maps" finds "Maps"). Ties prefer
+   * an app the launcher shows, then the shorter label.
    */
   fun pick(query: String, candidates: List<LaunchCandidate>): LaunchCandidate? {
     val q = norm(query)
@@ -329,11 +347,27 @@ object LaunchRanker {
         l.startsWith(q) -> 1
         Regex("(^|[\\s(])" + Regex.escape(q)).containsMatchIn(l) -> 2 // a word starts with it: "Maps" in "Google Maps"
         l.contains(q) -> 3
+        l.length >= 3 && Regex("(^|\\s)" + Regex.escape(l) + "$").containsMatchIn(q) -> 4
         else -> 9
       }
     }
     return candidates.map { it to rank(it) }.filter { it.second < 9 }
       .minWithOrNull(compareBy({ it.second }, { if (it.first.launcherVisible) 0 else 1 }, { it.first.label.length }))
       ?.first
+  }
+}
+
+/** The `apps` reply: what the user can open, one entry per package. */
+object InstalledApps {
+  /**
+   * Launcher apps the app drawer shows (label from its icon), then [widgetApps] (package to label)
+   * that have no icon at all. Sorted by label.
+   */
+  fun list(candidates: List<LaunchCandidate>, widgetApps: Map<String, String>): List<Pair<String, String>> {
+    val out = LinkedHashMap<String, String>()
+    for (c in candidates) if (c.launcherVisible && c.label.isNotBlank() && c.pkg !in out) out[c.pkg] = c.label.trim()
+    val all = candidates.map { it.pkg }.toSet()
+    for ((pkg, label) in widgetApps) if (pkg !in all && label.isNotBlank()) out[pkg] = label.trim()
+    return out.entries.map { it.key to it.value }.sortedBy { it.second.lowercase() }
   }
 }

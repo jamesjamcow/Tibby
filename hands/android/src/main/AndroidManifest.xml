@@ -25,6 +25,12 @@
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.HOME" />
     </intent>
+    <!-- `apps` lists apps that only have a home-screen widget (Samsung Weather) and `launch`
+         opens them by package: an exported MAIN activity of any category makes the package
+         visible (widget receivers are often not exported, so they can't). -->
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+    </intent>
     <intent>
       <action android:name="android.intent.action.SENDTO" />
       <data android:scheme="mailto" />

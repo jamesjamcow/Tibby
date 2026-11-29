@@ -129,12 +129,14 @@ export function wake(reason: string): boolean {
     return false;
   }
   hands.startKeepAlive('Bobby is listening');
+  // Out of the way first: with a session live, the Mouth sends `wake` at once, and the Mind's
+  // first screen read must see the user's app, not Bobby's.
+  const moved = hands.moveToBack();
   try {
     mouth.wake();
   } catch (e) {
     log(`mouth: wake failed: ${String(e)}`);
   }
-  const moved = hands.moveToBack();
   log(`woke (${reason})${moved ? ', moved to back' : ''}`);
   return true;
 }
