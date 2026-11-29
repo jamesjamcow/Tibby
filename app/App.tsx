@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import type { SettingsPage } from 'bobby-hands';
@@ -22,6 +23,7 @@ import {
   init,
   missing,
   onState,
+  setSetting,
   setSwitch,
   stopBobby,
   wake,
@@ -77,6 +79,10 @@ function useSubscribe(sub: (fn: () => void) => () => void) {
 
 export default function App() {
   const started = useRef(false);
+  const [keyText, setKeyText] = useState('');
+  const [name, setName] = useState('');
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
   useTick(1000);
   useSubscribe(onState);
   useSubscribe(onLog);
@@ -146,6 +152,19 @@ export default function App() {
     { label: 'keep-alive', on: !!status.keepAlive },
   ];
   const names = Object.keys(st.env).sort();
+  const saveKey = async () => {
+    if (!keyText.trim()) return;
+    setNote((await setSetting('OPENAI_API_KEY', keyText)) ?? 'Stored the OpenAI API key.');
+    setKeyText('');
+  };
+  const saveOther = async () => {
+    if (!name.trim()) return;
+    const err = await setSetting(name, value);
+    setNote(err ?? `${value.trim() ? 'Stored' : 'Removed'} ${name.trim().toUpperCase()}.`);
+    if (err) return;
+    setName('');
+    setValue('');
+  };
   const unlock = hands.unlockStatus();
   const unlockLine = !unlock.secureLockSet
     ? 'The phone has no PIN lock, so there is nothing to unlock.'
@@ -158,7 +177,7 @@ export default function App() {
   return (
     <View style={styles.screen}>
       <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>Bobby</Text>
         <Text style={miss.length ? styles.warn : styles.good}>
           {!st.ready ? 'Starting…' : miss.length ? `Not ready: ${miss.join(', ')}` : 'Ready. Open the app to wake Bobby.'}
@@ -240,8 +259,53 @@ export default function App() {
           HUB_TOKEN {st.env.HUB_TOKEN || '…'}
         </Text>
 
+        <Text style={styles.h}>Settings</Text>
+        <Text style={styles.small}>
+          OpenAI API key ({st.env.OPENAI_API_KEY ? 'stored' : 'not stored'}). Bobby thinks and talks with it. It
+          stays on this phone and is never shown again.
+        </Text>
+        <View style={styles.row}>
+          <TextInput
+            style={styles.input}
+            value={keyText}
+            onChangeText={setKeyText}
+            placeholder="sk-..."
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <Pressable style={styles.btn} onPress={() => void saveKey()}>
+            <Text style={styles.btnText}>Save</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.small}>Any other setting, by name. An empty value removes it.</Text>
+        <View style={styles.row}>
+          <TextInput
+            style={styles.input}
+            value={name}
+            onChangeText={setName}
+            placeholder="NAME"
+            autoCapitalize="characters"
+            autoCorrect={false}
+          />
+          <TextInput
+            style={styles.input}
+            value={value}
+            onChangeText={setValue}
+            placeholder="value"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <Pressable style={styles.btn} onPress={() => void saveOther()}>
+            <Text style={styles.btnText}>Save</Text>
+          </Pressable>
+        </View>
+        {note ? <Text style={styles.small}>{note}</Text> : null}
+
         <Text style={styles.h}>Stored settings ({names.length})</Text>
-        <Text style={styles.small}>{names.length ? names.join('\n') : 'None. Run app/tools/push-config.mjs.'}</Text>
+        <Text style={styles.small}>
+          {names.length ? names.join('\n') : 'None. Type your OpenAI API key above, or run app/tools/push-config.mjs from a laptop.'}
+        </Text>
         {EXPECTED_ENV.some((n) => !st.env[n]) && st.ready ? (
           <Text style={styles.warn}>Not stored yet: {EXPECTED_ENV.filter((n) => !st.env[n]).join(', ')}</Text>
         ) : null}
@@ -270,6 +334,7 @@ const styles = StyleSheet.create({
   warn: { color: '#C2410C', marginTop: 6 },
   btn: { backgroundColor: '#7C5CFF', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
   btnText: { color: '#fff', fontWeight: '600' },
+  input: { flex: 1, borderWidth: 1, borderColor: '#C9C9D1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, fontSize: 15, color: '#1B1640' },
   lights: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   light: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   small: { fontSize: 13, color: '#444' },

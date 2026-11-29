@@ -12,6 +12,7 @@ import {
   parseEnv,
   saveEnv,
   saveSwitch,
+  withSetting,
   type Switches,
 } from './settings';
 import type { MouthHandle, Part, Stoppable } from './types';
@@ -102,6 +103,22 @@ export async function setSwitch(part: Part, on: boolean) {
   log(`${part} switched ${on ? 'on' : 'off'}`);
 }
 
+/**
+ * Stores one setting typed on the settings screen (an empty value removes it) and restarts the
+ * parts, like a pushed config does. Returns what was wrong with it, or null. The value is never logged.
+ */
+export async function setSetting(name: string, value: string): Promise<string | null> {
+  await init();
+  const next = withSetting(state.env, name, value);
+  if ('error' in next) return next.error;
+  const env = await ensureToken(await saveEnv(next.env));
+  set({ env });
+  hands.configure(env.HUB_TOKEN);
+  log(`settings: ${value.trim() ? 'stored' : 'removed'} ${name.trim().toUpperCase()}; restarting parts`);
+  restartParts();
+  return null;
+}
+
 /** Settings the real packages read (by name; see mind/MERGE.md and mouth/MERGE.md). Shown as a
  *  warning on the settings screen when not stored; they don't block waking. */
 export const EXPECTED_ENV = ['OPENAI_API_KEY', 'HUB_TOKEN'];
@@ -112,7 +129,7 @@ export function missing(): string[] {
   const out: string[] = [];
   if (!s.accessibility) out.push('accessibility');
   if (!s.microphone) out.push('microphone');
-  if (Object.keys(state.env).filter((n) => n !== 'HUB_TOKEN').length === 0) out.push('config (run push-config)');
+  if (Object.keys(state.env).filter((n) => n !== 'HUB_TOKEN').length === 0) out.push('settings (type your OpenAI API key below)');
   return out;
 }
 

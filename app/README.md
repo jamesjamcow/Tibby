@@ -36,7 +36,10 @@ Phone: Developer options on, USB debugging on, plugged in, `adb devices` shows i
 4. **Permissions.** `../hands/tools/grant.sh dev.bobby.app` grants them over adb. Without it, open
    Bobby and press each "Grant" on the settings screen: accessibility (turn on "Bobby Hands"),
    notification access, post notifications, microphone.
-5. **Keys.** Put every key in the repo-root `.env` (copy from `env/*.env`). At least
+5. **Keys.** With no laptop: open Bobby's settings screen and, under "Settings", type the OpenAI
+   API key and tap Save. Any other setting can be typed there by name (`CONTACTS`, `MIND_CONFIRM`,
+   ...); an empty value removes it. Values are stored in the phone's secure storage and never shown.
+   From a laptop: put every key in the repo-root `.env` (copy from `env/*.env`). At least
    `ANTHROPIC_API_KEY` (Mind) and `OPENAI_API_KEY` (Mouth and Caller), plus `CONTACTS` /
    `CALL_ALLOWLIST` if used. Then
    ```sh
