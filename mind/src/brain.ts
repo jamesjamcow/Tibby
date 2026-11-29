@@ -11,7 +11,7 @@ import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
-import { escapeRe, findContact, parseContactBook, parseContacts as parseContactsV1, sharedFirstName, type Contact } from "./contacts";
+import { contactsFromHands, escapeRe, findContact, mentioned, parseContactBook, parseContacts as parseContactsV1, sharedFirstName, type Contact } from "./contacts";
 import { InMemoryStore, Memory, type KeyValueStore } from "./memory";
 import { RecipeBook } from "./recipes";
 import { closeOverlay, firstTargetVisible, runScript } from "./script";
@@ -187,6 +187,9 @@ export class Brain {
   /** What is installed on this phone, as far as the Mind knows. */
   apps: AppInventory;
   private appsAskedAt = 0;
+  /** The phone's address book, from Hands. Kept in memory only; see contactsCtx and routerInput. */
+  private phoneBook: Contact[] = [];
+  private contactsAskedAt = 0;
   /** Hands answered `apps` at least once, so asking again is worth it. */
   private handsListsApps = false;
   memory: Memory;
@@ -272,9 +275,17 @@ export class Brain {
     return this.o.askMax ?? 1;
   }
 
-  private contactsCtx() {
+  /** The people the owner typed into CONTACTS, and the ones Bobby learned. */
+  private ownContacts(): Contact[] {
     const learned = this.memory.contacts.filter((c) => !this.book.some((b) => b.name === c.name));
-    return { contacts: [...this.book, ...learned], now: this.now, apps: this.apps };
+    return [...this.book, ...learned];
+  }
+
+  /** Everyone a shortcut can reach: the owner's own list first, then the phone's address book. */
+  private contactsCtx() {
+    const own = this.ownContacts();
+    const names = new Set(own.map((c) => c.name.toLowerCase()));
+    return { contacts: [...own, ...this.phoneBook.filter((c) => !names.has(c.name.toLowerCase()))], now: this.now, apps: this.apps };
   }
 
   stop() {
@@ -391,7 +402,7 @@ export class Brain {
         }
         if (!m.hands) for (const id of [...this.handsWaits]) this.o.hub.cancelWait(id);
         if (!m.hands && this.teaching?.phase === "watching") void this.endTeach(this.teaching.actions > 0);
-        if (!handsWas && m.hands) void this.askCaps().then(() => this.askApps());
+        if (!handsWas && m.hands) void this.askCaps().then(() => Promise.all([this.askApps(), this.askContacts()]));
         if (!m.caller && this.current?.callId) this.o.hub.cancelWait(this.current.callId);
         break;
       }
@@ -505,6 +516,25 @@ export class Brain {
     else if (!this.handsListsApps) this.o.log(`mind: hands sent no app list; ${this.apps.complete ? "using MIND_APPS" : "installed apps are unknown until they are seen or tried"}`);
   }
 
+  /**
+   * Asks Hands for the phone's address book (PROTOCOL-V2.md, "Contacts"). An older Hands doesn't
+   * list the feature and isn't asked. The names and numbers are never logged.
+   */
+  private async askContacts() {
+    const features = this.caps?.features;
+    if (!this.peers.hands || this.stopped || !Array.isArray(features) || !features.includes("contacts")) return;
+    this.contactsAskedAt = Date.now();
+    const id = this.o.hub.nextId();
+    const wait = this.o.hub.waitFor(id, 4000);
+    this.send({ type: "contacts", to: "hands", id });
+    const r = await wait;
+    if (!r || r.type !== "contacts_result") return;
+    this.phoneBook = contactsFromHands(r.contacts);
+    // Not readable yet (the owner hasn't allowed it): ask again at the next wake, not in ten minutes.
+    if (!Array.isArray(r.contacts)) this.contactsAskedAt = 0;
+    this.o.log(Array.isArray(r.contacts) ? `mind: contacts: ${this.phoneBook.length} from the phone's address book` : `mind: the phone's address book can't be read (${r.error ?? "no reason given"})`);
+  }
+
   private takeApps(list: unknown) {
     const apps = appsFromHands(list);
     if (!apps.length) return;
@@ -533,6 +563,8 @@ export class Brain {
     this.peers.mouth = true;
     // Apps come and go: a list that is getting old is fetched again while the user starts talking.
     if (this.handsListsApps && Date.now() - this.appsAskedAt > APPS_FRESH_MS) void this.askApps();
+    // So is the address book, and the permission to read it may have been granted since.
+    if (Date.now() - this.contactsAskedAt > APPS_FRESH_MS) void this.askContacts();
     const count = Math.min(this.undigested, 8);
     const fresh = count > 0 ? this.notifications.slice(-count) : [];
     this.undigested = 0;
@@ -876,7 +908,7 @@ export class Brain {
     }
     if (!subgoals.length) subgoals.push({ goal: String(t.goal || t.title || ""), done_when: { describe: String(t.goal || "") }, risk: "safe" });
     const goal = String(t.goal || t.title || "");
-    const who = this.contactsCtx().contacts.find((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
+    const who = this.ownContacts().find((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
     return {
       kind: "phone",
       title: String(t.title || "Task"),
@@ -940,7 +972,11 @@ export class Brain {
     // Only a screen read just now (or by the running task) says what the phone shows: an old
     // read names an app that may be long gone.
     if (shown?.app && (t || Date.now() - Number(shown.readAt ?? 0) <= SCREEN_FRESH_MS)) lines.push(`Phone shows: ${appLabel(shown.app)}`);
-    const people = this.contactsCtx().contacts.map((c) => `${c.name}${c.phone ? " (phone)" : ""}${c.email ? " (email)" : ""}`);
+    // The owner's own list as always. From the phone's address book, only the people named in what
+    // was said: the rest of it stays on the phone.
+    const own = this.ownContacts();
+    const talk = [heard, clar?.answer ?? "", ...this.convo.slice(-9, -1).map((c) => c.text)].join(" ");
+    const people = [...own, ...mentioned(this.contactsCtx().contacts.slice(own.length), talk)].map((c) => `${c.name}${c.phone ? " (phone)" : ""}${c.email ? " (email)" : ""}`);
     lines.push(`Contacts: ${people.join(", ") || "none"}`);
     const notifs = this.notifications.slice(-8);
     lines.push(notifs.length ? `Recent notifications, newest last:\n${notifs.map((n) => `- ${notifLine(n)} (${ago(n.at)})`).join("\n")}` : "Recent notifications: none");
@@ -1827,7 +1863,7 @@ export class Brain {
     if (!t || t.correctedName) return null;
     const about = t.plan.kind === "call" ? t.plan.call!.name : `${t.plan.title} ${t.plan.goal}`;
     const people = new Set<string>();
-    for (const c of this.contactsCtx().contacts) people.add(c.name.split(/\s+/)[0]);
+    for (const c of this.ownContacts()) people.add(c.name.split(/\s+/)[0]);
     for (const n of this.notifications) {
       const first = n.title.split(/\s+/)[0];
       if (/^[A-Z][a-z]+$/.test(first)) people.add(first);

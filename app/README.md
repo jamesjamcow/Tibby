@@ -35,7 +35,9 @@ Phone: Developer options on, USB debugging on, plugged in, `adb devices` shows i
    a missing keep rule (app-side fallback: `expo-build-properties` `android.extraProguardRules`).
 4. **Permissions.** `../hands/tools/grant.sh dev.bobby.app` grants them over adb. Without it, open
    Bobby and press each "Grant" on the settings screen: accessibility (turn on "Bobby Hands"),
-   notification access, post notifications, microphone.
+   notification access, post notifications, microphone. "Contacts" is optional: with it Bobby can
+   text, call and email anyone in the phone's address book by name. The address book stays on the
+   phone; the model is told only the names of people you bring up.
 5. **Keys.** Put every key in the repo-root `.env` (copy from `env/*.env`). At least
    `ANTHROPIC_API_KEY` (Mind) and `OPENAI_API_KEY` (Mouth and Caller), plus `CONTACTS` /
    `CALL_ALLOWLIST` if used. Then

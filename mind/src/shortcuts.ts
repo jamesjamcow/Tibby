@@ -176,6 +176,12 @@ function recipient(ctx: ShortcutCtx, name: string): { contact: Contact | null; n
   return { contact, name: contact?.name ?? cap(clean(name)) };
 }
 
+/**
+ * Someone the owner typed into CONTACTS (or Bobby learned). The whole address book is not that:
+ * with MIND_CONFIRM=unknown_contacts, a send to someone only found there is still confirmed.
+ */
+const trusted = (c: Contact | null | undefined) => !!c && !c.fromPhone;
+
 function err(e: string) {
   return { error: e };
 }
@@ -260,7 +266,7 @@ const email: Shortcut = {
       shortcut: "email.send",
       doneSay: `Sent it to ${r.name}.`,
       slots: { to: r.name, subject, body },
-      recipient: { name: r.name, known: !!r.contact },
+      recipient: { name: r.name, known: trusted(r.contact) },
     };
   },
 };
@@ -313,7 +319,7 @@ const sms: Shortcut = {
       shortcut: "sms.send",
       doneSay: `Texted ${r.name}.`,
       slots: { to: r.name, body },
-      recipient: { name: r.name, known: !!r.contact },
+      recipient: { name: r.name, known: trusted(r.contact) },
     };
   },
 };
@@ -354,7 +360,7 @@ const callAi: Shortcut = {
       ],
       shortcut: "call.ai",
       slots: { to: name, goal },
-      recipient: { name, known: true },
+      recipient: { name, known: trusted(c) },
       call: { name, number: c.phone, goal },
     };
   },
@@ -402,7 +408,7 @@ const dial: Shortcut = {
       shortcut: "phone.dial",
       doneSay: `It's ringing ${name}.`,
       slots: { to: name },
-      recipient: { name, known: !!c },
+      recipient: { name, known: trusted(c) },
     };
   },
 };

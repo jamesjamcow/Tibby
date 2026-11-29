@@ -1,8 +1,9 @@
 // The people Bobby knows. CONTACTS is `Name=+14155550123,Sam=+14155550124|sam@example.com,Mo=mo@example.com`:
 // each value is an E.164 number, an email, or both joined by `|`. More can be learned at run time
-// (memory) and, later, read from the phone's contacts.
+// (memory), and the phone's own address book is read through Hands (`contacts`, PROTOCOL-V2.md).
 
-export type Contact = { name: string; phone?: string; email?: string };
+/** `fromPhone`: read from the phone's address book, not typed into CONTACTS by the owner. */
+export type Contact = { name: string; phone?: string; email?: string; fromPhone?: boolean };
 
 const E164 = /^\+\d{6,15}$/;
 const EMAIL = /^[^\s@,|]+@[^\s@,|]+\.[^\s@,|]+$/;
@@ -22,6 +23,31 @@ export function parseContactBook(s: string | undefined): Contact[] {
     if (c.phone || c.email) out.push(c);
   }
   return out;
+}
+
+/** Hands' `contacts_result.contacts`: people with a name and a number or an email. Anything else is dropped. */
+export function contactsFromHands(list: unknown): Contact[] {
+  const out: Contact[] = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const name = typeof x?.name === "string" ? x.name.replace(/\s+/g, " ").trim() : "";
+    if (!name || name.length > 80) continue;
+    const c: Contact = { name, fromPhone: true };
+    if (typeof x.phone === "string" && /^\+?\d{3,15}$/.test(x.phone)) c.phone = x.phone;
+    if (typeof x.email === "string" && EMAIL.test(x.email)) c.email = x.email;
+    if (c.phone || c.email) out.push(c);
+  }
+  return out;
+}
+
+/**
+ * The people in `book` that `text` names: one word of their name is a word of the text, ignoring
+ * case and a trailing 's. Used to tell the model about someone from the address book only when
+ * the user has brought them up.
+ */
+export function mentioned(book: Contact[], text: string, max = 12): Contact[] {
+  const said = new Set(text.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1));
+  if (said.size === 0) return [];
+  return book.filter((c) => c.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => said.has(w))).slice(0, max);
 }
 
 /** Name -> phone, the v1 shape (only contacts with a number). */

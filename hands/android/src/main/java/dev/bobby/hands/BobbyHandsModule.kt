@@ -77,6 +77,7 @@ class BobbyHandsModule : Module() {
           .isNotificationListenerAccessGranted(ComponentName(c, HandsNotificationListener::class.java)),
         "notifications" to c.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
         "microphone" to (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED),
+        "contacts" to Contacts.granted(c),
         "hubRunning" to Hub.running,
         "tokenSet" to !HandsPrefs.token(c).isNullOrEmpty(),
         "keepAlive" to KeepAliveService.running,

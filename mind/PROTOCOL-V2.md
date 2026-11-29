@@ -76,6 +76,18 @@ The Mind decides where a request goes from what the user wants and which apps th
 
 Not needed any more: `WEB_SEARCH`. On a phone with two browsers and the Google app it opens Android's app chooser, so the Mind sends `{"do":"open","uri":"https://www.google.com/search?q=..."}` (the default browser) instead. Finding places is `{"do":"open","uri":"geo:0,0?q=coffee%20shops%20near%20me","pkg":"com.google.android.apps.maps"}`; only a request to be taken somewhere ("navigate to", "take me to") sends `google.navigation:q=`.
 
+## Contacts (Mind ↔ Hands)
+
+The people Bobby can text, call and email by name are the ones typed into `CONTACTS` plus the phone's address book, which only Hands can read (caps feature `contacts`, Android's READ_CONTACTS permission, granted on the settings screen).
+
+| Request / field | What the Mind does with it | Without it |
+|---|---|---|
+| `{"type":"contacts","to":"hands","id":"m7"}` → `{"type":"contacts_result","re":"m7","ok":true,"contacts":[{"name":"Priya Shah","phone":"+14165550101","email":"priya@example.com"}]}` | Asked when Hands appears and again at a wake once the last answer is 10 minutes old. One entry per person with a number or an address: of several numbers the default, else a mobile, else the first, in E.164 when Android has it. Kept in memory only, never stored or logged. Shortcuts match and resolve names against all of it in code. The router is told only the names (never numbers or addresses) of people named in what the user said or in the recent conversation. | Hands doesn't list the feature: not asked; only `CONTACTS` is known. |
+| `{"type":"contacts_result","re":"m7","ok":false,"error":"no_permission"}` | The address book is dropped; `CONTACTS` still works. | - |
+| The watch stream | The hub replaces `contacts` with `count` in the copy it sends to watch clients. | - |
+
+Someone found only in the address book is not a "known" contact for `MIND_CONFIRM=unknown_contacts`: a send to them is still confirmed. `CONTACTS` wins over an address-book entry with the same name.
+
 ## Teaching by showing (Mouth, Mind, Hands)
 
 The user says they'll show Bobby something, does it on the phone, and says done; the Mind keeps it as a skill. How it works and how it was chosen: `mind/TEACHING.md`.

@@ -39,7 +39,7 @@ const mind = startMind({ hubUrl: "ws://127.0.0.1:8765", token, env, log, hints, 
 | `src/script.ts` | Replays a taught skill: finding controls again, checks, tips, scrolling. |
 | `TEACHING.md` | How teaching works, and the four approaches measured against each other. |
 | `src/memory.ts` | Memory and the `KeyValueStore` interface. |
-| `src/contacts.ts` | `CONTACTS` parsing (number, email or both). |
+| `src/contacts.ts` | `CONTACTS` parsing (number, email or both), and the phone's address book from Hands (`contacts`, see PROTOCOL-V2.md). |
 | `src/model.ts` | The one door to the models: OpenAI Responses API over fetch. |
 | `src/prompts.ts` | Instructions and JSON schemas for router, executor, escalation, check. |
 | `src/screen.ts` | Screen descriptions, fingerprints, code checks, stable targets. |

@@ -155,6 +155,15 @@ class HandsService : AccessibilityService() {
           JSONObject().put("type", "apps_result").apply { reId(o)?.let { put("re", it) } }.put("error", e.toString())
         })
       }
+      "contacts" -> side.execute {
+        // Names and numbers go to the Mind only; nothing of them is logged.
+        reply(try {
+          if (Contacts.granted(this)) Protocol.contactsResult(reId(o), Contacts.read(this))
+          else Protocol.contactsResult(reId(o), null, "no_permission")
+        } catch (e: Exception) {
+          Protocol.contactsResult(reId(o), null, e.javaClass.simpleName)
+        })
+      }
       "caps" -> side.execute {
         val (w, h) = screenSize()
         reply(try { Caps.collect(this, reId(o), w, h) } catch (e: Exception) {

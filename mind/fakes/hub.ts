@@ -128,6 +128,9 @@ export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
     } else if (m.type === "apps") {
       const apps = phone.apps();
       if (apps) fromHands({ type: "apps_result", re: m.id, apps });
+    } else if (m.type === "contacts") {
+      if (phone.contactsError) fromHands({ type: "contacts_result", re: m.id, ok: false, error: phone.contactsError });
+      else if (phone.addressBook) fromHands({ type: "contacts_result", re: m.id, ok: true, contacts: phone.addressBook });
     } else if (m.type === "observe") {
       const r = phone.observe(m.on !== false, fromHands);
       if (r) {
