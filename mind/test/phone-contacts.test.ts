@@ -62,6 +62,17 @@ test("a name is a whole word in scripts that write vowels as marks", () => {
   assert.deepEqual(mentioned(book, "call रामू now"), []);
 });
 
+test("a send to someone only in the address book is still confirmed under unknown_contacts", () => {
+  const idx = new ShortcutIndex();
+  const ctx = { contacts: [{ name: "Alex", phone: "+14155550123" }, ...contactsFromHands(BOOK)], now: new Date("2026-11-28T10:00:00") };
+  const known = (id: string, slots: Record<string, string>) => (idx.plan(id, slots, ctx) as any).recipient.known;
+  assert.equal(known("sms.send", { to: "Alex", body: "hi" }), true, "typed into CONTACTS by the owner");
+  assert.equal(known("sms.send", { to: "Priya", body: "hi" }), false);
+  assert.equal(known("email.send", { to: "Priya", body: "hi" }), false);
+  assert.equal(known("phone.dial", { to: "Tom" }), false);
+  assert.equal(known("call.ai", { to: "Grandma", goal: "Say hi." }), false);
+});
+
 const USED = /4165550101|priya@example\.com/;
 
 test("on the phone: texting someone from the address book needs no model call, and the model hears only of people named", async () => {
@@ -131,6 +142,9 @@ test("on the phone: one answer to 'Which Priya?' goes to every command that is f
     assert.equal(t.fromMind("ask_request").length, 1, "asked once");
     assert.equal(t.hub.phone.texts[0].to, "+14165550110");
     assert.deepEqual(t.acts().filter((a) => /^tel:/.test(a.uri ?? "")).map((a) => a.uri), ["tel:+14165550110"], "and the call is to the same Priya");
+    // Another shared first name in between (two Toms) doesn't stop the answer reaching the last command.
+    const all = sharedRecipient(contactsFromHands([...BOOK, { name: "Priya Nair", phone: "+14165550110" }, { name: "Tom Lee", phone: "+14165550112" }]), "text Priya Nair hi, then call Tom, then call Priya", [{ said: "text Priya Nair hi", to: "Priya Nair" }, { said: "call Tom", to: "Tom Okafor" }, { said: "call Priya", to: "Priya Shah" }], "Priya");
+    assert.deepEqual([all?.first, all?.at], ["Priya", "text Priya Nair hi, then call Tom, then call Priya".lastIndexOf("Priya")]);
   } finally {
     await t.close();
   }

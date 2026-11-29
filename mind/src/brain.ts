@@ -761,7 +761,7 @@ export class Brain {
       // A shortcut is about to act on a first name two contacts share: settled in code, with no
       // model call. (Anything else that mentions the name is the router's to judge.)
       // Who each matched command is for, in the order said (one plan per command).
-      const forWhom = (l: NonNullable<typeof local>) => sharedRecipient(ctx.contacts, text, l.matches.map((m, i) => ({ said: l.plans[i].said ?? "", to: m.slots.to ?? "" })));
+      const forWhom = (l: NonNullable<typeof local>, only?: string) => sharedRecipient(ctx.contacts, text, l.matches.map((m, i) => ({ said: l.plans[i].said ?? "", to: m.slots.to ?? "" })), only);
       const shared = local && this.askMax > 0 ? forWhom(local) : null;
       if (shared) {
         const q: Question = { question: `Which ${shared.first}?`, options: shared.names.slice(0, 4) };
@@ -773,11 +773,11 @@ export class Brain {
         if (a.kind === "none") void this.progress(null, `Going with ${name}.`, "when_idle");
         // The answer goes to every command that is for that first name ("text Priya ..., then call
         // Priya"), and only to who it is for: the same name inside a message stays as it was said.
-        for (let at: number | undefined = shared.at, n = 0; at !== undefined && n < 8; n++) {
+        // Each pass settles one command, so there are at most as many passes as commands.
+        for (let at: number | undefined = shared.at, left = local!.matches.length; at !== undefined && left > 0; left--) {
           text = text.slice(0, at) + name + text.slice(at + shared.first.length);
           local = this.shortcuts.matchUtterance(text, ctx);
-          const next = local ? forWhom(local) : null;
-          at = next && next.first === shared.first ? next.at : undefined;
+          at = local ? forWhom(local, shared.first)?.at : undefined;
         }
       }
       if (local) {

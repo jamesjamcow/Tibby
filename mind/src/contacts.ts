@@ -107,9 +107,10 @@ export function sharedFirstName(book: Contact[], text: string): { first: string;
  * name inside a message's own words or its subject ("text Alex I'm meeting Priya") is not a
  * recipient. `commands` are, in the order said, each matched command as it stands in `text` and
  * the name its shortcut settled on; the recipient is the first place that command has the name.
- * `at` is where the shared first name sits in `text`.
+ * `at` is where the shared first name sits in `text`. With `only`, other shared first names are
+ * passed over: the next recipient of that first name is the one wanted.
  */
-export function sharedRecipient(book: Contact[], text: string, commands: { said: string; to: string }[]): { first: string; names: string[]; at: number } | null {
+export function sharedRecipient(book: Contact[], text: string, commands: { said: string; to: string }[], only?: string): { first: string; names: string[]; at: number } | null {
   let from = 0;
   for (const { said, to } of commands) {
     const start = Math.max(text.indexOf(said, from), from);
@@ -121,7 +122,7 @@ export function sharedRecipient(book: Contact[], text: string, commands: { said:
     // What was said of the name: the first name, or a contact's whole name when that is what follows.
     const whole = book.map((c) => c.name).sort((a, b) => b.length - a.length).find((n) => new RegExp(`^${escapeRe(n)}(?!${WORD_CHAR})`, "iu").test(text.slice(at)));
     const shared = sharedFirstName(book, whole ?? text.slice(at, at + first.length));
-    if (shared) return { ...shared, at };
+    if (shared && (!only || shared.first === only)) return { ...shared, at };
   }
   return null;
 }
