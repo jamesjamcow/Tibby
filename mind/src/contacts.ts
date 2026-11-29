@@ -39,15 +39,29 @@ export function contactsFromHands(list: unknown): Contact[] {
   return out;
 }
 
+/** A letter or a digit in any script. (`\b` only knows ASCII, so it can't end a name like 李雷.) */
+const WORD_CHAR = "[\\p{L}\\p{N}]";
+/** `name` as whole words, with a possessive allowed: group 1 is what comes before it. */
+const nameIn = (name: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(name)}(?:['’]s)?(?!${WORD_CHAR})`, "iu");
+
 /**
- * The people in `book` that `text` names: one word of their name is a word of the text, ignoring
- * case and a trailing 's. Used to tell the model about someone from the address book only when
- * the user has brought them up.
+ * The people in `book` that `text` names: their whole name is in it (any case), or one word of
+ * their name is written in it as a name, capitalised, and not only because it starts a sentence
+ * ("What may I do?" doesn't name May Kim; "is May coming?" does). Used to tell the model about
+ * someone from the address book only when the user has brought them up.
  */
 export function mentioned(book: Contact[], text: string, max = 12): Contact[] {
-  const said = new Set(text.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1));
-  if (said.size === 0) return [];
-  return book.filter((c) => c.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => said.has(w))).slice(0, max);
+  const names = new Set<string>();
+  let sentenceStart = true;
+  let last = 0;
+  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    if (/[.!?\n]/.test(text.slice(last, m.index))) sentenceStart = true;
+    const w = m[0];
+    if (!sentenceStart && w[0] !== w[0].toLowerCase()) names.add(w.toLowerCase());
+    sentenceStart = false;
+    last = m.index + w.length;
+  }
+  return book.filter((c) => nameIn(c.name).test(text) || c.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => names.has(w))).slice(0, max);
 }
 
 /** Name -> phone, the v1 shape (only contacts with a number). */
@@ -80,10 +94,36 @@ export function sharedFirstName(book: Contact[], text: string): { first: string;
   }
   for (const [first, group] of byFirst) {
     if (group.length < 2) continue;
-    if (!new RegExp(`\\b${escapeRe(first)}(?:'s)?\\b`, "i").test(text)) continue;
-    const settled = group.some((c) => c.name.toLowerCase() === first || new RegExp(`\\b${escapeRe(c.name)}\\b`, "i").test(text));
+    if (!nameIn(first).test(text)) continue;
+    const settled = group.some((c) => c.name.toLowerCase() === first || nameIn(c.name).test(text));
     if (settled) continue;
     return { first: group[0].name.trim().split(/\s+/)[0], names: group.map((c) => c.name) };
+  }
+  return null;
+}
+
+/**
+ * sharedFirstName for who the matched shortcuts are for, and nothing else in the request: a first
+ * name inside a message's own words ("text Alex I'm meeting Priya") is not a recipient.
+ * `recipients` are, in the order said, the name each shortcut settled on and the words it will
+ * send (skipped over). `at` is where the shared first name sits in `text`.
+ */
+export function sharedRecipient(book: Contact[], text: string, recipients: { to: string; words?: string }[]): { first: string; names: string[]; at: number } | null {
+  let from = 0;
+  for (const { to, words } of recipients) {
+    const first = to.trim().split(/\s+/)[0];
+    const m = first ? nameIn(first).exec(text.slice(from)) : null;
+    if (!m) continue;
+    const at = from + m.index + m[1].length;
+    // What was said of the name: the first name, or a contact's whole name when that is what follows.
+    const whole = book.map((c) => c.name).sort((a, b) => b.length - a.length).find((n) => new RegExp(`^${escapeRe(n)}(?!${WORD_CHAR})`, "iu").test(text.slice(at)));
+    const said = whole ?? text.slice(at, at + first.length);
+    from = at + said.length;
+    const shared = sharedFirstName(book, said);
+    if (shared) return { ...shared, at };
+    const sent = (words ?? "").toLowerCase().replace(/\.$/, "");
+    const i = sent ? text.toLowerCase().indexOf(sent, from) : -1;
+    if (i >= 0) from = i + sent.length;
   }
   return null;
 }
@@ -95,7 +135,7 @@ export function leadingContact(book: Contact[], text: string): { contact: Contac
   // Every full name before any first name: "Sam Lee ..." must not match Sam Park by his first name.
   for (const nameOf of [(c: Contact) => c.name, (c: Contact) => c.name.split(/\s+/)[0]]) {
     for (const c of sorted) {
-      const re = new RegExp(`^${escapeRe(nameOf(c))}(?:'s)?\\b[\\s,:]*`, "i");
+      const re = new RegExp(`^${escapeRe(nameOf(c))}(?:'s)?(?!${WORD_CHAR})[\\s,:]*`, "iu");
       const m = re.exec(t);
       if (m) return { contact: c, rest: t.slice(m[0].length) };
     }

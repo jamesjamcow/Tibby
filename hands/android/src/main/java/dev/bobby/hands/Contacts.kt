@@ -12,7 +12,7 @@ data class ContactRow(
   val name: String,
   val phone: String? = null,
   val email: String? = null,
-  /** The owner marked this number or address as the default one. */
+  /** The owner marked this number or address as the person's default one. */
   val primary: Boolean = false,
   val mobile: Boolean = false,
 )
@@ -61,11 +61,12 @@ object Contacts {
   /** Every person with a number or an email address. Needs READ_CONTACTS (see [granted]). */
   fun read(c: Context): List<PhoneContact> {
     val rows = ArrayList<ContactRow>()
-    val cols = arrayOf(Data.CONTACT_ID, Data.DISPLAY_NAME, Data.MIMETYPE, Data.DATA1, Phone.NORMALIZED_NUMBER, Phone.TYPE, Data.IS_PRIMARY, Data.IS_SUPER_PRIMARY)
+    // IS_SUPER_PRIMARY is the default across the whole (aggregated) contact; IS_PRIMARY is per account.
+    val cols = arrayOf(Data.CONTACT_ID, Data.DISPLAY_NAME, Data.MIMETYPE, Data.DATA1, Phone.NORMALIZED_NUMBER, Phone.TYPE, Data.IS_SUPER_PRIMARY)
     c.contentResolver.query(Data.CONTENT_URI, cols, "${Data.MIMETYPE} IN (?,?)", arrayOf(Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE), null)?.use { cur ->
       while (cur.moveToNext()) {
         val name = cur.getString(1) ?: continue
-        val primary = cur.getInt(6) != 0 || cur.getInt(7) != 0
+        val primary = cur.getInt(6) != 0
         if (cur.getString(2) == Phone.CONTENT_ITEM_TYPE) {
           // Android's own E.164 form when it has one, else the number as it was typed.
           val phone = ContactsLogic.dialable(cur.getString(4)) ?: ContactsLogic.dialable(cur.getString(3)) ?: continue

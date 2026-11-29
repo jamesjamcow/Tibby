@@ -11,7 +11,7 @@ import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
 import { cleanQuestion, questionKey, resolveAnswer, spokenQuestion, type Answer, type Question, type RawAnswer } from "./ask";
 import { ShortcutIndex, packageFor } from "./shortcuts";
-import { contactsFromHands, escapeRe, findContact, mentioned, parseContactBook, parseContacts as parseContactsV1, sharedFirstName, type Contact } from "./contacts";
+import { contactsFromHands, escapeRe, findContact, mentioned, parseContactBook, parseContacts as parseContactsV1, sharedRecipient, type Contact } from "./contacts";
 import { InMemoryStore, Memory, type KeyValueStore } from "./memory";
 import { RecipeBook } from "./recipes";
 import { closeOverlay, firstTargetVisible, runScript } from "./script";
@@ -523,15 +523,14 @@ export class Brain {
   private async askContacts() {
     const features = this.caps?.features;
     if (!this.peers.hands || this.stopped || !Array.isArray(features) || !features.includes("contacts")) return;
-    this.contactsAskedAt = Date.now();
     const id = this.o.hub.nextId();
     const wait = this.o.hub.waitFor(id, 4000);
     this.send({ type: "contacts", to: "hands", id });
     const r = await wait;
     if (!r || r.type !== "contacts_result") return;
     this.phoneBook = contactsFromHands(r.contacts);
-    // Not readable yet (the owner hasn't allowed it): ask again at the next wake, not in ten minutes.
-    if (!Array.isArray(r.contacts)) this.contactsAskedAt = 0;
+    // Only a list that arrived is fresh for ten minutes. No answer, or not allowed yet: the next wake asks again.
+    this.contactsAskedAt = Array.isArray(r.contacts) ? Date.now() : 0;
     this.o.log(Array.isArray(r.contacts) ? `mind: contacts: ${this.phoneBook.length} from the phone's address book` : `mind: the phone's address book can't be read (${r.error ?? "no reason given"})`);
   }
 
@@ -760,7 +759,7 @@ export class Brain {
       let local = this.shortcuts.matchUtterance(text, ctx);
       // A shortcut is about to act on a first name two contacts share: settled in code, with no
       // model call. (Anything else that mentions the name is the router's to judge.)
-      const shared = local && this.askMax > 0 ? sharedFirstName(ctx.contacts, text) : null;
+      const shared = local && this.askMax > 0 ? sharedRecipient(ctx.contacts, text, local.matches.map((m) => ({ to: m.slots.to ?? "", words: m.slots.body ?? m.slots.goal }))) : null;
       if (shared) {
         const q: Question = { question: `Which ${shared.first}?`, options: shared.names.slice(0, 4) };
         const a = await this.askUser(null, q);
@@ -769,7 +768,8 @@ export class Brain {
         if (a.kind === "free") return this.utter(text, raw, false, { q, answer: a.text, assumed: false });
         const name = a.kind === "option" ? a.label : q.options[0];
         if (a.kind === "none") void this.progress(null, `Going with ${name}.`, "when_idle");
-        text = text.replace(new RegExp(`\\b${escapeRe(shared.first)}\\b`, "gi"), name);
+        // Only the recipient: the same first name inside the message stays as it was said.
+        text = text.slice(0, shared.at) + name + text.slice(shared.at + shared.first.length);
         local = this.shortcuts.matchUtterance(text, ctx);
       }
       if (local) {
@@ -1599,7 +1599,7 @@ export class Brain {
     const t0 = Date.now();
     const r = await wait;
     // One line per act: on a real phone this is the only record of what was done and how it went.
-    const what = `${a.do}${a.on ? ` ${JSON.stringify(a.on)}` : ""}${a.app ? ` ${a.app}${a.fresh ? " (fresh)" : ""}` : ""}${a.name ? ` ${a.name}` : ""}${a.dir ? ` ${a.dir}` : ""}${a.uri ? ` ${a.uri.slice(0, 60)}` : ""}`;
+    const what = `${a.do}${a.on ? ` ${JSON.stringify(a.on)}` : ""}${a.app ? ` ${a.app}${a.fresh ? " (fresh)" : ""}` : ""}${a.name ? ` ${a.name}` : ""}${a.dir ? ` ${a.dir}` : ""}${a.uri ? ` ${/^(?:sms|smsto|tel|mailto):/i.test(a.uri) ? `${a.uri.split(":")[0]}:…` : a.uri.slice(0, 60)}` : ""}`;
     const task = this.current;
     if (task && a.do !== "wait") {
       task.acts += 1;

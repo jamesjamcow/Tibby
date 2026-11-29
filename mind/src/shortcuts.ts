@@ -182,6 +182,13 @@ function recipient(ctx: ShortcutCtx, name: string): { contact: Contact | null; n
  */
 const trusted = (c: Contact | null | undefined) => !!c && !c.fromPhone;
 
+/**
+ * " (+14155550123)" for a sub-goal's words. A sub-goal can be read by the model when its direct
+ * act fails, and it is published as the plan: someone's number or address from the phone's
+ * address book doesn't belong there. The act itself carries it, and their name finds them in any app.
+ */
+const reach = (c: Contact | null | undefined, value: string | undefined) => (value && !c?.fromPhone ? ` (${value})` : "");
+
 function err(e: string) {
   return { error: e };
 }
@@ -236,7 +243,7 @@ const email: Shortcut = {
     const uri = `mailto:${address}?subject=${enc(subject)}&body=${enc(body)}`;
     const subgoals: SubgoalSpec[] = [
       {
-        goal: `Open a new email draft to ${r.name}${address ? ` (${address})` : ""} with subject "${subject}" and body "${body}"`,
+        goal: `Open a new email draft to ${r.name}${reach(r.contact, address)} with subject "${subject}" and body "${body}"`,
         done_when: { text_present: [body], describe: `An email draft is open with the body "${body}"` },
         risk: "safe",
         direct: [{ do: "open", uri }],
@@ -301,7 +308,7 @@ const sms: Shortcut = {
       goal: `Text ${r.name}: "${body}"`,
       subgoals: [
         {
-          goal: `Open a text message to ${r.name} (${number}) with "${body}" typed in`,
+          goal: `Open a text message to ${r.name}${reach(r.contact, number)} with "${body}" typed in`,
           done_when: { text_present: [body], describe: `A message to ${r.name} with "${body}" is ready to send` },
           risk: "safe",
           direct: [{ do: "open", uri: `smsto:${number}?body=${enc(body)}` }],
@@ -390,7 +397,7 @@ const dial: Shortcut = {
       goal: `Start a phone call to ${name}`,
       subgoals: [
         {
-          goal: `Open the dialer with ${name}'s number (${number})`,
+          goal: `Open the dialer with ${name}'s number${reach(c, number)}`,
           done_when: { app: "dialer", describe: "The dialer shows the number" },
           risk: "safe",
           direct: [{ do: "open", uri: `tel:${number}` }],
