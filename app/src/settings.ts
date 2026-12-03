@@ -53,6 +53,25 @@ export async function saveEnv(next: Record<string, string>): Promise<Record<stri
   return env;
 }
 
+/**
+ * The stored env with one setting typed on the settings screen. An empty value removes it.
+ * HUB_TOKEN is made by the app and shared with laptop tools, so it is not edited by hand.
+ */
+export function withSetting(
+  env: Record<string, string>,
+  name: string,
+  value: string,
+): { env: Record<string, string> } | { error: string } {
+  const n = name.trim().toUpperCase();
+  const v = value.trim();
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(n)) return { error: 'A setting name is letters, digits and _, like MIND_CONFIRM.' };
+  if (n === 'HUB_TOKEN') return { error: 'HUB_TOKEN is made by the app.' };
+  const next = { ...env };
+  if (v) next[n] = v;
+  else delete next[n];
+  return { env: next };
+}
+
 /** Makes sure HUB_TOKEN exists; generates a random one if not. */
 export async function ensureToken(env: Record<string, string>): Promise<Record<string, string>> {
   if (env.HUB_TOKEN) return env;

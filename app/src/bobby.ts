@@ -12,6 +12,7 @@ import {
   parseEnv,
   saveEnv,
   saveSwitch,
+  withSetting,
   type Switches,
 } from './settings';
 import type { MouthHandle, Part, Stoppable } from './types';
@@ -102,8 +103,32 @@ export async function setSwitch(part: Part, on: boolean) {
   log(`${part} switched ${on ? 'on' : 'off'}`);
 }
 
+let saving: Promise<unknown> = Promise.resolve();
+
+/**
+ * Stores one setting typed on the settings screen (an empty value removes it) and restarts the
+ * parts, like a pushed config does. Returns what was wrong with it, or null. The value is never logged.
+ */
+export function setSetting(name: string, value: string): Promise<string | null> {
+  // One at a time: each edit starts from what the one before it stored.
+  const done = saving.then(async () => {
+    await init();
+    const next = withSetting(state.env, name, value);
+    if ('error' in next) return next.error;
+    const env = await ensureToken(await saveEnv(next.env));
+    set({ env });
+    hands.configure(env.HUB_TOKEN);
+    log(`settings: ${value.trim() ? 'stored' : 'removed'} ${name.trim().toUpperCase()}; restarting parts`);
+    restartParts();
+    return null;
+  });
+  saving = done.catch(() => null);
+  return done;
+}
+
 /** Settings the real packages read (by name; see mind/MERGE.md and mouth/MERGE.md). Shown as a
- *  warning on the settings screen when not stored; they don't block waking. */
+ *  warning on the settings screen when not stored. Without the OpenAI key Bobby can neither think
+ *  nor talk, so that one also blocks waking (see missing()). */
 export const EXPECTED_ENV = ['OPENAI_API_KEY', 'HUB_TOKEN'];
 
 /** Which required settings are missing (empty means complete). */
@@ -112,7 +137,7 @@ export function missing(): string[] {
   const out: string[] = [];
   if (!s.accessibility) out.push('accessibility');
   if (!s.microphone) out.push('microphone');
-  if (Object.keys(state.env).filter((n) => n !== 'HUB_TOKEN').length === 0) out.push('config (run push-config)');
+  if (!state.env.OPENAI_API_KEY) out.push('OpenAI API key (type it under Settings)');
   return out;
 }
 

@@ -38,7 +38,10 @@ Phone: Developer options on, USB debugging on, plugged in, `adb devices` shows i
    notification access, post notifications, microphone. "Contacts" is optional: with it Bobby can
    text, call and email anyone in the phone's address book by name. The address book stays on the
    phone; the model is told only the names of people you bring up.
-5. **Keys.** Put every key in the repo-root `.env` (copy from `env/*.env`). At least
+5. **Keys.** With no laptop: open Bobby's settings screen and, under "Settings", type the OpenAI
+   API key and tap Save. Any other setting can be typed there by name (`CONTACTS`, `MIND_CONFIRM`,
+   ...); an empty value removes it. Values are stored in the phone's secure storage and never shown.
+   From a laptop: put every key in the repo-root `.env` (copy from `env/*.env`). At least
    `ANTHROPIC_API_KEY` (Mind) and `OPENAI_API_KEY` (Mouth and Caller), plus `CONTACTS` /
    `CALL_ALLOWLIST` if used. Then
    ```sh

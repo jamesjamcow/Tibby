@@ -16,3 +16,12 @@ test('parseEnv and decodeBase64Url', async () => {
   const env = parseEnv(decodeBase64Url(Buffer.from(text).toString('base64url')));
   assert.deepEqual(env, { A: '1', B: 'two words', C: 'x', D: 'é✓' });
 });
+
+test('withSetting: one setting typed on the phone', async () => {
+  const { withSetting } = await import('../src/settings');
+  const env = { HUB_TOKEN: 't', CONTACTS: 'Alex=+14155550123' };
+  assert.deepEqual(withSetting(env, ' openai_api_key ', ' sk-1 \n'), { env: { ...env, OPENAI_API_KEY: 'sk-1' } });
+  assert.deepEqual(withSetting(env, 'CONTACTS', '  '), { env: { HUB_TOKEN: 't' } }, 'an empty value removes it');
+  assert.deepEqual(env, { HUB_TOKEN: 't', CONTACTS: 'Alex=+14155550123' }, 'the stored env is not changed in place');
+  for (const bad of ['', 'two words', '1ST', 'A=B', 'HUB_TOKEN', 'hub_token']) assert.ok('error' in withSetting(env, bad, 'x'), bad);
+});
