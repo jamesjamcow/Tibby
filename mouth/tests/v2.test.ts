@@ -237,8 +237,11 @@ test("server events -> callbacks: transcripts, speaking/listening, tool calls on
 });
 
 test("voice model choice from env", () => {
-  assert.deepEqual(voiceChoice({ OPENAI_API_KEY: "k" }), { model: "gpt-realtime-2.1-mini", missing: null });
-  assert.deepEqual(voiceChoice({ MOUTH_VOICE_MODEL: "gpt-realtime-2.1" }), { model: "gpt-realtime-2.1", missing: "OPENAI_API_KEY" });
+  assert.deepEqual(voiceChoice({ OPENAI_API_KEY: "k", MOUTH_ENGINE: "realtime" }), { engine: "realtime", model: "gpt-realtime-2.1-mini", missing: null });
+  assert.deepEqual(voiceChoice({ MOUTH_ENGINE: "Realtime", MOUTH_VOICE_MODEL: "gpt-realtime-2.1" }), { engine: "realtime", model: "gpt-realtime-2.1", missing: "OPENAI_API_KEY" });
+  // GPT Live is the default engine.
+  assert.deepEqual(voiceChoice({ OPENAI_API_KEY: "k" }), { engine: "live", model: "gpt-live-1.1", missing: null });
+  assert.deepEqual(voiceChoice({ OPENAI_API_KEY: "k", MOUTH_ENGINE: "live", MOUTH_LIVE_MODEL: "gpt-live-1" }), { engine: "live", model: "gpt-live-1", missing: null });
 });
 
 test("a confirmation is dropped when its task finishes, so speech can barge in again", async () => {
