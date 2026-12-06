@@ -2,7 +2,8 @@
 // model with every action's `expect` checked in code, escalation to the vision model when stuck,
 // and a `done_when` check (code first, cheap model second) before anything counts as done.
 
-import type { Check, DoneWhen, HandsAct, ModelFn, Msg, Risk, SubgoalSpec, Target } from "./types";
+import type { Check, Confirm, DoneWhen, HandsAct, ModelFn, Msg, Risk, SubgoalSpec, Target } from "./types";
+import { IRREVERSIBLE_LABEL, impactOfLabel, toImpact } from "./confirm";
 import { CHECK_SCHEMA, ESCALATE_SCHEMA, EXEC_SCHEMA } from "./prompts";
 import { checkScreen, describeCompact, doneInCode, findNode, fingerprint, nodeLabel, opensOnly, settling, stableTarget, unreadable, type DoneCtx } from "./screen";
 import { cleanQuestion, type Question } from "./ask";
@@ -24,8 +25,8 @@ export type ExecDeps = {
   narrate(text: string): void;
   /** Waits while paused (barge-in); "cancelled" when the task was stopped. */
   gate(): Promise<"go" | "cancelled">;
-  /** Asks the user before an irreversible action the sub-goal didn't announce. */
-  confirm(summary: string): Promise<boolean>;
+  /** Asks the user before a critical action the sub-goal didn't announce. */
+  confirm(c: Confirm): Promise<boolean>;
   /** Asks the user a question the screen raised. Always comes back with something to go on. */
   ask(q: Question): Promise<AskOutcome>;
   /** False once this task has used its questions: the model is told to decide by itself. */
@@ -66,7 +67,6 @@ const SETTLE_MS = 700;
 const SETTLE_STEP_MS = 700;
 /** Words in a task that ask for existing text to be changed, so replacing it is what the user wants. */
 const CHANGE_RE = /\b(change|replace|edit|update|rewrite|overwrite|rename|delete|remove|clear|erase|fix|correct)\b/i;
-export const IRREVERSIBLE_LABEL = /^\s*(send|send sms|send message|post|publish|pay|buy|purchase|place order|delete|remove|call|submit|confirm purchase)\b/i;
 
 export class Executor {
   /** The screen the last done check looked at, after waiting for it to load. */
@@ -329,7 +329,7 @@ export class Executor {
         }
         const irreversible = !!a.irreversible || ((a.do === "tap" || a.do === "long_press") && IRREVERSIBLE_LABEL.test(label));
         if (irreversible && !(spec.risk === "irreversible" && run.confirmed)) {
-          const ok = await this.d.confirm(`${label || "This step"} (${run.taskGoal})`);
+          const ok = await this.d.confirm({ impact: impactOfLabel(label) ?? spec.confirm?.impact });
           if (!ok) return { ok: false, cancelled: true, reason: "declined", say: "" };
           run.confirmed = true;
         }
@@ -391,11 +391,18 @@ export class Executor {
 
 // ---------- helpers ----------
 
+/**
+ * A sub-goal the router or the escalation model wrote. Its "impact" decides whether it needs the
+ * user's OK; a plain "risk":"irreversible" with no impact (an older reply) still asks.
+ */
 function toSpec(s: any): SubgoalSpec {
   const dw = s?.done_when ?? {};
+  const impact = toImpact(s?.impact);
+  const risk: Risk = impact || s?.risk === "irreversible" ? "irreversible" : "safe";
   return {
     goal: String(s?.goal ?? ""),
-    risk: (s?.risk === "irreversible" ? "irreversible" : "safe") as Risk,
+    risk,
+    ...(risk === "irreversible" ? { confirm: { impact } } : {}),
     done_when: {
       describe: String(dw.describe ?? s?.goal ?? ""),
       planned: true,

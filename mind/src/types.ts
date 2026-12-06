@@ -184,6 +184,16 @@ export type DoneWhen = Check & { describe: string; planned?: boolean };
 
 export type Risk = "safe" | "irreversible";
 
+/**
+ * What a critical step does, which is the only thing that needs the user's OK (src/confirm.ts):
+ * contacting someone (known contacts too), posting publicly, sharing a file, spending money or
+ * booking, and deleting for good. Everything else is safe.
+ */
+export type Impact = "email" | "text" | "message" | "call" | "post" | "share" | "pay" | "buy" | "order" | "book" | "delete";
+
+/** What the confirmation for a critical step says. `to` is the contact the Mind resolved, never the draft. */
+export type Confirm = { impact?: Impact; to?: string };
+
 export type SubgoalSpec = {
   goal: string;
   done_when: DoneWhen;
@@ -199,8 +209,8 @@ export type SubgoalSpec = {
   failSay?: string;
   /** Never saved or replayed as a recipe (the right taps change from run to run). */
   noRecipe?: boolean;
-  /** For irreversible sub-goals: the one-line summary the user confirms ("Email to Sam: 'I'm late'"). */
-  confirm?: string;
+  /** For irreversible sub-goals: what the confirmation says ("Here's the email to Sam. Am I good to send?"). */
+  confirm?: Confirm;
   /** Bobby's line when this sub-goal starts. */
   say?: string;
   /** From a skill the user taught by showing: the recorded steps, replayed with every check in code. */
@@ -249,8 +259,8 @@ export type TaskPlan = {
   subgoals: SubgoalSpec[];
   shortcut?: string;
   slots?: Record<string, string>;
-  /** Who the task talks to, for the unknown_contacts confirm policy. */
-  recipient?: { name: string; known: boolean };
+  /** The contact the Mind resolved for this task, named in its confirmation. */
+  recipient?: { name: string };
   call?: { name: string; number: string; goal: string };
   /** What Bobby says when it is done ("Sent it to Sam."). */
   doneSay?: string;

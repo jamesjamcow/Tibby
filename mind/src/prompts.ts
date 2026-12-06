@@ -11,7 +11,10 @@ function hintsBlock(hints: string[]): string {
 }
 
 /** When a question to the user is worth its cost. Shared by every role that may ask. */
-const ASK_BAR = `Asking interrupts the user, so it is a last resort. Ask only when both hold: (1) two or more readings fit and they would do visibly different things, or a detail only the user knows is missing and a wrong guess would be sent, paid for or deleted; (2) nothing you were given settles it. Never ask what you can read, infer or safely default, never ask for permission (irreversible steps are confirmed separately), and never ask something the user already answered. "question": one short spoken question. "options": 2 to 4 answers of a few words each (they are read aloud), your own best guess first; [] only for a truly open question.`;
+const ASK_BAR = `Asking interrupts the user, so it is a last resort. Ask only when both hold: (1) two or more readings fit and they would do visibly different things, or a detail only the user knows is missing and a wrong guess would be sent, paid for or deleted; (2) nothing you were given settles it. Never ask what you can read, infer or safely default, never ask for permission (critical steps are confirmed separately), and never ask something the user already answered. "question": one short spoken question. "options": 2 to 4 answers of a few words each (they are read aloud), your own best guess first; [] only for a truly open question.`;
+
+/** Which steps need the user's OK. Shared by the router's sub-goals and the escalation's re-plan. */
+const IMPACT_HELP = `"impact" is "none" unless the step itself is one of these, which wait for the user's OK: "email", "text" or "message" (sends something to another person, contacts the user knows included), "call" (phones someone), "post" (posts publicly), "share" (shares or attaches a file), "pay", "buy", "order" or "book" (spends money or books something), "delete" (deletes something for good: not archiving, and not a trash it can be restored from). Everything else is "none": creating or saving the user's own things (notes, reminders, alarms, timers, events, drafts, settings), opening apps, searching, maps, archiving, and undoing Bobby's own work. Put a step that isn't "none" alone in its own last sub-goal.`;
 
 const DONE_WHEN_HELP = `"done_when" says how to tell the sub-goal is finished by looking at the screen: "app" (app name or package that should be in front, or ""), "text_present" (a short piece of text that will be visible, or ""), "text_absent" (text that will be gone, or ""), and "describe" (one plain sentence). Prefer concrete visible text: it is checked in code.`;
 
@@ -50,7 +53,7 @@ For each task:
 - Reminders: "remind me", "add/set a reminder" with a time is "alarm.set": "label" is what to remember ("Call the dentist"), or "Reminder" when the user didn't say; "day" is "today" or "tomorrow" when they said one. Never ask what a reminder should say. Ask only when it has no time at all. A reminder for a later day than tomorrow is "calendar.add".
 - Before 05:00, "tomorrow" and "tomorrow morning" mean the coming morning, which is today's date: the user hasn't slept yet. Use the same rule for every date you fill in.
 - Maps: "directions to X", "how do I get to X" is "maps.directions" (the route, no navigation). "maps.navigate" only when the user says navigate, start navigation or take me there. "the nearest/closest X" is "maps.nearest". Places near me, as a list, is "maps.search".
-- Otherwise leave "shortcut_id" empty, set "app" to the installed app to open (its package from "Installed apps"; its common name when the list isn't known), and write 0 to 5 "subgoals" in order: none when showing the app is the whole job. Each sub-goal is one checkpoint you can see on screen ("Open Sarah Chen's email", "Write the reply", "Send it"). "risk" is "irreversible" for a step that sends, posts, calls, pays, buys, orders or deletes something; otherwise "safe". Put the irreversible action alone in its own last sub-goal.
+- Otherwise leave "shortcut_id" empty, set "app" to the installed app to open (its package from "Installed apps"; its common name when the list isn't known), and write 0 to 5 "subgoals" in order: none when showing the app is the whole job. Each sub-goal is one checkpoint you can see on screen ("Open Sarah Chen's email", "Write the reply", "Send it"). ${IMPACT_HELP}
 - ${DONE_WHEN_HELP}
 - Missing details: pick sensible ones (a short subject, short friendly wording in the user's own voice, first person) rather than asking. A name means the contact with that name; when two contacts share it and nothing says which, that is a case for "ask".
 
@@ -81,9 +84,9 @@ const SUBGOAL_SCHEMA = {
   properties: {
     goal: { type: "string" },
     done_when: DONE_WHEN_SCHEMA,
-    risk: { type: "string", enum: ["safe", "irreversible"] },
+    impact: { type: "string", enum: ["none", "email", "text", "message", "call", "post", "share", "pay", "buy", "order", "book", "delete"] },
   },
-  required: ["goal", "done_when", "risk"],
+  required: ["goal", "done_when", "impact"],
   additionalProperties: false,
 };
 
@@ -144,7 +147,7 @@ Actions ("do"):
 
 "expect" is what must be true right after the action: "app" in front, "text_present" visible, "text_absent" gone, or a field ("field_label" = its label or hint, "field_value" = what it should hold). Leave parts "" when unknown, but give at least one concrete part when you can.
 
-Set "irreversible" true on an action that sends, posts, calls, pays, buys or deletes. Only do such an action when the sub-goal itself is that step.
+Set "irreversible" true on an action that sends something to another person, calls, posts publicly, shares or attaches a file, pays, buys, orders, books, or deletes something for good. Saving, creating, drafting, archiving, changing a setting and undoing Bobby's own work are not irreversible. Only do an irreversible action when the sub-goal itself is that step.
 
 The user's existing content (notes, pages, messages, events, contacts) is never overwritten, cleared or deleted unless the user asked for exactly that. "Add a note", "create", "make a new..." mean a new item: use the app's New, + or Create control. Never open an existing note or page to write into it unless the user named it.
 Picking by order ("latest", "newest", "last", "nearest", "closest", "cheapest"): first make sure the list shows everything and is sorted that way. In Gmail "latest email" is the newest by date in the main inbox, not the top of a category tab like Promotions or a "Most relevant" sort; for places, sort or read by distance. Switch the tab or the sort first, and use the dates or distances on screen.
@@ -221,7 +224,7 @@ Either return actions (status "act"), or re-plan the sub-goal (status "replan", 
 ${EXEC_RULES}
 
 You can also tap a pixel: set n to -1, target_text to "", and "x"/"y" to the point in screenshot pixels (the screenshot is the full screen at the size given). Use pixels only when the element list doesn't have the target. Otherwise x and y are -1.
-In "replan" sub-goals: ${DONE_WHEN_HELP}
+In "replan" sub-goals: ${DONE_WHEN_HELP} ${IMPACT_HELP}
 
 ${SHARED_RULES}
 
@@ -273,7 +276,7 @@ export function teachSystem(): string {
 - "done_say": what Bobby says when it is done ("Added it.").
 - "keywords": the 1 to 3 words a request for this skill must contain. Each is a list: the word and its common synonyms, lowercase, singular. For "add a project": [["add","create","make","new","start"],["project"]]. Leave out filler words, the app's name and anything that is a slot.
 - "slots": the parts that change from one use to the next. A slot is something the user typed, or a label they tapped, that was only an example (a project name of "test test"; the contact they picked). For each: "name" (one lowercase word), "desc" (what it is, a few words, as Bobby would say it: "the project's name"), "example" (the text from the recorded steps, copied character for character), "required" (false only when the skill makes sense without it). Text that should be the same every time (a fixed search term, a fixed message) is not a slot. What the user said about the demo ("I'll type test test") tells you which values were examples. No slots is fine.
-- "irreversible": the numbers of the steps that send, post, call, pay, buy or delete something. Creating or saving a draft, a note, a project or a setting is not irreversible.
+- "irreversible": the numbers of the steps that send something to another person, call, post publicly, share or attach a file, pay, buy, order, book, or delete something for good. Creating or saving a draft, a note, a project or a setting, archiving, and undoing are not irreversible.
 - "drop": the numbers of steps that were clearly mistakes or had nothing to do with the skill (a wrong tap that was undone). Usually empty.
 
 ${SHARED_RULES}

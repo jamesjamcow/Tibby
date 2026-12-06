@@ -14,7 +14,7 @@ test("email story (v1 Mouth): reply to Sarah ends with the email sent, narrated,
     assert.ok(await until(() => t.tasks().some((m) => m.status === "done"), 8000), "task finished as done");
     assert.equal(t.hub.phone.sent?.text, "3 works for me.");
     const says = t.fromMind("say").map((m) => m.text);
-    assert.ok(says.some((s) => /Should I go ahead\?/.test(s)));
+    assert.ok(says.some((s) => s === "Here's the email. Am I good to send?"), says.join(" | "));
     assert.ok(await until(() => t.fromMind("say").some((m) => /Sent your reply to Sarah/.test(m.text)), 5000), "result line");
     for (const w of t.hub.wire.filter((w) => w.from === "mind")) assert.ok(w.msg.to, `${w.msg.type} has to`);
     assert.ok(t.hub.watched.some((m) => m.type === "plan"), "plan published");

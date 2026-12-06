@@ -5,7 +5,8 @@
 // becomes one spoken question with options (src/ask.ts). Also: notifications, calls through the
 // Caller, corrections, sleeping, and the v1 Mouth messages for compatibility.
 
-import type { HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
+import type { Confirm, HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
+import { confirmLine, namesPerson } from "./confirm";
 import { ROUTER_SCHEMA, TEACH_SCHEMA, checkSystem, escalateSystem, execSystem, routerSystem, teachSystem } from "./prompts";
 import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx } from "./screen";
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
@@ -25,7 +26,8 @@ export type HubLike = {
   cancelWait(id: string): void;
 };
 
-export type ConfirmPolicy = "always" | "unknown_contacts" | "never";
+/** `never` is for development only: every critical step is confirmed, known contacts included. */
+export type ConfirmPolicy = "always" | "never";
 
 export type BrainOptions = {
   hub: HubLike;
@@ -64,6 +66,9 @@ type Teaching = {
 
 type Notif = { app: string; title: string; text: string; at: number };
 
+/** An answer to a confirmation. `trusted`: sorted by the Mouth's Decisions. `edit`: what to change before asking again. */
+type ConfirmReply = { ok: boolean; heard: string; trusted?: boolean; edit?: string };
+
 type TaskStatus = "queued" | "running" | "waiting_confirm" | "waiting_answer" | "paused" | "done" | "failed" | "cancelled";
 
 /** A question already put to the user for this request, and what came of it. */
@@ -80,8 +85,12 @@ type Task = {
   cancelled: boolean;
   /** Cancelled without a spoken word (replaced). */
   quiet?: boolean;
-  /** The user said no to a confirmation. */
+  /** The user said no to a confirmation (or didn't answer): the draft is deleted. */
   declined?: boolean;
+  /** The user answered a confirmation with a change ("no, say 4 instead"): applied, then asked again. */
+  editing?: string;
+  /** The Live delegation this task answers to: frames about it carry it (PROTOCOL-V2.md, "GPT Live"). */
+  dg?: string;
   /** Text Bobby put on the screen for this task (typed, or prefilled by an `open`). */
   wrote: string[];
   /** Acts done on the phone for this task, and the last one in words. */
@@ -172,7 +181,12 @@ export class Brain {
   /** Hands' own hash of lastScreen, when it sends one (then `since` can be used). */
   private handsHash = "";
   caps: Msg | null = null;
-  private pendingConfirm: { id: string; task: Task; resolve: (r: { ok: boolean; heard: string }) => void } | null = null;
+  private pendingConfirm: { id: string; task: Task; resolve: (r: ConfirmReply) => void } | null = null;
+  /**
+   * The Mouth sorts the user's answer itself (GPT Live's Decisions, `voice_caps.decisions`): its
+   * `confirm_reply.ok` is trusted as is. Other Mouths' yes is checked against the transcript.
+   */
+  mouthDecisions = false;
   /** The one question out with the user. `heard` is the raw transcript since it was asked. */
   private pendingAsk: { id: string; task: Task | null; q: Question; heard: string; grace?: ReturnType<typeof setTimeout>; resolve: (a: Answer) => void } | null = null;
   /**
@@ -234,7 +248,7 @@ export class Brain {
       act: (a, opts) => this.act(a, opts),
       narrate: (t) => this.narrate(t),
       gate: () => (this.current ? this.gate(this.current) : Promise.resolve("go")),
-      confirm: (summary) => (this.current ? this.confirmGate(this.current, summary) : Promise.resolve(false)),
+      confirm: (c) => (this.current ? this.confirmGate(this.current, c) : Promise.resolve(false)),
       ask: (q) => this.askInTask(this.current, q),
       canAsk: () => !!this.current && this.current.asksUsed < this.askMax && this.peers.mouth,
       escalations: {
@@ -365,7 +379,7 @@ export class Brain {
       this.o.log(`mind: progress (${priority}): ${text}`);
       this.recentSays.push({ text, at: Date.now() });
       this.pushConvo("bobby", text);
-      this.send({ type: "progress", to: "mouth", task: task?.id ?? "", text, priority });
+      this.send({ type: "progress", to: "mouth", task: task?.id ?? "", text, priority, ...(task?.dg ? { dg: task.dg } : {}) });
       return;
     }
     if (priority === "silent") return this.whisper(text);
@@ -376,7 +390,7 @@ export class Brain {
 
   private taskUpdate(task: Task, status: TaskStatus, text = "") {
     task.status = status;
-    if (this.mouthV2 && this.peers.mouth) this.send({ type: "task_update", to: "mouth", task: task.id, title: task.plan.title, status, ...(text ? { text } : {}) });
+    if (this.mouthV2 && this.peers.mouth) this.send({ type: "task_update", to: "mouth", task: task.id, title: task.plan.title, status, ...(text ? { text } : {}), ...(task.dg ? { dg: task.dg } : {}) });
   }
 
   private watch(m: Msg) {
@@ -394,6 +408,7 @@ export class Brain {
         if (!m.mouth) {
           this.awake = false;
           this.mouthV2 = false;
+          this.mouthDecisions = false;
           this.mouthAsks = true;
           this.endWindow();
           for (const id of [...this.pendingSays]) this.o.hub.cancelWait(id);
@@ -408,6 +423,7 @@ export class Brain {
       }
       case "voice_caps":
         this.mouthV2 = Number(m.v) >= 2;
+        this.mouthDecisions = m.decisions === true;
         this.mouthAsks = !Array.isArray(m.tools) || m.tools.includes("answer");
         this.peers.mouth = true;
         break;
@@ -422,6 +438,8 @@ export class Brain {
         this.endWindow();
         break;
       case "heard":
+        // Said while the user is still talking: never acted on.
+        if (m.partial === true) break;
         if (typeof m.text === "string") {
           this.lastHeardRaw = m.text;
           if (this.mouthV2) {
@@ -438,7 +456,7 @@ export class Brain {
         break;
       case "amend":
         this.mouthV2 = true;
-        if (typeof m.text === "string") void this.onAmend(m.text);
+        if (typeof m.text === "string") void this.onAmend(m.text, dgOf(m));
         break;
       case "teach":
         this.mouthV2 = true;
@@ -455,12 +473,16 @@ export class Brain {
         }
         this.resumeIfPaused();
         this.epoch += 1;
+        if (this.current && dgOf(m)) this.current.dg = dgOf(m);
         this.cancelTasks(m.scope === "current" ? "current" : "all");
         break;
       case "confirm_reply":
         this.mouthV2 = true;
         if (this.pendingConfirm && m.re === this.pendingConfirm.id) {
-          this.pendingConfirm.resolve({ ok: m.ok === true, heard: String(m.heard ?? "") });
+          // What follows the answer goes out on the delegation that gave it.
+          if (dgOf(m)) this.pendingConfirm.task.dg = dgOf(m);
+          const edit = m.ok !== true && m.edit === true && typeof m.text === "string" && m.text.trim() ? m.text.trim() : undefined;
+          this.pendingConfirm.resolve({ ok: m.ok === true, heard: String(m.heard ?? ""), trusted: this.mouthDecisions, edit });
         }
         break;
       case "ask_reply":
@@ -473,7 +495,7 @@ export class Brain {
         this.onBargeIn();
         break;
       case "status":
-        this.send({ type: "status_result", to: "mouth", re: m.id, text: this.statusLine(), tasks: this.taskList() });
+        this.send({ type: "status_result", to: "mouth", re: m.id, text: this.statusLine(), tasks: this.taskList(), ...(dgOf(m) ? { dg: dgOf(m) } : {}) });
         break;
       case "spoke":
         if (typeof m.text === "string") this.onSpoke(m.text);
@@ -683,13 +705,16 @@ export class Brain {
   private async onRequest(m: Msg) {
     const text = String(m.text);
     const raw = typeof m.heard === "string" && m.heard ? m.heard : this.lastHeardRaw || text;
+    const dg = dgOf(m);
     this.lastActivity = Date.now();
     this.sleepSent = false;
     this.sleepAt = 0;
     this.awake = true;
     this.resumeIfPaused();
-    if (this.teaching) return void this.utter(text, raw);
-    if (this.pendingConfirm && text.split(/\s+/).length <= 6 && (YES_RE.test(text) || NO_RE.test(text))) {
+    if (this.teaching) return void this.utter(text, raw, false, undefined, dg);
+    // The Realtime voice model sometimes answers a confirmation with a request. A Mouth with
+    // Decisions answers it with confirm_reply, so its requests are only ever new requests.
+    if (!this.mouthDecisions && this.pendingConfirm && text.split(/\s+/).length <= 6 && (YES_RE.test(text) || NO_RE.test(text))) {
       this.pendingConfirm.resolve({ ok: isAffirmative(text), heard: raw });
       return;
     }
@@ -704,14 +729,19 @@ export class Brain {
       this.cancelTasks("all");
       return;
     }
-    await this.utter(text, raw);
+    await this.utter(text, raw, false, undefined, dg);
   }
 
-  private async onAmend(text: string) {
+  private async onAmend(text: string, dg?: string) {
     this.resumeIfPaused();
     if (this.pendingAsk) return this.answerAsk({ text, heard: this.pendingAsk.heard });
-    if (!this.current) return void this.utter(text, text);
-    await this.utter(`Change the running task: ${text}`, text, true);
+    // With Decisions, a change said while a confirmation is out is that confirmation's edit.
+    if (this.mouthDecisions && this.pendingConfirm && this.pendingConfirm.task === this.current) {
+      if (dg) this.pendingConfirm.task.dg = dg;
+      return this.pendingConfirm.resolve({ ok: false, heard: text, trusted: true, edit: text });
+    }
+    if (!this.current) return void this.utter(text, text, false, undefined, dg);
+    await this.utter(`Change the running task: ${text}`, text, true, undefined, dg);
   }
 
   private onBargeIn() {
@@ -747,7 +777,7 @@ export class Brain {
    * One command: instant local shortcut match, else one router call. `clar` is set on the second
    * pass, after the user answered a question about this command: no second question then.
    */
-  private async utter(text: string, raw: string, amend = false, clar?: Clarified): Promise<void> {
+  private async utter(text: string, raw: string, amend = false, clar?: Clarified, dg?: string): Promise<void> {
     if (!clar) {
       this.answerPending = true;
       this.pushConvo("user", raw);
@@ -768,7 +798,7 @@ export class Brain {
         const a = await this.askUser(null, q);
         if (epoch !== this.epoch || this.stopped) return;
         if (a.kind === "cancel") return this.dropRequest();
-        if (a.kind === "free") return this.utter(text, raw, false, { q, answer: a.text, assumed: false });
+        if (a.kind === "free") return this.utter(text, raw, false, { q, answer: a.text, assumed: false }, dg);
         const name = a.kind === "option" ? a.label : q.options[0];
         if (a.kind === "none") void this.progress(null, `Going with ${name}.`, "when_idle");
         // The answer goes to every command that is for that first name ("text Priya ..., then call
@@ -783,7 +813,7 @@ export class Brain {
       if (local) {
         this.stats.local += 1;
         this.o.log(`mind: local shortcut match: ${local.matches.map((m) => `${m.id} ${JSON.stringify(m.slots)}`).join(" | ")}`);
-        for (const p of local.plans) this.enqueue(p);
+        for (const p of local.plans) this.enqueue(p, dg);
         return;
       }
     }
@@ -847,7 +877,7 @@ export class Brain {
         }
         const answer = a.kind === "option" ? a.label : a.kind === "free" ? a.text : q.options[0];
         if (a.kind === "none") void this.progress(null, `Going with ${answer}.`, "when_idle");
-        return this.utter(text, raw, amend, { q, answer, assumed: a.kind === "none" });
+        return this.utter(text, raw, amend, { q, answer, assumed: a.kind === "none" }, dg);
       }
       case "amend": {
         const t = Array.isArray(d.tasks) && d.tasks[0] ? this.planFromRouter(d.tasks[0], raw) : null;
@@ -855,9 +885,10 @@ export class Brain {
         if (this.current && !this.current.cancelled) {
           this.o.log(`mind: amend task ${this.current.id}: ${t.goal}`);
           this.current.amended = t;
+          if (dg) this.current.dg = dg;
           this.addFact(`The user changed "${this.current.plan.title}": ${t.goal}`);
           await this.progress(this.current, String(d.say || "Got it, changing that."), "when_idle");
-        } else this.enqueue(t);
+        } else this.enqueue(t, dg);
         break;
       }
       case "tasks":
@@ -868,7 +899,7 @@ export class Brain {
           break;
         }
         if (d.say && this.mouthV2) this.progress(null, String(d.say), "silent");
-        for (const p of tasks) this.enqueue(p);
+        for (const p of tasks) this.enqueue(p, dg);
       }
     }
   }
@@ -916,7 +947,9 @@ export class Brain {
     }
     if (!subgoals.length) subgoals.push({ goal: String(t.goal || t.title || ""), done_when: { describe: String(t.goal || "") }, risk: "safe" });
     const goal = String(t.goal || t.title || "");
-    const who = this.ownContacts().find((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
+    // The contact the confirmation names: the one person in the task's words, else nobody.
+    const named = this.contactsCtx().contacts.filter((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
+    const who = new Set(named.map((c) => c.name)).size === 1 ? named[0] : undefined;
     return {
       kind: "phone",
       title: String(t.title || "Task"),
@@ -925,7 +958,7 @@ export class Brain {
       slots,
       said,
       ...(t.done_say ? { doneSay: String(t.done_say) } : {}),
-      recipient: who ? { name: who.name, known: true } : undefined,
+      recipient: who ? { name: who.name } : undefined,
     } as TaskPlan;
   }
 
@@ -999,7 +1032,7 @@ export class Brain {
 
   // ---------- the queue ----------
 
-  private enqueue(plan: TaskPlan): Task {
+  private enqueue(plan: TaskPlan, dg?: string): Task {
     this.taskSeq += 1;
     let fireCancel = () => {};
     const cancelSignal = new Promise<void>((resolve) => (fireCancel = resolve));
@@ -1022,6 +1055,7 @@ export class Brain {
       acts: 0,
       cancelSignal,
       fireCancel,
+      ...(dg ? { dg } : {}),
     };
     this.queue.push(task);
     this.o.log(`mind: queued ${task.id} "${plan.title}" (${plan.shortcut ?? "grounded"}): ${plan.subgoals.map((s) => s.goal).join(" | ")}`);
@@ -1067,7 +1101,7 @@ export class Brain {
     this.watch({ type: "step", task: task.id, n, status });
   }
 
-  private async runTask(task: Task) {
+  private async runTask(task: Task): Promise<void> {
     const plan = task.plan;
     if ((plan as any).failSay) return this.finishTask(task, "failed", (plan as any).failSay);
     if (plan.kind === "call") return this.runCall(task);
@@ -1088,6 +1122,7 @@ export class Brain {
       const sg = task.plan.subgoals[task.idx];
       this.setStep(task, n, "running");
       const r = await this.runSubgoal(task, sg);
+      if (task.editing !== undefined && !task.cancelled && !this.stopped) return (await this.applyEdit(task)) ? this.runTask(task) : this.finishCancelled(task);
       if (task.cancelled || this.stopped || (!r.ok && r.cancelled)) return this.finishCancelled(task);
       if (this.applyAmend(task)) continue;
       if (!r.ok) {
@@ -1150,7 +1185,7 @@ export class Brain {
       if (task.cancelled) return { ok: false, cancelled: true, reason: "cancelled", say: "" };
     }
     if (sg.risk === "irreversible") {
-      const ok = await this.confirmGate(task, sg.confirm ?? task.plan.goal);
+      const ok = await this.confirmGate(task, sg.confirm ?? {});
       if (!ok) return { ok: false, cancelled: true, reason: "declined", say: "" };
       run.confirmed = true;
     }
@@ -1385,18 +1420,16 @@ export class Brain {
 
   // ---------- confirmations ----------
 
-  private needsConfirm(task: Task): boolean {
-    if (this.policy === "never") return false;
-    if (this.policy === "unknown_contacts") return !task.plan.recipient?.known;
-    return true;
-  }
-
   /**
-   * Pauses before an irreversible step. Goes ahead only if the voice model's confirm says yes AND
-   * the user's own transcript is affirmative (the voice model alone isn't trusted).
+   * Pauses before a critical step (src/confirm.ts) with one templated question; the draft stays
+   * on screen and is never read out. Goes ahead on a yes: from a Mouth with Decisions its `ok`
+   * alone, from any other Mouth `ok` AND an affirmative transcript. A change ("no, say 4") sets
+   * `task.editing` and returns false: the caller applies it and asks again. No, silence, or a
+   * cancel declines: the caller deletes the draft.
    */
-  private async confirmGate(task: Task, summary: string): Promise<boolean> {
-    if (!this.needsConfirm(task)) return true;
+  private async confirmGate(task: Task, c: Confirm): Promise<boolean> {
+    if (this.policy === "never") return true;
+    const summary = confirmLine({ ...c, to: c.to ?? (namesPerson(c.impact) ? task.plan.recipient?.name : undefined) });
     if (!this.peers.mouth) {
       this.o.log(`mind: can't confirm "${summary}" with no Mouth connected; not doing it`);
       task.declined = true;
@@ -1404,14 +1437,14 @@ export class Brain {
     }
     const id = this.o.hub.nextId();
     this.taskUpdate(task, "waiting_confirm", summary);
-    let resolve!: (r: { ok: boolean; heard: string }) => void;
-    const reply = new Promise<{ ok: boolean; heard: string }>((r) => (resolve = r));
+    let resolve!: (r: ConfirmReply) => void;
+    const reply = new Promise<ConfirmReply>((r) => (resolve = r));
     this.pendingConfirm = { id, task, resolve };
     this.o.log(`mind: confirm ${id}: ${summary}`);
-    if (this.mouthV2) this.send({ type: "confirm_request", to: "mouth", id, task: task.id, summary, risk: "irreversible" });
+    if (this.mouthV2) this.send({ type: "confirm_request", to: "mouth", id, task: task.id, summary, risk: "irreversible", ...(task.dg ? { dg: task.dg } : {}) });
     else {
       await this.quiet(this.o.timing.sayWaitMs);
-      void this.say(`${summary.replace(/[.!?\s]+$/, "")}. Should I go ahead?`);
+      void this.say(summary);
     }
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const timer = new Promise<any>((r) => (timeout = setTimeout(() => r({ ok: false, heard: "", timeout: true }), this.o.timing.confirmMs)));
@@ -1419,8 +1452,13 @@ export class Brain {
     clearTimeout(timeout);
     this.pendingConfirm = null;
     if (r.cancelled) return false;
-    const go = r.ok === true && isAffirmative(r.heard);
-    this.o.log(`mind: confirm ${id}: ${go ? "yes" : "no"} (ok=${r.ok}, heard="${r.heard}"${r.timeout ? ", timed out" : ""})`);
+    if (r.edit) {
+      this.o.log(`mind: confirm ${id}: change it: "${r.edit}"`);
+      task.editing = r.edit;
+      return false;
+    }
+    const go = r.ok === true && (r.trusted === true || isAffirmative(r.heard));
+    this.o.log(`mind: confirm ${id}: ${go ? "yes" : "no"} (ok=${r.ok}${r.trusted ? ", decided by the Mouth" : ""}, heard="${r.heard}"${r.timeout ? ", timed out" : ""})`);
     if (!go) {
       task.declined = true;
       return false;
@@ -1718,11 +1756,14 @@ export class Brain {
       if (t) jobs.push({ on: jobs.length === 0 ? { n: nd.n } : stableTarget(first!, nd.n), was: v, rest: v === t ? "" : v.slice(0, v.length - t.length).trimEnd() });
     }
     if (!jobs.length) return "unseen";
+    // Where each field is, by a mark that outlives this screen, to tell when the draft is gone.
+    const marks = nodes.filter((nd) => nd.edit && jobs.some((j) => j.was === String(nd.text ?? "").trim())).map((nd) => stableTarget(first!, nd.n)).filter((t): t is Target => !!t);
     let left = false;
     const holds = (s: Msg | null, j: { on: Target | null; was: string }) => {
       const nd: any = j.on && s ? (Number.isInteger(j.on.n) ? (s.nodes ?? []).find((x: any) => x.n === j.on!.n) : findNode(s, j.on)) : null;
       return nd ? String(nd.text ?? "").trim() === j.was : false;
     };
+    let after: any[] = [];
     for (const [i, j] of jobs.entries()) {
       // A later field is written only while it still shows exactly the draft that was planned.
       if (i > 0 && !holds(this.lastScreen, j)) {
@@ -1730,16 +1771,46 @@ export class Brain {
         continue;
       }
       const r = j.on ? await this.act({ do: "type", text: j.rest, on: j.on, mode: "replace" }, { fast: true, own: true }) : null;
-      // Done only when a readable screen shows no field still holding the draft (or holding it
-      // twice over, from a field that took the text at the caret instead of replacing).
-      const after: any[] = Array.isArray(r?.screen?.nodes) && !r!.screen!.locked ? r!.screen!.nodes : [];
-      if (!r?.ok || !after.length || after.some((nd) => nd.edit && String(nd.text ?? "").includes(j.was))) {
-        left = true;
-        // The screen is unknown now: touch nothing else.
-        if (!r?.ok || !after.length) break;
-      }
+      after = Array.isArray(r?.screen?.nodes) && !r!.screen!.locked ? r!.screen!.nodes : [];
+      // The screen is unknown now: touch nothing else.
+      if (!r?.ok || !after.length) return "left";
     }
-    return left ? "left" : "cleared";
+    // Done only when a readable screen shows no field still holding the draft (or holding it
+    // twice over, from a field that took the text at the caret instead of replacing). Checked
+    // once all are written: two fields can hold the same text (a subject made from the body).
+    if (left || after.some((nd) => nd.edit && jobs.some((j) => String(nd.text ?? "").includes(j.was)))) return "left";
+    // The fields are empty: back out of the compose screen, so the app keeps no draft and the
+    // user isn't left looking at one. The first Back may only close the keyboard.
+    for (let i = 0; i < 2 && marks.length; i++) {
+      const r = await this.act({ do: "key", name: "back" }, { fast: true, own: true });
+      if (!r.ok || !r.screen || !marks.some((t) => findNode(r.screen!, t))) break;
+    }
+    return "cleared";
+  }
+
+  /**
+   * "No, change X" to a confirmation: X goes to the router as a change to this task, the way an
+   * `amend` does. With a new plan, the draft on screen is taken back and the task runs again from
+   * the start: it writes the new draft and asks again with a fresh question. Without one (the
+   * router didn't take it as a change), the task ends declined and its draft is deleted.
+   */
+  private async applyEdit(task: Task): Promise<boolean> {
+    const text = task.editing ?? "";
+    task.editing = undefined;
+    this.taskUpdate(task, "running");
+    await this.utter(`Change the running task: ${text}`, text, true, undefined, task.dg);
+    if (task.cancelled || this.stopped) return false;
+    if (!task.amended) {
+      this.o.log(`mind: task ${task.id}: "${text}" didn't change it; not sending`);
+      task.declined = true;
+      return false;
+    }
+    const old = await this.clearDrafts(task);
+    if (task.cancelled || this.stopped) return false;
+    if (old !== "cleared" && old !== "none") this.o.log(`mind: task ${task.id}: the old draft may still be there (${old})`);
+    this.applyAmend(task);
+    this.o.log(`mind: task ${task.id} changed, asking again: ${task.plan.subgoals.map((x) => x.goal).join(" | ")}`);
+    return true;
   }
 
   /** Stops the running task after its current action; "all" also empties the queue. */
@@ -1781,7 +1852,7 @@ export class Brain {
 
   // ---------- calls ----------
 
-  private async runCall(task: Task) {
+  private async runCall(task: Task): Promise<void> {
     const c = task.plan.call!;
     if (!this.peers.caller) {
       this.addFact(`Couldn't call ${c.name}: the calling part wasn't connected.`);
@@ -1791,7 +1862,8 @@ export class Brain {
     this.publishPlan(task);
     this.taskUpdate(task, "running");
     this.setStep(task, 1, "running");
-    const ok = await this.confirmGate(task, task.plan.subgoals[0]?.confirm ?? `Call ${c.name}`);
+    const ok = await this.confirmGate(task, task.plan.subgoals[0]?.confirm ?? { impact: "call", to: c.name });
+    if (!ok && task.editing !== undefined && !task.cancelled && !this.stopped) return (await this.applyEdit(task)) ? this.runTask(task) : this.finishCancelled(task);
     if (!ok || task.cancelled) return this.finishCancelled(task);
     const id = this.o.hub.nextId();
     task.callId = id;
@@ -1950,6 +2022,11 @@ function actWords(a: HandsAct): string {
   }
 }
 
+/** The Live delegation id a Mouth frame carries, if any. */
+function dgOf(m: Msg): string | undefined {
+  return typeof m.dg === "string" && m.dg ? m.dg : undefined;
+}
+
 /** [held] is exactly something Bobby wrote in this task (as `holdsOthersText` judges it). */
 function wroteIt(wrote: string[], held: string): boolean {
   const h = held.trim();
@@ -1964,7 +2041,7 @@ function wroteBy(a: HandsAct): string[] {
   const q = a.uri?.split("?")[1] ?? "";
   for (const part of q.split("&")) {
     const [k, v] = part.split("=");
-    if (/^(body|text)$/i.test(k ?? "") && v) {
+    if (/^(body|text|subject)$/i.test(k ?? "") && v) {
       try {
         out.push(decodeURIComponent(v.replace(/\+/g, " ")));
       } catch {

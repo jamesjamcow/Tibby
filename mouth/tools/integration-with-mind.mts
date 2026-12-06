@@ -66,7 +66,7 @@ async function pass(port: number) {
     cb.onToolCall("request", { text: "Send an email to Hamza saying I'm late" }, "call_1");
     check(`${tag}: request reaches the Mind (no debounce)`, await until(() => wire().includes("mouth->mind request"), 2000));
     check(`${tag}: Mind opens the mailto draft (shortcut, no model call)`, await until(() => hub.wire.some((w: any) => w.msg.type === "act" && w.msg.do === "open"), 3000) && ai.calls.length === 0);
-    check(`${tag}: confirm_request is spoken as a question`, await until(() => spoken.some((s) => /Email to Hamza.*Should I go ahead/.test(s)), 5000));
+    check(`${tag}: confirm_request is spoken as a question`, await until(() => spoken.some((s) => s === "Here's the email to Hamza. Am I good to send?"), 5000));
     const id = /CONFIRM id=(\S+):/.exec(context.find((c) => /CONFIRM id=/.test(c)) ?? "")?.[1];
     cb.onUserTranscript("yes send it");
     cb.onToolCall("confirm", { id, answer: "yes" }, "call_2");

@@ -27,8 +27,9 @@ export function mindUrl(hubUrl: string, token: string): string {
 function confirmPolicy(v: string | undefined, log: (l: string) => void): ConfirmPolicy {
   const p = (v ?? "").trim().toLowerCase();
   if (!p) return "always";
-  if (p === "always" || p === "unknown_contacts" || p === "never") return p;
-  log(`mind: MIND_CONFIRM="${v}" is not always|unknown_contacts|never; using always`);
+  if (p === "always" || p === "never") return p;
+  // "never" is for development only. Known contacts are confirmed like anyone else.
+  log(`mind: MIND_CONFIRM="${v}" is not always|never; using always`);
   return "always";
 }
 

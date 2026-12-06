@@ -15,7 +15,7 @@ import type { Check, DoneWhen, HandsAct, Msg, Risk, ScriptStep, SubgoalSpec, Tas
 import type { KeyValueStore } from "./memory";
 import type { LocalMatch, Shortcut, ShortcutIndex, SlotDef } from "./shortcuts";
 import { appLabel } from "./screen";
-import { IRREVERSIBLE_LABEL } from "./exec";
+import { IRREVERSIBLE_LABEL, impactOfLabel } from "./confirm";
 import { escapeRe } from "./contacts";
 import { FOLD, blank, fill, labelOf, locate, mapStrings, overlayExit } from "./script";
 
@@ -762,7 +762,7 @@ export function planSkill(skill: Skill, given: Record<string, string>, mode: Tea
       guide,
       say: p.risk === "safe" && !subgoals.some((x) => x.script || x.guide) ? skill.say : undefined,
     };
-    if (p.risk === "irreversible") sg.confirm = `${cap(fill(p.steps[0].label, slots))} (${skill.title}${detail ? `, ${detail}` : ""})`;
+    if (p.risk === "irreversible") sg.confirm = { impact: impactOfLabel(/"([^"]*)"/.exec(fill(p.steps[0].label, slots))?.[1] ?? "") };
     if (mode !== "guided") {
       sg.script = p.steps;
       if (p.open?.do === "launch") sg.scriptApp = p.app;

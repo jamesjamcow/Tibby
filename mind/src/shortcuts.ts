@@ -177,12 +177,6 @@ function recipient(ctx: ShortcutCtx, name: string): { contact: Contact | null; n
 }
 
 /**
- * Someone the owner typed into CONTACTS (or Bobby learned). The whole address book is not that:
- * with MIND_CONFIRM=unknown_contacts, a send to someone only found there is still confirmed.
- */
-const trusted = (c: Contact | null | undefined) => !!c && !c.fromPhone;
-
-/**
  * " (+14155550123)" for a sub-goal's words. A sub-goal can be read by the model when its direct
  * act fails, and it is published as the plan: someone's number or address from the phone's
  * address book doesn't belong there. The act itself carries it, and their name finds them in any app.
@@ -262,7 +256,7 @@ const email: Shortcut = {
       done_when: { text_absent: [body], describe: "The draft is gone (sent), back in the mail list or thread" },
       risk: "irreversible",
       direct: [{ do: "tap", on: { text: "Send" } }],
-      confirm: `Email to ${r.name}: "${body}"`,
+      confirm: { impact: "email", to: r.name },
       say: "Sending.",
     });
     return {
@@ -273,7 +267,7 @@ const email: Shortcut = {
       shortcut: "email.send",
       doneSay: `Sent it to ${r.name}.`,
       slots: { to: r.name, subject, body },
-      recipient: { name: r.name, known: trusted(r.contact) },
+      recipient: { name: r.name },
     };
   },
 };
@@ -319,14 +313,14 @@ const sms: Shortcut = {
           done_when: { text_absent: [], field: { text: "Text message", value: "" }, describe: "The message was sent (shown in the conversation, the box is empty)" },
           risk: "irreversible",
           direct: [{ do: "tap", on: { text: "Send" } }],
-          confirm: `Text to ${r.name}: "${body}"`,
+          confirm: { impact: "text", to: r.name },
           say: "Sending.",
         },
       ],
       shortcut: "sms.send",
       doneSay: `Texted ${r.name}.`,
       slots: { to: r.name, body },
-      recipient: { name: r.name, known: trusted(r.contact) },
+      recipient: { name: r.name },
     };
   },
 };
@@ -362,12 +356,12 @@ const callAi: Shortcut = {
           goal: `Phone ${name} and: ${goal}`,
           done_when: { describe: "The call ended with a result" },
           risk: "irreversible",
-          confirm: `Call ${name} for you: ${goal}`,
+          confirm: { impact: "call", to: name },
         },
       ],
       shortcut: "call.ai",
       slots: { to: name, goal },
-      recipient: { name, known: trusted(c) },
+      recipient: { name },
       call: { name, number: c.phone, goal },
     };
   },
@@ -408,14 +402,14 @@ const dial: Shortcut = {
           done_when: { text_present: ["Calling", "Dialing", "Ringing"], describe: "The call is ringing" },
           risk: "irreversible",
           direct: [{ do: "tap", on: { text: "Call" } }],
-          confirm: `Call ${name} from your phone`,
+          confirm: { impact: "call", to: name },
           say: `Calling ${name}.`,
         },
       ],
       shortcut: "phone.dial",
       doneSay: `It's ringing ${name}.`,
       slots: { to: name },
-      recipient: { name, known: trusted(c) },
+      recipient: { name },
     };
   },
 };

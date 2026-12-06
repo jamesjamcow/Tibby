@@ -73,11 +73,11 @@ async function run(name: string, text: string, done: () => boolean, ms = 60_000)
   const start = Date.now();
   say(text);
   if (!v2) {
-    // v1: answer the "Should I go ahead?" question by voice.
+    // v1: answer the templated question ("Am I good to send?") by voice.
     void (async () => {
       const end = Date.now() + ms;
       while (Date.now() < end && !done()) {
-        const q = hub.wire.slice(w0).find((w) => w.from === "mind" && w.msg.type === "say" && /Should I go ahead\?/.test(w.msg.text) && !(w as any).answered);
+        const q = hub.wire.slice(w0).find((w) => w.from === "mind" && w.msg.type === "say" && /Am I good to .*\?$/.test(w.msg.text) && !(w as any).answered);
         if (q) {
           (q as any).answered = true;
           await sleep(800);
@@ -98,7 +98,7 @@ async function run(name: string, text: string, done: () => boolean, ms = 60_000)
   const after = hub.wire.slice(w0);
   const firstLine = after.find((w) => w.from === "mind" && (w.msg.type === "say" || w.msg.type === "progress" || w.msg.type === "confirm_request" || w.msg.type === "ask_request"));
   const firstAct = after.find((w) => w.from === "mind" && w.msg.type === "act");
-  const asked = after.find((w) => w.from === "mind" && (w.msg.type === "confirm_request" || (w.msg.type === "say" && /Should I go ahead/.test(w.msg.text))));
+  const asked = after.find((w) => w.from === "mind" && (w.msg.type === "confirm_request" || (w.msg.type === "say" && /Am I good to /.test(w.msg.text))));
   const answered = after.find((w) => w.to === "mind" && (w.msg.type === "confirm_reply" || (w.msg.type === "heard" && /go ahead/.test(w.msg.text))));
   const waitMs = asked && answered ? Math.max(0, answered.at - asked.at) : 0;
   const total = Date.now() - start;

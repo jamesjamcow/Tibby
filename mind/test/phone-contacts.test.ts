@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { contactsFromHands, leadingContact, mentioned, sharedRecipient } from "../src/contacts";
 import { ShortcutIndex } from "../src/shortcuts";
+import { confirmLine } from "../src/confirm";
 import { setup, until } from "./helpers";
 
 const BOOK = [
@@ -62,15 +63,19 @@ test("a name is a whole word in scripts that write vowels as marks", () => {
   assert.deepEqual(mentioned(book, "call रामू now"), []);
 });
 
-test("a send to someone only in the address book is still confirmed under unknown_contacts", () => {
+test("every send and call is confirmed, naming the contact the Mind resolved, never the draft", () => {
   const idx = new ShortcutIndex();
   const ctx = { contacts: [{ name: "Alex", phone: "+14155550123" }, ...contactsFromHands(BOOK)], now: new Date("2026-11-28T10:00:00") };
-  const known = (id: string, slots: Record<string, string>) => (idx.plan(id, slots, ctx) as any).recipient.known;
-  assert.equal(known("sms.send", { to: "Alex", body: "hi" }), true, "typed into CONTACTS by the owner");
-  assert.equal(known("sms.send", { to: "Priya", body: "hi" }), false);
-  assert.equal(known("email.send", { to: "Priya", body: "hi" }), false);
-  assert.equal(known("phone.dial", { to: "Tom" }), false);
-  assert.equal(known("call.ai", { to: "Grandma", goal: "Say hi." }), false);
+  const asks = (id: string, slots: Record<string, string>) => {
+    const p = idx.plan(id, slots, ctx) as any;
+    const last = p.subgoals[p.subgoals.length - 1];
+    return last.risk === "irreversible" ? confirmLine(last.confirm) : "no question";
+  };
+  assert.equal(asks("sms.send", { to: "Alex", body: "hi" }), "Here's the text to Alex. Am I good to send?", "typed into CONTACTS by the owner");
+  assert.equal(asks("sms.send", { to: "Priya", body: "hi" }), "Here's the text to Priya Shah. Am I good to send?");
+  assert.equal(asks("email.send", { to: "Priya", body: "hi" }), "Here's the email to Priya Shah. Am I good to send?");
+  assert.equal(asks("phone.dial", { to: "Tom" }), "Am I good to call Tom Okafor?");
+  assert.equal(asks("call.ai", { to: "Grandma", goal: "Say hi." }), "Am I good to call Grandma?");
 });
 
 const USED = /4165550101|priya@example\.com/;

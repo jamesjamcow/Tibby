@@ -72,9 +72,9 @@ export function replyToSarahTask(n: string) {
     slots: [{ name: "body", value: body }],
     app: "Gmail",
     subgoals: [
-      { goal: "Open Sarah Chen's email", done_when: dw({ app: "gmail", text_present: "Hi! Running late", describe: "Sarah's email is open" }), risk: "safe" },
-      { goal: `Write the reply "${body}"`, done_when: dw({ text_present: body, describe: "The reply text is typed" }), risk: "safe" },
-      { goal: "Send the reply", done_when: dw({ text_present: `Me: ${body}`, describe: "The reply shows as sent" }), risk: "irreversible" },
+      { goal: "Open Sarah Chen's email", done_when: dw({ app: "gmail", text_present: "Hi! Running late", describe: "Sarah's email is open" }), impact: "none" },
+      { goal: `Write the reply "${body}"`, done_when: dw({ text_present: body, describe: "The reply text is typed" }), impact: "none" },
+      { goal: "Send the reply", done_when: dw({ text_present: `Me: ${body}`, describe: "The reply shows as sent" }), impact: "email" },
     ],
   };
 }
@@ -121,7 +121,7 @@ function whereItGoes(h: string, user: string, system: string): any | null {
   if (/\b(food|hungry|something to eat)\b/.test(h)) {
     const app = pick(/uber eats|doordash|skip/i) ?? pick(/^uber$/i);
     if (app) {
-      const food = { goal: "Open the food ordering section", done_when: dw({ text_present: "Restaurants near you", describe: "Restaurants to order from are listed" }), risk: "safe" };
+      const food = { goal: "Open the food ordering section", done_when: dw({ text_present: "Restaurants near you", describe: "Restaurants to order from are listed" }), impact: "none" };
       return tasks(appTask("Order some food", "get food delivered", app.pkg, `${app.label} is installed and delivers food`, [food], "Here are places to order from."));
     }
     return tasks(shortcutTask("Find food delivery", "get food delivered", "web.search", { query: "food delivery near me" }, "no food app, so a web search"));
@@ -149,6 +149,13 @@ function route(user: string, system = ""): any {
     return { ...NONE, route: "tasks", say: "On it.", tasks: [{ title: "Taught skill", goal: heard, done_say: "", shortcut_id: s.id, slots: s.slots.slice(0, 1).map((name) => ({ name, value })), app: "", subgoals: [] }] };
   }
   if (h.startsWith("change the running task:")) {
+    // A change to an email: the same email with the new words ("say I'm 10 minutes late instead").
+    const to = /^Running task: Email (.+?) \(goal:/m.exec(user)?.[1];
+    if (to) {
+      const change = heard.replace(/^change the running task:\s*/i, "");
+      const body = (/\b(?:say|saying|tell (?:him|her|them))\s+(.+?)(?:\s+instead)?[.!]*$/i.exec(change)?.[1] ?? change).trim();
+      return { ...NONE, route: "amend", say: "Got it, changing it.", tasks: [{ title: `Email ${to}`, goal: body, done_say: `Sent it to ${to}.`, shortcut_id: "email.send", slots: [{ name: "to", value: to }, { name: "body", value: body }, { name: "subject", value: "" }], app: "", subgoals: [] }] };
+    }
     const n = /\b(\d{1,2})\b/.exec(h)?.[1] ?? "3";
     return { ...NONE, route: "amend", say: "Got it, changing it.", tasks: [replyToSarahTask(n)] };
   }
@@ -175,7 +182,7 @@ function route(user: string, system = ""): any {
           shortcut_id: "",
           slots: [],
           app: "Tickets",
-          subgoals: [{ goal: "Tap the Save ticket button", done_when: dw({ text_present: "Ticket saved", describe: "The page says the ticket is saved" }), risk: "safe" }],
+          subgoals: [{ goal: "Tap the Save ticket button", done_when: dw({ text_present: "Ticket saved", describe: "The page says the ticket is saved" }), impact: "none" }],
         },
       ],
     };
