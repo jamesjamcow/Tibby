@@ -1,4 +1,4 @@
-// Writes Bobby's sound effects as small 16-bit mono WAV files in stage/sounds/.
+// Writes Tibby's sound effects as small 16-bit mono WAV files in stage/sounds/.
 //   node tools/sounds.mjs
 // Each sound is a few soft sine notes with a bell-like envelope, so there are no
 // licensing questions and anyone can retune them here.
@@ -36,7 +36,7 @@ function render(notes, wave = "sine") {
 }
 
 const sounds = {
-  // Bobby wakes up: a bright rising fifth.
+  // Tibby wakes up: a bright rising fifth.
   "wake.wav": render([[76, 0, 0.35, 0.8], [83, 0.11, 0.55, 1]]),
   // Task done: a quick major arpeggio.
   "done.wav": render([[72, 0, 0.3, 0.8], [76, 0.09, 0.3, 0.85], [79, 0.18, 0.6, 1]]),

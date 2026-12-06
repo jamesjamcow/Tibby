@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# grant.sh <app id>: turns on every permission adb can grant for a Bobby Hands app.
+# grant.sh <app id>: turns on every permission adb can grant for a Tibby Hands app.
 #
-#   hands/tools/grant.sh dev.bobby.hands      # the Hands test app
-#   hands/tools/grant.sh dev.bobby.app        # the final app
-#   ANDROID_SERIAL=R3CR704ZX1K hands/tools/grant.sh dev.bobby.hands
+#   hands/tools/grant.sh dev.tibby.hands      # the Hands test app
+#   hands/tools/grant.sh dev.tibby.app        # the final app
+#   ANDROID_SERIAL=R3CR704ZX1K hands/tools/grant.sh dev.tibby.hands
 #
-# - accessibility service <app>/dev.bobby.hands.HandsService (added to the enabled list; any other
-#   dev.bobby.* HandsService is removed, because two hubs can't both bind port 8765)
-# - notification access <app>/dev.bobby.hands.HandsNotificationListener
+# - accessibility service <app>/dev.tibby.hands.HandsService (added to the enabled list; any other
+#   dev.tibby.* HandsService is removed, because two hubs can't both bind port 8765)
+# - notification access <app>/dev.tibby.hands.HandsNotificationListener
 # - POST_NOTIFICATIONS and RECORD_AUDIO runtime permissions (skipped if the app doesn't ask for them)
 # - best effort: battery-optimisation whitelist, background running, restricted settings
 # Run it after every install: reinstalling can switch the accessibility service off.
@@ -17,12 +17,12 @@ set -u
 
 APP="${1:-}"
 if [[ -z "$APP" || "$APP" == -* ]]; then
-  echo "usage: $0 <app id>   e.g. $0 dev.bobby.hands" >&2
+  echo "usage: $0 <app id>   e.g. $0 dev.tibby.hands" >&2
   exit 2
 fi
 
-A11Y="$APP/dev.bobby.hands.HandsService"
-NLS="$APP/dev.bobby.hands.HandsNotificationListener"
+A11Y="$APP/dev.tibby.hands.HandsService"
+NLS="$APP/dev.tibby.hands.HandsNotificationListener"
 
 sh_() { adb shell "$@" 2>&1 | tr -d '\r'; }
 
@@ -56,15 +56,15 @@ for p in "${parts[@]:-}"; do
   [[ -z "$p" ]] && continue
   pkg="${p%%/*}"; cls="${p#*/}"
   [[ "$cls" == .* ]] && cls="$pkg$cls"
-  if [[ "$pkg" == dev.bobby.* && "$cls" == *HandsService ]]; then
+  if [[ "$pkg" == dev.tibby.* && "$cls" == *HandsService ]]; then
     [[ "$pkg/$cls" != "$A11Y" ]] && removed+=("$p")
-    continue # ours is appended once below; other Bobby hubs are dropped
+    continue # ours is appended once below; other Tibby hubs are dropped
   fi
   case ":$new:" in *":$p:"*) continue ;; esac # de-duplicate
   new="${new:+$new:}$p"
 done
 new="${new:+$new:}$A11Y"
-for r in "${removed[@]:-}"; do [[ -n "$r" ]] && echo "   removing other Bobby hub from accessibility: $r"; done
+for r in "${removed[@]:-}"; do [[ -n "$r" ]] && echo "   removing other Tibby hub from accessibility: $r"; done
 sh_ settings put secure enabled_accessibility_services "$new" >/dev/null
 sh_ settings put secure accessibility_enabled 1 >/dev/null
 
@@ -102,27 +102,27 @@ a11y_on="$(sh_ settings get secure accessibility_enabled)"
 dump="$(sh_ dumpsys accessibility)"
 short="$APP/.HandsService"
 if [[ ":$a11y_now:" == *":$A11Y:"* && "$a11y_on" == "1" ]]; then
-  if grep -E 'Bound services|bound' <<< "$dump" | grep -qE "$A11Y|$short|$APP/dev\.bobby\.hands\.HandsService"; then
+  if grep -E 'Bound services|bound' <<< "$dump" | grep -qE "$A11Y|$short|$APP/dev\.tibby\.hands\.HandsService"; then
     ok "accessibility service" "ON and bound ($A11Y)"
   elif grep -qE "$A11Y|$short" <<< "$dump"; then
     ok "accessibility service" "ON in settings (seen in dumpsys, bound state unclear)"
   else
     ok "accessibility service" "ON in settings, but Android has NOT bound it"
-    need "Accessibility: Settings > Accessibility > Installed apps > Bobby Hands: switch it on (Android listed it but didn't start it; reinstalling or a crash can cause this)."
+    need "Accessibility: Settings > Accessibility > Installed apps > Tibby Hands: switch it on (Android listed it but didn't start it; reinstalling or a crash can cause this)."
   fi
 else
   ok "accessibility service" "OFF (settings now: $a11y_now, enabled=$a11y_on)"
-  need "Accessibility: Settings > Accessibility > Installed apps > Bobby Hands > On. (adb's 'settings put secure' was refused or reverted.)"
+  need "Accessibility: Settings > Accessibility > Installed apps > Tibby Hands > On. (adb's 'settings put secure' was refused or reverted.)"
 fi
-other="$(tr ':' '\n' <<< "$a11y_now" | grep -E '^dev\.bobby\.[^/]*/.*HandsService$' | grep -vx "$A11Y" || true)"
-[[ -n "$other" ]] && ok "other Bobby hubs" "STILL ENABLED: $other" && need "Turn off the other Bobby app's accessibility service ($other): only one hub can own port 8765."
+other="$(tr ':' '\n' <<< "$a11y_now" | grep -E '^dev\.tibby\.[^/]*/.*HandsService$' | grep -vx "$A11Y" || true)"
+[[ -n "$other" ]] && ok "other Tibby hubs" "STILL ENABLED: $other" && need "Turn off the other Tibby app's accessibility service ($other): only one hub can own port 8765."
 
 nls_now="$(sh_ settings get secure enabled_notification_listeners)"
 if [[ ":$nls_now:" == *":$NLS:"* ]]; then
   ok "notification access" "ON ($NLS)"
 else
   ok "notification access" "OFF ${nls_out:+($nls_out)}"
-  need "Notification access: Settings > Notifications > Device & app notifications (or Notification access) > Bobby Hands > Allow."
+  need "Notification access: Settings > Notifications > Device & app notifications (or Notification access) > Tibby Hands > Allow."
 fi
 
 perm_state() { # perm -> granted=true/false/absent

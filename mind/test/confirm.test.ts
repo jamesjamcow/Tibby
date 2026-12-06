@@ -217,7 +217,7 @@ test("Realtime Mouth unchanged: its yes still needs an affirmative transcript, a
   }
 });
 
-test("a recipe recorded where Bobby had to ask never replays unasked in a sub-goal marked safe", async () => {
+test("a recipe recorded where Tibby had to ask never replays unasked in a sub-goal marked safe", async () => {
   // Each run, the router (wrongly) marks the Send sub-goal safe or not; the executor's own flag catches the tap.
   for (const first of [true, false]) {
     let safe = first;

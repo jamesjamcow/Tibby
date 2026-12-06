@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
-  <!-- Bobby cursor 'glow'. Hotspot (touch point) = exact centre (24,24).  -->
+  <!-- Tibby cursor 'glow'. Hotspot (touch point) = exact centre (24,24).  -->
   <path d="M3,24 A21,21 0 1,1 45,24 A21,21 0 1,1 3,24 Z" fill="#7C5CFF" fill-opacity="0.1"/>
   <path d="M7,24 A17,17 0 1,1 41,24 A17,17 0 1,1 7,24 Z" fill="#7C5CFF" fill-opacity="0.16"/>
   <path d="M10.5,24 A13.5,13.5 0 1,1 37.5,24 A13.5,13.5 0 1,1 10.5,24 Z" fill="#7C5CFF" fill-opacity="0.24"/>

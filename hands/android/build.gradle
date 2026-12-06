@@ -3,11 +3,11 @@ plugins {
   id 'expo-module-gradle-plugin'
 }
 
-group = 'dev.bobby.hands'
+group = 'dev.tibby.hands'
 version = '0.1.0'
 
 android {
-  namespace "dev.bobby.hands.lib"
+  namespace "dev.tibby.hands.lib"
   defaultConfig {
     versionCode 1
     versionName "0.1.0"

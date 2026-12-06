@@ -2,7 +2,7 @@
 # Every check of the final app that needs no person:
 # typecheck, build the release APK, install it, grant permissions, push the config,
 # switch the Mind off, drive the phone through the app's hub, and check that opening
-# the app wakes Bobby and moves it to the back.
+# the app wakes Tibby and moves it to the back.
 #
 #   ./check.sh                 # all of it (phone on USB)
 #   ./check.sh --build-only    # typecheck + APK, no phone
@@ -16,7 +16,7 @@ LOGS="$ROOT/logs"
 mkdir -p "$LOGS"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export PATH="/opt/homebrew/opt/node@22/bin:$ANDROID_HOME/platform-tools:$PATH"
-PKG=dev.bobby.app
+PKG=dev.tibby.app
 APK="$APP_DIR/android/app/build/outputs/apk/release/app-release.apk"
 BUILD_ONLY=0; CLEAN=0
 for a in "$@"; do
@@ -73,9 +73,9 @@ node tools/push-config.mjs ${ANDROID_SERIAL:+--serial "$ANDROID_SERIAL"}
 sleep 2
 
 step "switch the Mind off (drive.mjs plays the Mind)"
-restore_mind() { "${ADB[@]}" shell "am start -a android.intent.action.VIEW -n $PKG/.MainActivity -d 'bobby://switch?mind=1'" >/dev/null 2>&1 || true; }
+restore_mind() { "${ADB[@]}" shell "am start -a android.intent.action.VIEW -n $PKG/.MainActivity -d 'tibby://switch?mind=1'" >/dev/null 2>&1 || true; }
 trap restore_mind EXIT
-"${ADB[@]}" shell "am start -W -a android.intent.action.VIEW -n $PKG/.MainActivity -d 'bobby://switch?mind=0'" >/dev/null
+"${ADB[@]}" shell "am start -W -a android.intent.action.VIEW -n $PKG/.MainActivity -d 'tibby://switch?mind=0'" >/dev/null
 sleep 3
 
 step "drive.mjs against the app's hub (log: logs/app-drive.log)"
@@ -83,12 +83,12 @@ node "$ROOT/hands/tools/drive.mjs" --script "$APP_DIR/tests/drive-smoke.txt" >"$
   || { tail -20 "$LOGS/app-drive.log"; fail "drive.mjs"; }
 tail -5 "$LOGS/app-drive.log"
 
-step "opening the app wakes Bobby and moves it to the back"
+step "opening the app wakes Tibby and moves it to the back"
 "${ADB[@]}" shell input keyevent KEYCODE_HOME
 "${ADB[@]}" logcat -c
 "${ADB[@]}" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 4
-WOKE=$("${ADB[@]}" logcat -d -s ReactNativeJS:V | grep -E "\[bobby\].*(woke|not waking)" | tail -1 || true)
+WOKE=$("${ADB[@]}" logcat -d -s ReactNativeJS:V | grep -E "\[tibby\].*(woke|not waking)" | tail -1 || true)
 echo "${WOKE:-no wake line in logcat}"
 echo "$WOKE" | grep -q "woke" || fail "app did not wake"
 TOP=$("${ADB[@]}" shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" || true)

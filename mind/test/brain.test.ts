@@ -71,14 +71,14 @@ test("stop cancels a running task: hush, cursor hidden, cancelled, whisper, no m
     assert.equal(t.acts().length, acts, "no acts after the cancel");
     assert.ok(t.fromMind("hush").length >= 1, "hush sent");
     assert.ok(t.fromMind("cursor").some((m) => m.show === false), "cursor hidden");
-    assert.ok(t.fromMind("whisper").some((m) => /cancelled/.test(m.text)), "Bobby told what happened");
+    assert.ok(t.fromMind("whisper").some((m) => /cancelled/.test(m.text)), "Tibby told what happened");
     assert.ok(!t.ai.calls.some((c) => c.role === "route" && /"stop"/.test(c.user)), "stop never went to the model");
   } finally {
     await t.close();
   }
 });
 
-test("phone not ready: Bobby says so and no task starts", async () => {
+test("phone not ready: Tibby says so and no task starts", async () => {
   const t = await setup();
   try {
     t.hub.setHands(false);
@@ -119,7 +119,7 @@ test("call: unknown contact gets 'no number', no call placed", async () => {
   }
 });
 
-test("call: Caller absent means Bobby says he can't call", async () => {
+test("call: Caller absent means Tibby says he can't call", async () => {
   const t = await setup({ caller: false });
   try {
     t.mouth!.hear("call alex and tell him hi");
@@ -180,7 +180,7 @@ test("no sleep while a task is running", async () => {
   }
 });
 
-test("correction: Bobby claiming 'done' mid-task gets a correct", async () => {
+test("correction: Tibby claiming 'done' mid-task gets a correct", async () => {
   const t = await setup({ latency: { exec: 200 } });
   try {
     t.mouth!.hear("reply to Sarah and tell her 3 works");

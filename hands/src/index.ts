@@ -1,8 +1,8 @@
-import Native from './BobbyHandsModule';
-import type { HandsStatus, SettingsPage, UnlockStatus } from './BobbyHands.types';
+import Native from './TibbyHandsModule';
+import type { HandsStatus, SettingsPage, UnlockStatus } from './TibbyHands.types';
 import { installTimerPump } from './timers';
 
-export * from './BobbyHands.types';
+export * from './TibbyHands.types';
 
 // With the app in the back, React Native's timers don't fire; the keep-alive service ticks these
 // instead (src/timers.ts). Installed at import, before the parts start any timer.
@@ -10,7 +10,7 @@ try {
   const pump = installTimerPump(globalThis as never);
   Native.addListener('onTimerTick', pump);
 } catch (e) {
-  console.warn(`bobby-hands: background timers unavailable: ${String(e)}`);
+  console.warn(`tibby-hands: background timers unavailable: ${String(e)}`);
 }
 
 /** Sets the hub's token. Stored on the phone, so it survives restarts. */
@@ -35,17 +35,17 @@ export function moveToBack(): boolean {
 
 /**
  * Starts a foreground service with a notification, so the app keeps running while other apps
- * are on screen. Call when Bobby wakes. Uses the microphone type when RECORD_AUDIO is granted.
+ * are on screen. Call when Tibby wakes. Uses the microphone type when RECORD_AUDIO is granted.
  */
 export function startKeepAlive(text?: string): void {
-  Native.startKeepAlive(text ?? 'Bobby is listening');
+  Native.startKeepAlive(text ?? 'Tibby is listening');
 }
 
 export function stopKeepAlive(): void {
   Native.stopKeepAlive();
 }
 
-/** True when the app was opened by tapping Bobby's own notification (show settings, don't wake). */
+/** True when the app was opened by tapping Tibby's own notification (show settings, don't wake). */
 export function openedFromNotification(): boolean {
   return Native.openedFromNotification();
 }
@@ -54,7 +54,7 @@ export function clearOpenedFromNotification(): void {
   Native.clearOpenedFromNotification();
 }
 
-/** Whether Bobby's locked-phone unlock is set up and armed. Never returns the PIN or phrase. */
+/** Whether Tibby's locked-phone unlock is set up and armed. Never returns the PIN or phrase. */
 export function unlockStatus(): UnlockStatus {
   return Native.unlockStatus();
 }
@@ -74,7 +74,7 @@ export function turnOffUnlock(): void {
 
 /**
  * Called when the side button is held on a locked phone with the unlock armed. The app should
- * wake Bobby (it isn't brought to the front, since the phone is still locked).
+ * wake Tibby (it isn't brought to the front, since the phone is still locked).
  */
 export function addAssistListener(fn: (e: { locked: boolean }) => void): { remove(): void } {
   return Native.addListener('onAssist', fn);

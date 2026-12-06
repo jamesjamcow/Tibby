@@ -85,35 +85,35 @@
 
   <application>
     <service
-      android:name="dev.bobby.hands.HandsService"
+      android:name="dev.tibby.hands.HandsService"
       android:exported="true"
-      android:label="@string/bobby_hands_service_label"
+      android:label="@string/tibby_hands_service_label"
       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
       <intent-filter>
         <action android:name="android.accessibilityservice.AccessibilityService" />
       </intent-filter>
       <meta-data
         android:name="android.accessibilityservice"
-        android:resource="@xml/bobby_hands_accessibility" />
+        android:resource="@xml/tibby_hands_accessibility" />
     </service>
 
     <service
-      android:name="dev.bobby.hands.HandsNotificationListener"
+      android:name="dev.tibby.hands.HandsNotificationListener"
       android:exported="true"
-      android:label="@string/bobby_hands_notifications_label"
+      android:label="@string/tibby_hands_notifications_label"
       android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
       <intent-filter>
         <action android:name="android.service.notification.NotificationListenerService" />
       </intent-filter>
     </service>
 
-    <!-- Holding the side button (with this app as the digital assistant) wakes Bobby. -->
+    <!-- Holding the side button (with this app as the digital assistant) wakes Tibby. -->
     <activity
-      android:name="dev.bobby.hands.AssistActivity"
+      android:name="dev.tibby.hands.AssistActivity"
       android:exported="true"
       android:excludeFromRecents="true"
       android:noHistory="true"
-      android:taskAffinity="dev.bobby.hands.assist"
+      android:taskAffinity="dev.tibby.hands.assist"
       android:launchMode="singleInstance"
       android:theme="@android:style/Theme.Translucent.NoTitleBar">
       <intent-filter>
@@ -124,11 +124,11 @@
 
     <!-- Turns the screen on and dismisses a Swipe lock screen before an action. -->
     <activity
-      android:name="dev.bobby.hands.WakeActivity"
+      android:name="dev.tibby.hands.WakeActivity"
       android:exported="false"
       android:excludeFromRecents="true"
       android:noHistory="true"
-      android:taskAffinity="dev.bobby.hands.wake"
+      android:taskAffinity="dev.tibby.hands.wake"
       android:launchMode="singleInstance"
       android:showWhenLocked="true"
       android:turnScreenOn="true"
@@ -136,30 +136,30 @@
 
     <!-- Shows the PIN keypad (requestDismissKeyguard) and stays up while Hands types the PIN. -->
     <activity
-      android:name="dev.bobby.hands.BouncerActivity"
+      android:name="dev.tibby.hands.BouncerActivity"
       android:exported="false"
       android:excludeFromRecents="true"
       android:noHistory="true"
-      android:taskAffinity="dev.bobby.hands.bouncer"
+      android:taskAffinity="dev.tibby.hands.bouncer"
       android:launchMode="singleInstance"
       android:showWhenLocked="true"
       android:turnScreenOn="true"
       android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
     <!--
-      Bobby's unlock setup: PIN, phrase and earbuds. Native (not React) so the PIN never
+      Tibby's unlock setup: PIN, phrase and earbuds. Native (not React) so the PIN never
       passes through JavaScript; FLAG_SECURE is set in code. Not exported: only the app opens it.
     -->
     <activity
-      android:name="dev.bobby.hands.UnlockSetupActivity"
+      android:name="dev.tibby.hands.UnlockSetupActivity"
       android:exported="false"
       android:excludeFromRecents="true"
-      android:label="Bobby unlock"
+      android:label="Tibby unlock"
       android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
     <!-- Keeps the app's JavaScript alive while other apps are on screen (startKeepAlive). -->
     <service
-      android:name="dev.bobby.hands.KeepAliveService"
+      android:name="dev.tibby.hands.KeepAliveService"
       android:exported="false"
       android:foregroundServiceType="microphone|dataSync" />
   </application>

@@ -1,5 +1,5 @@
-// STAND-IN for bobby-mind, until mind/ exports startMind(config). It only proves the wiring:
-// on wake it has Bobby say hello, and it echoes what it heard.
+// STAND-IN for tibby-mind, until mind/ exports startMind(config). It only proves the wiring:
+// on wake it has Tibby say hello, and it echoes what it heard.
 import type { MindConfig, Stoppable } from '../src/types';
 import { connect } from './client';
 
@@ -11,7 +11,7 @@ export function startMind(config: MindConfig): Stoppable {
     if (m.type === 'peers') {
       log(`peers ${JSON.stringify(m)}`);
     } else if (m.type === 'wake') {
-      send({ type: 'say', to: 'mouth', id: `s${++n}`, text: "Hi, I'm Bobby. My brain is a stand-in today." });
+      send({ type: 'say', to: 'mouth', id: `s${++n}`, text: "Hi, I'm Tibby. My brain is a stand-in today." });
     } else if (m.type === 'heard') {
       send({ type: 'say', to: 'mouth', id: `s${++n}`, text: `You said: ${String(m.text)}` });
     } else {

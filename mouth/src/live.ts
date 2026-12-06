@@ -1,4 +1,4 @@
-// Bobby's voice on OpenAI GPT Live, the plain-TypeScript half (runs in Node tests and React Native):
+// Tibby's voice on OpenAI GPT Live, the plain-TypeScript half (runs in Node tests and React Native):
 // the session body with built-in Decisions delegation and triggers, the client events, the route ->
 // frame and Mind line -> Live event mappings, and LiveMouth, the Mouth's logic for a Live session
 // (transcript assembly, the event reducer, push-to-talk, a warm session between presses).
@@ -26,14 +26,14 @@ export type Route = (typeof ROUTES)[number];
 export const ROUTE_Q = {
   type: "choice",
   name: "route",
-  instructions: "What does the user's latest turn ask Bobby to do, given the conversation so far?",
+  instructions: "What does the user's latest turn ask Tibby to do, given the conversation so far?",
   choices: [
     { value: "new_task", description: "Do something new on the phone" },
     { value: "amend", description: "Change the phone task that is already running" },
-    { value: "cancel", description: "Stop or cancel what Bobby is doing" },
-    { value: "confirm_yes", description: "A plain yes to Bobby's last question" },
-    { value: "confirm_edit", description: "Answers Bobby's last question but asks for a change first" },
-    { value: "confirm_no", description: "A plain no to Bobby's last question" },
+    { value: "cancel", description: "Stop or cancel what Tibby is doing" },
+    { value: "confirm_yes", description: "A plain yes to Tibby's last question" },
+    { value: "confirm_edit", description: "Answers Tibby's last question but asks for a change first" },
+    { value: "confirm_no", description: "A plain no to Tibby's last question" },
     { value: "status", description: "Asks how the current task is going" },
     { value: "chat", description: "Just talking; nothing to do on the phone" },
   ],
@@ -50,12 +50,12 @@ export const DIFFICULTY_Q = {
     { label: "open_ended", description: "Needs judgement, comparison, or an unfamiliar app" },
   ],
 };
-export const STOP_Q = { type: "predicate", name: "stop_now", instructions: "The user is telling Bobby to stop or cancel right now." };
-// No claims_done trigger on Bobby's words: on the emulator (2026-12-05) it scored 0.86 on a chat
+export const STOP_Q = { type: "predicate", name: "stop_now", instructions: "The user is telling Tibby to stop or cancel right now." };
+// No claims_done trigger on Tibby's words: on the emulator (2026-12-05) it scored 0.86 on a chat
 // line ("Pretty mellow, honestly."), after 0.58 on "Good to send?" in the probe, so a correction
 // at >= 0.8 still talked over good answers. The instructions forbid claiming outcomes instead.
 
-export const LIVE_INSTRUCTIONS = `You are Bobby, a friendly voice assistant who operates the user's Android phone for them. The user talks to you through earbuds while doing something else. Talk like a friend: warm, casual, a few words at a time. No customer-service phrases.
+export const LIVE_INSTRUCTIONS = `You are Tibby, a friendly voice assistant who operates the user's Android phone for them. The user talks to you through earbuds while doing something else. Talk like a friend: warm, casual, a few words at a time. No customer-service phrases.
 Your backend does the work on the phone. Delegate every request to do something on the phone, every answer to a question you asked, every change to what is being done, every question about how it is going, and every request to stop.
 Say as little as possible. Never say something was sent, called, booked, paid, deleted or done unless your backend told you so. Never read a draft message out loud; it is on the screen.
 When your backend gives you a line, say it briefly in your own words, and nothing more. Never greet the user or fill a silence.
@@ -150,7 +150,7 @@ export const liveEv = {
 
 export type Answers = { route?: Route; difficulty?: number; stop?: number };
 
-/** decision.completed answers -> the fields Bobby uses. */
+/** decision.completed answers -> the fields Tibby uses. */
 export function readAnswers(answers: unknown): Answers {
   const out: Answers = {};
   if (!Array.isArray(answers)) return out;
@@ -284,7 +284,7 @@ export interface LiveMouthDeps {
   settledMs?: number; // the words have caught up when no delta came for this long (the transcriber is done; "Nah" ends ~0.6 s before the offset)
   orderMs?: number; // turns go to the Mind in speech order; a later one waits this long at most for an earlier one's decision
   chatSettleMs?: number; // words no delegation took this long after the last delta were chat (Live answered them itself)
-  outFlushMs?: number; // Bobby's words go to the Mind as `spoke` after this much quiet
+  outFlushMs?: number; // Tibby's words go to the Mind as `spoke` after this much quiet
   micCloseMs?: number; // push-to-talk: the mic closes this long after the turn is routed
   micMaxMs?: number; // ...or this long after a press if nobody spoke
   commandMaxMs?: number; // ...or this long after the user started talking
@@ -302,14 +302,14 @@ type Delta = { id: string; text: string; start: number; end: number; at: number 
 type Pending = { dg: string; offset: number; answers?: Answers; decidedAt?: number };
 type State = "asleep" | "starting" | "live";
 
-/** Bobby's tools as the Mind knows them (PROTOCOL-V2 voice_caps); the Live Mouth fills them from
+/** Tibby's tools as the Mind knows them (PROTOCOL-V2 voice_caps); the Live Mouth fills them from
  *  Decisions routes. `teach` is left out: the Mind catches teaching in a plain request. */
 export const LIVE_TOOLS = ["request", "amend", "cancel", "confirm", "status", "answer"];
 
 export class LiveMouth {
   private state: State = "asleep";
   private link: LiveLink | null = null;
-  /** The session is up but Bobby is asleep (after `sleep`): kept warm until parkMs. */
+  /** The session is up but Tibby is asleep (after `sleep`): kept warm until parkMs. */
   private parked = false;
   private parkTimer: ReturnType<typeof setTimeout> | null = null;
   private held: Frame[] = [];
@@ -325,7 +325,7 @@ export class LiveMouth {
   private stopSrc: string | null = null;
   /** Audio spans [from, to) of turns already routed: words arriving late inside one are dropped. */
   private routedSpans: Array<[number, number]> = [];
-  // ---- Bobby's words ----
+  // ---- Tibby's words ----
   private out = "";
   private outTimer: ReturnType<typeof setTimeout> | null = null;
   // ---- the Mind's state, as far as the Mouth needs it ----
@@ -334,7 +334,7 @@ export class LiveMouth {
   /** Tasks running / whether any were queued when the user started this turn (for stop_now). */
   private turnTasks = new Set<string>();
   private turnQueued = false;
-  /** `at`: audio time Bobby started speaking after the confirmation went to Live; words from before
+  /** `at`: audio time Tibby started speaking after the confirmation went to Live; words from before
    *  it can't be its answer. */
   private pendingConfirm: { id: string; task: string; at?: number } | null = null;
   private pendingAsk: { id: string; task: string } | null = null;
@@ -601,7 +601,7 @@ export class LiveMouth {
     this.micTimer = null;
     this.schedulePartial();
     // Words no delegation takes were chat: Live answers those itself. (Not "when Live starts
-    // talking": Live may answer before the last delta, and the user may talk over Bobby's tail.)
+    // talking": Live may answer before the last delta, and the user may talk over Tibby's tail.)
     this.armChat();
     // A decision that was waiting for its turn's last words.
     this.pump();
@@ -648,7 +648,7 @@ export class LiveMouth {
     this.out = "";
     if (t) {
       this.d.send({ type: "spoke", text: t });
-      this.remember(`Bobby: ${t}`);
+      this.remember(`Tibby: ${t}`);
     }
   }
 
@@ -688,7 +688,7 @@ export class LiveMouth {
     this.d.send({ type: "cancel", scope: "current" });
   }
 
-  /** The confirmation that words at audio time `t` can answer: the one out, once Bobby has started
+  /** The confirmation that words at audio time `t` can answer: the one out, once Tibby has started
    *  asking it and the words come after that. */
   private confirmAt(t: number): string | undefined {
     const c = this.pendingConfirm;
@@ -744,7 +744,7 @@ export class LiveMouth {
     const stopHere = !!this.stopSrc && words.some((d) => d.id === this.stopSrc);
     if (stopHere) this.stopSrc = null;
     // The confirmation these words answer, by audio time now that everything is in: their start and
-    // the delegation both come after Bobby started asking it. Otherwise none.
+    // the delegation both come after Tibby started asking it. Otherwise none.
     const confirm = words[0] ? this.confirmAt(Math.min(words[0].start, p.offset)) : undefined;
     this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, confirm, incomplete, stopHere);
   }
@@ -863,7 +863,7 @@ export class LiveMouth {
   }
 
   /** test_user_turn: typed text becomes the turn (Live never hears it). Standalone Decisions
-   *  routes it; Live still speaks Bobby's lines. */
+   *  routes it; Live still speaks Tibby's lines. */
   private async typedTurn(text: string): Promise<void> {
     const wake = this.wakes;
     this.flushOut();
@@ -877,7 +877,7 @@ export class LiveMouth {
     } catch (e) {
       this.d.log(`live: typed turn decision failed: ${String(e)}`);
     }
-    if (this.state !== "live" || wake !== this.wakes) return; // Bobby slept meanwhile
+    if (this.state !== "live" || wake !== this.wakes) return; // Tibby slept meanwhile
     const a = readAnswers(answers);
     if (!a.route) a.route = typedFallback(text, !!this.pendingConfirm);
     this.dispatch(dg, text, a, true, confirm);
@@ -919,7 +919,7 @@ export class LiveMouth {
 
   // ---------- sleeping ----------
 
-  /** `sleep` from the Mind: Bobby goes idle, but the session stays warm (parked) for parkMs so the
+  /** `sleep` from the Mind: Tibby goes idle, but the session stays warm (parked) for parkMs so the
    *  next press doesn't reconnect. */
   async sleep(): Promise<void> {
     if (this.state === "asleep") return;

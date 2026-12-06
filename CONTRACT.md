@@ -1,4 +1,4 @@
-# Bobby wire contract, v1
+# Tibby wire contract, v1
 
 Nobody edits this file unless the team agrees a change.
 
@@ -102,30 +102,30 @@ The target `on` is one of:
  "text":"Running late, can we push to 3?","at":1790000000000}
 ```
 
-`at` is Unix time in milliseconds, here and everywhere else. Hands never forwards notifications from the app it is running in, or from any app whose id starts with `dev.bobby.`.
+`at` is Unix time in milliseconds, here and everywhere else. Hands never forwards notifications from the app it is running in, or from any app whose id starts with `dev.tibby.`.
 
 ## Mouth
 
-Bobby only talks. He never starts a task, cancels a task, or says a task is done on his own. The Mind reads what the user said and decides.
+Tibby only talks. He never starts a task, cancels a task, or says a task is done on his own. The Mind reads what the user said and decides.
 
 **Mouth → Mind**
 
 | Message | Meaning |
 |---|---|
-| `{"type":"wake"}` | The app was opened, usually by double-pressing the phone's side button, and Bobby's session is live. |
+| `{"type":"wake"}` | The app was opened, usually by double-pressing the phone's side button, and Tibby's session is live. |
 | `{"type":"heard","text":"reply to Sarah, tell her 3 works"}` | The final transcript of one user turn. |
-| `{"type":"spoke","text":"On it."}` | What Bobby actually said in one turn. |
-| `{"type":"say_started","re":"m5"}` | Bobby began speaking the `say` with that id. |
-| `{"type":"say_done","re":"m5"}` | Bobby finished it, or it was cut off. With `"spoken":false` it was never spoken. |
-| `{"type":"asleep"}` | The session ended. Bobby is idle, with the microphone off, until the app is opened again. |
+| `{"type":"spoke","text":"On it."}` | What Tibby actually said in one turn. |
+| `{"type":"say_started","re":"m5"}` | Tibby began speaking the `say` with that id. |
+| `{"type":"say_done","re":"m5"}` | Tibby finished it, or it was cut off. With `"spoken":false` it was never spoken. |
+| `{"type":"asleep"}` | The session ended. Tibby is idle, with the microphone off, until the app is opened again. |
 
 **Mind → Mouth**
 
 | Message | Meaning |
 |---|---|
-| `{"type":"whisper","to":"mouth","text":"3 new notifications: ..."}` | Background knowledge. Bobby doesn't say it now but may use it when he next speaks. |
-| `{"type":"say","to":"mouth","id":"m5","text":"I'm looking for the word 'Reply' to answer Sarah."}` | Bobby says this now, in his own voice. He keeps the meaning and may rephrase lightly. Several `say`s are spoken in the order they arrive. He must start within 1 s when idle. |
-| `{"type":"correct","to":"mouth","text":"The meeting is at 3, not 2."}` | Bobby said something wrong. He corrects himself out loud, briefly. |
+| `{"type":"whisper","to":"mouth","text":"3 new notifications: ..."}` | Background knowledge. Tibby doesn't say it now but may use it when he next speaks. |
+| `{"type":"say","to":"mouth","id":"m5","text":"I'm looking for the word 'Reply' to answer Sarah."}` | Tibby says this now, in his own voice. He keeps the meaning and may rephrase lightly. Several `say`s are spoken in the order they arrive. He must start within 1 s when idle. |
+| `{"type":"correct","to":"mouth","text":"The meeting is at 3, not 2."}` | Tibby said something wrong. He corrects himself out loud, briefly. |
 | `{"type":"hush","to":"mouth"}` | Stop the audio immediately and drop any queued `say`s. Each dropped `say` still gets its `say_done`. |
 | `{"type":"sleep","to":"mouth"}` | End the session and go idle. |
 
@@ -136,7 +136,7 @@ Bobby only talks. He never starts a task, cancels a task, or says a task is done
 - While asleep the Mouth says nothing. It ignores `whisper`, `correct` and `hush`, and answers a `say` straight away with `say_done` plus `"spoken":false`.
 - Messages that arrive while a session is still starting are held and handled in order once it is live.
 
-**Keeping the cursor and the voice together:** the Mind sends the `say` to the Mouth and the `act` to Hands at the same instant. Bobby starts speaking within a second and the cursor glide takes under a second, so they land together. The Mind waits for both `act_result` and `say_done` before the next step.
+**Keeping the cursor and the voice together:** the Mind sends the `say` to the Mouth and the `act` to Hands at the same instant. Tibby starts speaking within a second and the cursor glide takes under a second, so they land together. The Mind waits for both `act_result` and `say_done` before the next step.
 
 ## Caller
 
@@ -182,13 +182,13 @@ Each part is a package that the final app installs from its folder. These entry 
 
 | Package | Folder | Kind | Entry points |
 |---|---|---|---|
-| `bobby-hands` | `hands/` | Expo native module, Kotlin | `configure({token})`, `status()`, `openSettings(which)`, `moveToBack()` |
-| `bobby-mind` | `mind/` | TypeScript only | `startMind(config)` returning `{stop()}` |
-| `bobby-mouth` | `mouth/` | TypeScript, with OpenAI Realtime over WebRTC (`@livekit/react-native-webrtc`) | `startMouth(config)` returning `{wake(), stop()}`, and `startCaller(config)` returning `{stop()}` |
+| `tibby-hands` | `hands/` | Expo native module, Kotlin | `configure({token})`, `status()`, `openSettings(which)`, `moveToBack()` |
+| `tibby-mind` | `mind/` | TypeScript only | `startMind(config)` returning `{stop()}` |
+| `tibby-mouth` | `mouth/` | TypeScript, with OpenAI Realtime over WebRTC (`@livekit/react-native-webrtc`) | `startMouth(config)` returning `{wake(), stop()}`, and `startCaller(config)` returning `{stop()}` |
 
 - **`config`** is always `{hubUrl, token, env, log}`. `env` is a plain object of the variables that part's own instructions list, by the same names. `log` is a function that takes one line of text. `startMind` also takes `hints`, a list of strings.
 - **No package reads files or environment variables at run time on the phone.** Everything arrives through `config`. Only laptop scripts and tests read `.env`.
-- **`bobby-mind` and `bobby-mouth` need no build step.** Their `package.json` points straight at TypeScript source, with no path aliases.
+- **`tibby-mind` and `tibby-mouth` need no build step.** Their `package.json` points straight at TypeScript source, with no path aliases.
 - **Versions.** The repo's root `VERSIONS.md` names the Expo SDK version. Every app and package uses exactly that one. Add React Native libraries with `npx expo install`, so their versions match it.
 - **Each package keeps `MERGE.md`** in its folder: every permission, config plugin, native setting and install step the final app needs in order to include it.
 

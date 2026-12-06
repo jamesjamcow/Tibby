@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "Bobby",
-    "slug": "bobby",
-    "scheme": "bobby",
+    "name": "Tibby",
+    "slug": "tibby",
+    "scheme": "tibby",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.bobby.app"
+      "bundleIdentifier": "dev.tibby.app"
     },
     "android": {
-      "package": "dev.bobby.app",
+      "package": "dev.tibby.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -47,7 +47,7 @@
           }
         }
       ],
-      "./plugins/with-bobby-art.js",
+      "./plugins/with-tibby-art.js",
       "./plugins/with-new-intent.js",
       "./plugins/with-webrtc-field-trials.js"
     ]

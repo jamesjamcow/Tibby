@@ -7,7 +7,7 @@ import type { VoiceCallbacks, VoiceSession } from "../src/voice";
 class FakeVoice implements VoiceSession {
   cb!: VoiceCallbacks;
   userMessages: string[] = []; // typed test turns (test_user_turn) only
-  spoken: string[] = []; // every line Bobby was told to say, in order
+  spoken: string[] = []; // every line Tibby was told to say, in order
   results: { callId: string; output: string; respond: boolean }[] = [];
   context: string[] = [];
   interrupts = 0;
@@ -78,7 +78,7 @@ test("messages that arrive while the session is starting are held and handled in
   assert.deepEqual(s.v.spoken, ["Hello"]);
 });
 
-test("say: queued in order, say_started when Bobby speaks, say_done when he stops", async () => {
+test("say: queued in order, say_started when Tibby speaks, say_done when he stops", async () => {
   const s = await live();
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "one" });
   s.m.onHub({ type: "say", to: "mouth", id: "m2", text: "two" });
@@ -99,7 +99,7 @@ test("say: queued in order, say_started when Bobby speaks, say_done when he stop
   assert.equal(s.m.sayLatencies.length, 2);
 });
 
-test("a say waits while Bobby is already speaking", async () => {
+test("a say waits while Tibby is already speaking", async () => {
   const s = await live();
   s.v.cb.onModeChange("speaking");
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "later" });
@@ -176,11 +176,11 @@ test("heard: real user turns only; noise and echoed test turns are not forwarded
   assert.deepEqual(s.v.spoken, []);
 });
 
-test("the user speaks before a say starts: the say is re-sent after Bobby answers the user", async () => {
+test("the user speaks before a say starts: the say is re-sent after Tibby answers the user", async () => {
   const s = await live();
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "Looking for Reply" });
   s.v.cb.onUserTranscript("wait, what are you doing?");
-  s.v.cb.onModeChange("speaking"); // Bobby answers the user, not the line
+  s.v.cb.onModeChange("speaking"); // Tibby answers the user, not the line
   s.v.cb.onAgentResponse("Just a moment.");
   s.v.cb.onModeChange("listening");
   assert.equal(s.sent.filter((f) => f.type === "say_started").length, 0, "the answer was not the say");
@@ -193,7 +193,7 @@ test("the user speaks before a say starts: the say is re-sent after Bobby answer
   ]);
 });
 
-test("a short pause inside Bobby's turn doesn't end the say", async () => {
+test("a short pause inside Tibby's turn doesn't end the say", async () => {
   const s = await live({ listenSettleMs: 30 });
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "one" });
   s.v.cb.onModeChange("speaking");
@@ -287,7 +287,7 @@ test("a new say drops the queued ones (spoken:false) and only the newest waits; 
 test("a queued say that hasn't started within sayStaleMs of arriving is dropped", async () => {
   const s = await live({ sayStaleMs: 30 });
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "one" });
-  s.v.cb.onModeChange("speaking"); // Bobby keeps talking for a long time
+  s.v.cb.onModeChange("speaking"); // Tibby keeps talking for a long time
   s.m.onHub({ type: "say", to: "mouth", id: "m2", text: "two" });
   await wait(50);
   assert.deepEqual(sayFrames(s.sent), [
@@ -307,7 +307,7 @@ test("a say sent to the agent that doesn't start within sayStaleMs of arriving g
   assert.equal(s.v.spoken.at(-1), "two");
 });
 
-test("a say that arrives when idle goes to the agent at once and starts when Bobby speaks", async () => {
+test("a say that arrives when idle goes to the agent at once and starts when Tibby speaks", async () => {
   let t = 1000;
   const s = await live({ now: () => t });
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "Finding Gmail." });
@@ -337,7 +337,7 @@ test("push-to-talk: wake opens the mic; after the command and 1.8 s of silence i
     { type: "heard", text: "reply to Sarah" },
     { type: "heard", text: "tell her 3 works" },
   ]);
-  // Bobby still speaks while the mic is closed.
+  // Tibby still speaks while the mic is closed.
   s.m.onHub({ type: "say", to: "mouth", id: "m1", text: "Opening Gmail." });
   s.v.cb.onModeChange("speaking");
   s.v.cb.onModeChange("listening");

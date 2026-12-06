@@ -40,6 +40,6 @@ yarn-error.*
 /ios
 /android
 
-# Bobby app
+# Tibby app
 logs/
 /generated/*.tmp

@@ -1,5 +1,5 @@
-// Metro config for the bobby-mind example app.
-// bobby-mind is installed as `file:..`, which npm makes a symlink to the mind/ folder.
+// Metro config for the tibby-mind example app.
+// tibby-mind is installed as `file:..`, which npm makes a symlink to the mind/ folder.
 // Metro follows the symlink, so it must also watch mind/ and look up modules in
 // mind/node_modules (where @anthropic-ai/sdk lives).
 const { getDefaultConfig } = require('expo/metro-config');

@@ -1,6 +1,6 @@
 # Teaching by showing
 
-You tell Bobby you're about to show him something, do it on the phone yourself, and say "done". Later you ask for it in your own words, with different details, and he does it.
+You tell Tibby you're about to show him something, do it on the phone yourself, and say "done". Later you ask for it in your own words, with different details, and he does it.
 
 ```
 "Hey Tibby, I'm going to show you how to add a new project. I'll type test test."
@@ -10,11 +10,11 @@ You tell Bobby you're about to show him something, do it on the phone yourself, 
 "Hey Tibby, add a project with a name called test"     -> done, with no model call
 ```
 
-(The wake word is not part of it: "Tibby", "Bobby" or nothing all work.)
+You can start with "Hey Tibby" or go straight into the request.
 
 ## Four ways to do it, measured
 
-One demonstration can be turned into something repeatable in four ways. All four are in the code (`MIND_TEACH_MODE`), so they were measured on the same pretend phone, at real phone speed, with simulated model latencies (router 700 ms, executor 900 ms, check 500 ms). Each cell: teach "add a project" once, change the app as the row says, ask for a new project, then look at the phone. `ok` means exactly one new project with the right name exists **and** Bobby said it was done. Time is from the request to the result.
+One demonstration can be turned into something repeatable in four ways. All four are in the code (`MIND_TEACH_MODE`), so they were measured on the same pretend phone, at real phone speed, with simulated model latencies (router 700 ms, executor 900 ms, check 500 ms). Each cell: teach "add a project" once, change the app as the row says, ask for a new project, then look at the phone. `ok` means exactly one new project with the right name exists **and** Tibby said it was done. Time is from the request to the result.
 
 | The app, compared with the day of the demo | pixels | script | guided | **hybrid** |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@ Reproduce: `npm run teach:bench` (about a minute, no key).
 - **pixels**: replay the taps at the coordinates they were made, like a macro recorder. As fast as anything when nothing has changed, and wrong as soon as anything has. It also can't tell that it failed.
 - **script**: replay by resource id and label, with a check after every step and recovery in code (restart the app at its first screen, close a tip, scroll to find). No model at all. Fails only when the flow itself is different.
 - **guided**: keep no script; hand the executor model the demo's steps as a guide every time. Always gets there in this bench, at about twice the time and one to three model calls per run. Its numbers are a best case: the pretend model follows the guide perfectly, a real one sometimes won't.
-- **hybrid** (the default, and what Bobby runs): the script first, and the guided executor only when the script can't go on. It has the script's speed where the script works and the model's reach where it doesn't. Its one cost: when the script fails, the failed attempt is paid for first (5.0 s against 4.3 s in the last row).
+- **hybrid** (the default, and what Tibby runs): the script first, and the guided executor only when the script can't go on. It has the script's speed where the script works and the model's reach where it doesn't. Its one cost: when the script fails, the failed attempt is paid for first (5.0 s against 4.3 s in the last row).
 
 Not built, and why: **screen recording plus a vision model** (a consent prompt on every lesson, seconds per step, and the result is still a guess at which control was meant); **capturing raw touches** (Android 12+ hides other apps' touch coordinates from overlays; the accessibility route that does expose them turns on touch exploration, which changes how the phone responds to the user); **fine-tuning** (one demo is not a dataset).
 
@@ -41,7 +41,7 @@ What the bench doesn't show: real models and real phones. On the Android 15 emul
 
 ## How it works
 
-**Watching (Hands).** `{"type":"observe","on":true}` makes the accessibility service also ask Android for clicks, long clicks, focus changes, text changes and scrolls (it normally only listens for window changes). A small recorder (`hands/.../Observe.kt`) turns them into `observed` frames: each tap with the node it landed on (resource id, label, class, key) and the hash of the screen it happened on; each burst of typing as one frame with the final text; the keyboard's enter (focus leaving the field just typed in, with no tap); the settled screen between actions. A click whose source node is already gone (Maps' result cards) is matched to the row whose folded label holds the event's lines. Password fields are never recorded, nor is anything in Bobby's own app or the keyboard. See `PROTOCOL-V2.md`.
+**Watching (Hands).** `{"type":"observe","on":true}` makes the accessibility service also ask Android for clicks, long clicks, focus changes, text changes and scrolls (it normally only listens for window changes). A small recorder (`hands/.../Observe.kt`) turns them into `observed` frames: each tap with the node it landed on (resource id, label, class, key) and the hash of the screen it happened on; each burst of typing as one frame with the final text; the keyboard's enter (focus leaving the field just typed in, with no tap); the settled screen between actions. A click whose source node is already gone (Maps' result cards) is matched to the row whose folded label holds the event's lines. Password fields are never recorded, nor is anything in Tibby's own app or the keyboard. See `PROTOCOL-V2.md`.
 
 **Compiling (`src/teach.ts`).** In code, no model:
 - taps on the home screen become "open the app" (a `launch`, not a hunt for an icon);

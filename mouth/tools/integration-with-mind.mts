@@ -1,6 +1,6 @@
 // End-to-end on the laptop: the real Mind (scripted fake OpenAI behind its real model door, no
 // API key) + the Mind's fake hub and phone + the REAL Mouth and Caller code, with the voice
-// session simulated two ways: an OpenAI Realtime session with Bobby's tools (request/confirm/answer)
+// session simulated two ways: an OpenAI Realtime session with Tibby's tools (request/confirm/answer)
 // and progress lines from the Mind (protocol v2), and a GPT Live session with built-in Decisions
 // (scripted transcript deltas, delegations and decisions; LiveMouth in src/live.ts).
 // Checks the contract between the parts, not the AI. Needs mind/node_modules:
@@ -109,7 +109,7 @@ async function pass(port: number) {
   }
   check(`${tag}: the text goes to the Sam the user picked`, await until(() => hub.phone.texts.some((x: any) => x.to === "+14155550155"), 8000) && !hub.phone.texts.some((x: any) => x.to === "+14155550144"));
 
-  console.log(`Bobby said ${spoken.length} lines, e.g.: ${spoken.slice(0, 4).join(" | ")}`);
+  console.log(`Tibby said ${spoken.length} lines, e.g.: ${spoken.slice(0, 4).join(" | ")}`);
   mind.stop(); mouthHub.stop(); caller.stop(); await mouth.stop();
   await hub.close();
 }

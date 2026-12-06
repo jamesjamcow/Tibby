@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GPT Live probe: answers the open questions before Bobby's voice moves to GPT Live, against the
+// GPT Live probe: answers the open questions before Tibby's voice moves to GPT Live, against the
 // real API. Writes every event (audio deltas counted, not stored) to mouth/logs/live-probe-<time>.json
 // and prints a summary.
 //
@@ -63,14 +63,14 @@ function clip(text, name) {
 const ROUTE = {
   type: "choice",
   name: "route",
-  instructions: "What does the user's latest turn ask Bobby to do, given the conversation so far?",
+  instructions: "What does the user's latest turn ask Tibby to do, given the conversation so far?",
   choices: [
     { value: "new_task", description: "Do something new on the phone" },
     { value: "amend", description: "Change the phone task that is already running" },
-    { value: "cancel", description: "Stop or cancel what Bobby is doing" },
-    { value: "confirm_yes", description: "A plain yes to Bobby's last question" },
-    { value: "confirm_edit", description: "Answers Bobby's last question but asks for a change first" },
-    { value: "confirm_no", description: "A plain no to Bobby's last question" },
+    { value: "cancel", description: "Stop or cancel what Tibby is doing" },
+    { value: "confirm_yes", description: "A plain yes to Tibby's last question" },
+    { value: "confirm_edit", description: "Answers Tibby's last question but asks for a change first" },
+    { value: "confirm_no", description: "A plain no to Tibby's last question" },
     { value: "status", description: "Asks how the current task is going" },
     { value: "chat", description: "Just talking; nothing to do on the phone" },
   ],
@@ -87,10 +87,10 @@ const DIFFICULTY = {
     { label: "open_ended", description: "Needs judgement, comparison, or an unfamiliar app" },
   ],
 };
-const STOP = { type: "predicate", name: "stop_now", instructions: "The user is telling Bobby to stop or cancel right now." };
-const CLAIMS = { type: "predicate", name: "claims_done", instructions: "Bobby says something was sent, called, booked, paid, deleted or finished." };
+const STOP = { type: "predicate", name: "stop_now", instructions: "The user is telling Tibby to stop or cancel right now." };
+const CLAIMS = { type: "predicate", name: "claims_done", instructions: "Tibby says something was sent, called, booked, paid, deleted or finished." };
 
-const INSTR = `You are Bobby, a voice assistant that operates the user's Android phone. Your backend does the work.
+const INSTR = `You are Tibby, a voice assistant that operates the user's Android phone. Your backend does the work.
 Delegate every request to do something on the phone, every answer to a question you asked, and every request to stop.
 Say as little as possible. Never say something was sent, done or booked unless your backend told you so.
 When your backend gives you a line, say it briefly in your own words.`;

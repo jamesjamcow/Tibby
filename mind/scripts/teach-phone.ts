@@ -2,9 +2,9 @@
 // its hub reached through `adb forward`), with the Mind and a pretend Mouth on this laptop.
 // The "user" is adb: real touches and key presses injected with `adb shell input`, so what Hands
 // records is what its accessibility service really sees. The demo adds a contact in Google
-// Contacts; then Bobby is asked to add another one and has to do it from what he learned.
+// Contacts; then Tibby is asked to add another one and has to do it from what he learned.
 //
-//   --name Zed        the contact Bobby is asked to add (default: a random 4-letter name)
+//   --name Zed        the contact Tibby is asked to add (default: a random 4-letter name)
 //   --real            use the real OpenAI models for the teach and router calls (needs OPENAI_API_KEY);
 //                     by default the scripted fake stands in, so no key is needed
 //   --hub ws://localhost:8765   --token dev   (the Hands test app's token is "dev")
@@ -153,7 +153,7 @@ async function main() {
   // Exactly one new contact, with the name asked for, and the one from the demo untouched.
   seen = seen && stored >= 1 && rows.length === contactsBefore + 1 && rows.includes(taught);
   const used = Object.fromEntries(Object.keys(calls).map((k) => [k, calls[k] - (before[k] ?? 0)]).filter(([, v]) => v));
-  check("Bobby did it from what he was shown", finished?.status === "done" && seen, `${finished?.status ?? "never finished"} in ${ms} ms; "${asked}" ${seen ? "is" : "is NOT"} on screen; model calls: ${JSON.stringify(used)}; from the script: ${brain.stats.script}, executor calls: ${brain.stats.exec}`);
+  check("Tibby did it from what he was shown", finished?.status === "done" && seen, `${finished?.status ?? "never finished"} in ${ms} ms; "${asked}" ${seen ? "is" : "is NOT"} on screen; model calls: ${JSON.stringify(used)}; from the script: ${brain.stats.script}, executor calls: ${brain.stats.exec}`);
 }
 
 let code = 0;

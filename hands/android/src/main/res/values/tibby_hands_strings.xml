@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="tibby_hands_service_label">Tibby Hands</string>
+  <string name="tibby_hands_notifications_label">Tibby notifications</string>
+  <string name="tibby_hands_service_description">Lets Tibby read the screen and tap, swipe and type for you while you talk to him. A cursor shows every action before it happens.</string>
+</resources>

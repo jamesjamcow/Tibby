@@ -113,7 +113,7 @@ export function alarmDays(now: Date, h: number, m: number, day: string): { ring:
   return { ring, want };
 }
 
-/** "this morning", "tomorrow", "in the morning" (before dawn)... for what Bobby says. */
+/** "this morning", "tomorrow", "in the morning" (before dawn)... for what Tibby says. */
 export function whenWords(now: Date, d: Date): string {
   const h = d.getHours();
   if (sameDate(now, d)) {
@@ -327,7 +327,7 @@ const sms: Shortcut = {
 
 const callAi: Shortcut = {
   id: "call.ai",
-  intent: "Bobby phones a contact himself (AI voice) to say or ask something, then reports back.",
+  intent: "Tibby phones a contact himself (AI voice) to say or ask something, then reports back.",
   slots: [
     { name: "to", required: true, desc: "contact name" },
     { name: "goal", required: true, desc: "what to say or ask, from the user's point of view" },
@@ -957,7 +957,7 @@ export class ShortcutIndex {
 /** "open Spotify, then text Alex I'm late, and then call Mom" -> three commands. */
 export function splitChain(text: string): string[] {
   return text
-    .replace(/^\s*(?:hey\s+)?(?:bobby|tibby)[,\s]+/i, "")
+    .replace(/^\s*(?:hey\s+)?tibby[,\s]+/i, "")
     .split(/\s*(?:,\s*)?\b(?:and then|then|after that|afterwards)\b[,\s]*/i)
     .map((s) => s.trim().replace(/^(?:and|also)\s+/i, "").replace(/[,.;]+$/, "").trim())
     .filter(Boolean);

@@ -21,10 +21,10 @@ export class InMemoryStore implements KeyValueStore {
 }
 
 export type Outcome = { task: string; title: string; status: string; line: string; at: number };
-/** A question Bobby asked and the option the user picked: asked once, remembered after. */
+/** A question Tibby asked and the option the user picked: asked once, remembered after. */
 export type Answered = { key: string; q: string; a: string; at: number };
 
-const KEY = "bobby-mind/memory/v1";
+const KEY = "tibby-mind/memory/v1";
 const MAX_FACTS = 40;
 const MAX_OUTCOMES = 30;
 const MAX_ANSWERS = 20;

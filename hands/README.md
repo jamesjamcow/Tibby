@@ -1,6 +1,6 @@
-# bobby-hands
+# tibby-hands
 
-Bobby's hands on the phone. An Expo native module (Kotlin) that gives the app:
+Tibby's hands on the phone. An Expo native module (Kotlin) that gives the app:
 
 - an **accessibility service** (`HandsService`) that reads the screen and taps, swipes, types,
   presses keys and launches apps;
@@ -11,17 +11,17 @@ Bobby's hands on the phone. An Expo native module (Kotlin) that gives the app:
 - a **keep-alive foreground service**, so the app's JavaScript, timers included, keeps running behind Gmail;
 - a small JS API (below).
 
-Android only, minSdk 30. Package `bobby-hands`; `main` is the TypeScript source (`src/index.ts`),
+Android only, minSdk 30. Package `tibby-hands`; `main` is the TypeScript source (`src/index.ts`),
 no build step.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/` | JS API (`index.ts`), types (`BobbyHands.types.ts`), native module binding |
+| `src/` | JS API (`index.ts`), types (`TibbyHands.types.ts`), native module binding |
 | `android/` | Kotlin: accessibility service, hub (`HubCore`), protocol, cursor, notification listener, keep-alive; JVM unit tests in `android/src/test` |
 | `app.plugin.js` | Config plugin: `usesCleartextTraffic` and `android.minSdkVersion=30` |
-| `example/` | Test app "Bobby Hands Test", id `dev.bobby.hands`, always uses hub token `dev` |
+| `example/` | Test app "Tibby Hands Test", id `dev.tibby.hands`, always uses hub token `dev` |
 | `tools/` | Laptop tools: `drive.mjs`, `fakehub.mjs`, `hub-test.mjs`, `grant.sh`, `smoke.txt` |
 | `check.sh` | Runs everything (see "Tests") |
 | `MERGE.md` | What the final app needs to include this package |
@@ -30,16 +30,16 @@ no build step.
 ## JS API
 
 ```ts
-import * as Hands from 'bobby-hands';
+import * as Hands from 'tibby-hands';
 
 Hands.configure({ token });          // hub token, stored on the phone (survives restarts)
 Hands.status();                      // {accessibility, serviceRunning, notificationAccess, notifications,
                                      //  microphone, contacts, hubRunning, tokenSet, keepAlive, peers}
 Hands.openSettings('accessibility'); // | 'notificationAccess' | 'notifications' | 'microphone' | 'app'
 Hands.moveToBack();                  // show whatever was on screen before
-Hands.startKeepAlive('Bobby is listening'); // foreground service + notification
+Hands.startKeepAlive('Tibby is listening'); // foreground service + notification
 Hands.stopKeepAlive();
-Hands.openedFromNotification();      // true when opened from Bobby's notification
+Hands.openedFromNotification();      // true when opened from Tibby's notification
 Hands.clearOpenedFromNotification();
 ```
 
@@ -104,7 +104,7 @@ folded-label tap, `id:` target). At the prompt: `caps`, `screen since`, `screen 
 
 ## Locked-phone unlock
 
-Holding the side button on a PIN-locked phone wakes Bobby over the lock screen. When he hears the
+Holding the side button on a PIN-locked phone wakes Tibby over the lock screen. When he hears the
 owner's phrase while their trusted earbuds are connected, Hands types the PIN on the lock
 screen's own keypad, once.
 
@@ -139,7 +139,7 @@ screen's own keypad, once.
   If any rule fails, the Mind gets `locked` as before.
 - JS API: `unlockStatus()` (no secrets), `openUnlockSetup()`, `turnOffUnlock()`,
   `addAssistListener(fn)` (side button on a locked phone with the unlock armed; the app wakes
-  Bobby without coming to the front).
+  Tibby without coming to the front).
 
 ## Build, install, grant, drive
 
@@ -149,8 +149,8 @@ Phone: USB debugging on, `adb devices` shows it.
 ```sh
 cd hands && npm install
 cd example && npm install
-npx expo run:android                 # builds, installs dev.bobby.hands, starts Metro
-../tools/grant.sh dev.bobby.hands    # accessibility, notification access, mic, notifications
+npx expo run:android                 # builds, installs dev.tibby.hands, starts Metro
+../tools/grant.sh dev.tibby.hands    # accessibility, notification access, mic, notifications
 node ../tools/drive.mjs              # then type: screen
 ```
 
@@ -190,23 +190,23 @@ hands/check.sh --no-phone  # laptop only
 ```
 
 `check.sh` runs: `hub-test.mjs --fake`; in `example/` `npm install` and `expo prebuild` if needed;
-`./gradlew :bobby-hands:testDebugUnitTest assembleDebug` (146 JVM tests; log in
+`./gradlew :tibby-hands:testDebugUnitTest assembleDebug` (146 JVM tests; log in
 `logs/hands-check-build.log`); then, if `adb get-state` is `device`: `adb install -r`, `grant.sh
-dev.bobby.hands`, starts Metro if it isn't running and launches the app, waits for the hub, runs
+dev.tibby.hands`, starts Metro if it isn't running and launches the app, waits for the hub, runs
 `drive.mjs --script tools/smoke.txt` (reads the home screen and points; taps nothing) and
 `hub-test.mjs` against the phone. Non-zero exit on any failure.
 
-Just the unit tests: `cd hands/example/android && ./gradlew :bobby-hands:testDebugUnitTest`
+Just the unit tests: `cd hands/example/android && ./gradlew :tibby-hands:testDebugUnitTest`
 (or `npm test` in `hands/`).
 
 ## Troubleshooting
 
 - **Accessibility switched off after reinstalling.** `adb install -r` (or a crash) can unbind the
   service. Always run `tools/grant.sh <app id>` after an install. If it says "ON in settings, but
-  Android has NOT bound it", toggle it in Settings > Accessibility > Installed apps > Bobby Hands.
+  Android has NOT bound it", toggle it in Settings > Accessibility > Installed apps > Tibby Hands.
 - **Port 8765 in use / hub not answering.** Only one app on the phone may have the Hands service on,
-  because both would bind 8765: the test app (`dev.bobby.hands`) and the final app (`dev.bobby.app`)
-  can't run their hubs together. `grant.sh <app id>` removes every other `dev.bobby.*` HandsService
+  because both would bind 8765: the test app (`dev.tibby.hands`) and the final app (`dev.tibby.app`)
+  can't run their hubs together. `grant.sh <app id>` removes every other `dev.tibby.*` HandsService
   from the enabled list. Switch back the same way.
 - **Hub closes with 4003.** Wrong token, unknown role, or no token configured yet. For the test app,
   open it once with Metro running so it stores `dev`; for the final app use its `HUB_TOKEN` (in the

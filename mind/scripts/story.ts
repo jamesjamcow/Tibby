@@ -29,7 +29,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const env = loadEnv();
 env.CONTACTS = "Alex=+14155550123,Hamza=+14155550111|hamza@example.com,Mom=+14155550199,Sam Lee=+14155550144,Sam Park=+14155550155";
 const hints = loadHints(env.HINTS_DIR);
-const { file, log } = openLog("story", (l) => /^(mind: (progress|say|task|confirm|ask|queued|local)|USER|BOBBY|phone: (EMAIL|TEXT|CALL|tap|type|launch|opened)|CALL|call )/.test(l));
+const { file, log } = openLog("story", (l) => /^(mind: (progress|say|task|confirm|ask|queued|local)|USER|TIBBY|phone: (EMAIL|TEXT|CALL|tap|type|launch|opened)|CALL|call )/.test(l));
 console.log(`story: log ${file}`);
 console.log(`story: ${sim ? "SIMULATED model latencies (fake OpenAI)" : `real OpenAI, key ${redact(env.OPENAI_API_KEY)}`}, ${v2 ? "v2" : "v1"} Mouth, ${hints.length} hint files`);
 if (!sim && !env.OPENAI_API_KEY) {

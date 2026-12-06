@@ -1,5 +1,5 @@
 // Declares react-native-background-actions' service as a foreground service of type
-// "microphone", so Bobby keeps hearing and speaking while another app is on screen.
+// "microphone", so Tibby keeps hearing and speaking while another app is on screen.
 // Android requires the type in the manifest to match the one passed at start().
 const { withAndroidManifest, AndroidConfig } = require("expo/config-plugins");
 

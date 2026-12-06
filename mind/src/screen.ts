@@ -2,7 +2,7 @@
 
 import type { Check, DoneWhen, ScreenNode, Target } from "./types";
 
-/** Friendly names for common packages, so the model and Bobby see "Gmail", not a package id. */
+/** Friendly names for common packages, so the model and Tibby see "Gmail", not a package id. */
 export const APP_LABELS: Record<string, string> = {
   "com.google.android.gm": "Gmail",
   "com.google.android.apps.nexuslauncher": "Home screen",

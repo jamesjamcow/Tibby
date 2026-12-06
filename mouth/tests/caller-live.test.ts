@@ -7,8 +7,8 @@ import type { Line } from "../src/caller";
 
 const ENV = {
   OPENAI_API_KEY: "sk-test",
-  CALLER_SIP_URL: "sips:bobby.pstn.twilio.com:5061",
-  CALLER_SIP_USERNAME: "bobby",
+  CALLER_SIP_URL: "sips:tibby.pstn.twilio.com:5061",
+  CALLER_SIP_USERNAME: "tibby",
   CALLER_SIP_PASSWORD: "pw",
   OWNER_NUMBER: "+14155550100",
   CALL_ALLOWLIST: "+14155550123",
@@ -75,7 +75,7 @@ test("session body: SIP transport with the trunk, owner caller id, client delega
   assert.deepEqual(b.transport, {
     type: "sip",
     destination: "+14155550123",
-    trunk: { provider_url: "sips:bobby.pstn.twilio.com:5061", auth: { type: "digest", username: "bobby", password: "pw" }, caller_number: "+14155550100" },
+    trunk: { provider_url: "sips:tibby.pstn.twilio.com:5061", auth: { type: "digest", username: "tibby", password: "pw" }, caller_number: "+14155550100" },
   });
   assert.equal(liveSessionBody(CALL, { ...ENV, CALLER_MODEL: "gpt-live-2", CALLER_VOICE: "cedar" }).session.audio.output.voice, "cedar");
 });
@@ -85,7 +85,7 @@ test("a full call: dialing -> answered (disclosure) -> transcript -> model ends 
     s.emit({ type: "transport.ringing", event_id: "e1" });
     s.emit({ type: "transport.ringing", event_id: "e1" }); // replayed on attach: ignored
     s.emit({ type: "transport.answered", event_id: "e2" });
-    s.emit({ type: "session.output_transcript.delta", event_id: "e3", delta: "Hi, this is Bobby, an AI assistant" });
+    s.emit({ type: "session.output_transcript.delta", event_id: "e3", delta: "Hi, this is Tibby, an AI assistant" });
     s.emit({ type: "session.output_transcript.delta", event_id: "e4", delta: " calling for James." });
     s.emit({ type: "session.input_transcript.delta", event_id: "e5", delta: "Oh hi! Yes, 3pm" });
     s.emit({ type: "session.input_transcript.delta", event_id: "e6", delta: " still works." });
@@ -98,14 +98,14 @@ test("a full call: dialing -> answered (disclosure) -> transcript -> model ends 
   assert.equal(result[0].ok, true);
   assert.equal(result[0].summary, "Alex said 3pm still works. He'll wait for you.");
   assert.deepEqual(result[0].transcript, [
-    { who: "me", text: "Hi, this is Bobby, an AI assistant calling for James." },
+    { who: "me", text: "Hi, this is Tibby, an AI assistant calling for James." },
     { who: "them", text: "Oh hi! Yes, 3pm still works." },
   ]);
   assert.equal(h.attach.url, "wss://api.openai.com/v1/live/sessions/live_123/attach");
   assert.equal(h.attach.headers.Authorization, "Bearer sk-test");
   const disclose = h.sock.sent.find((e) => e.type === "session.instructions.append");
   assert.ok(disclose, "disclosure sent on answer");
-  assert.match(disclose.content, /Hi, this is Bobby, an AI assistant calling on behalf of James\./);
+  assert.match(disclose.content, /Hi, this is Tibby, an AI assistant calling on behalf of James\./);
   assert.equal(disclose.delegation_id, null);
   assert.ok(h.requests.some((r) => r.url === "https://api.openai.com/v1/live/sessions/live_123/hangup" && r.init.method === "POST"), "hung up via the API");
   const create = JSON.parse(h.requests[0].init.body);

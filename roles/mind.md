@@ -4,7 +4,7 @@ You're building the slow brain: a TypeScript package that decides what to do and
 
 The package ends up inside an Expo app on the phone. You build and test it on a laptop with Node, against fakes, and prove early that it also runs inside Expo.
 
-- **Stack:** TypeScript, package name `bobby-mind`, in `mind/`. Node 22 or newer on the laptop, with npm.
+- **Stack:** TypeScript, package name `tibby-mind`, in `mind/`. Node 22 or newer on the laptop, with npm.
 - **Accounts needed:** an Anthropic API key with billing, from the Claude Console.
 - **Model:** Claude Opus 5.5, model id `claude-opus-5-5`, at **medium effort**, called through the official TypeScript SDK, `@anthropic-ai/sdk`. The Mind's own code runs the loop with plain Messages API calls, not a hosted agent service. Read the current Claude API docs before writing this code, because several things changed from older Claude models:
   - **Effort:** send `output_config: { effort: "medium" }` on every request. Medium is the default for this model, but set it anyway so it never drifts.
@@ -35,7 +35,7 @@ These are the only variables the Mind uses, and they arrive in `config.env`. On 
 | `ANTHROPIC_API_KEY` | The only secret key the Mind needs. |
 | `MIND_MODEL` | Optional. Defaults to `claude-opus-5-5`. |
 | `MIND_EFFORT` | Optional. Defaults to `medium`. |
-| `CONTACTS` | The people Bobby may be asked to call, as `Alex=+14155550123,Sam=+14155550124`. |
+| `CONTACTS` | The people Tibby may be asked to call, as `Alex=+14155550123,Sam=+14155550124`. |
 
 On the laptop only, the runner also reads `HUB_TOKEN`, and `HINTS_DIR`, which defaults to `../stage/hints` relative to the `mind/` folder.
 
@@ -50,25 +50,25 @@ On the laptop only, the runner also reads `HUB_TOKEN`, and `HINTS_DIR`, which de
 
 1. **The three fakes**, in `mind/fakes/`, run with Node. Each reads commands typed on the terminal, or from a file with `--script <file>` so a whole story can run unattended, where `wait 2` pauses for two seconds.
    - `hub.ts`: a pretend hub and a pretend phone in one, because on the real phone the hub lives inside Hands. It listens on port 8765 and follows the contract's "Connecting" and "Routing" sections exactly, including `peers`, `wire` copies and the close codes. Frames for `hands` are answered by the pretend phone. The pretend phone has three home screens, a "Google" folder on the second that holds other Google apps, and Gmail on the third. It also has a Gmail inbox with an email from Sarah Chen, the open email, a reply box and a sent state. It prints what it's doing. `notify <app> | <title> | <text>` injects a notification.
-   - `mouth.ts`: a pretend Bobby that connects as `mouth`. Each line is sent as `heard`. It sends `wake` when it starts, goes quiet on `sleep`, and sends `wake` again before the next line after that. It prints every `say`, `whisper`, `correct`, `hush` and `sleep` it receives, and answers each `say` with `say_started` and `say_done` after a delay that matches the line's length.
+   - `mouth.ts`: a pretend Tibby that connects as `mouth`. Each line is sent as `heard`. It sends `wake` when it starts, goes quiet on `sleep`, and sends `wake` again before the next line after that. It prints every `say`, `whisper`, `correct`, `hush` and `sleep` it receives, and answers each `say` with `say_started` and `say_done` after a delay that matches the line's length.
    - `caller.ts`: connects as `caller` and answers a `call` with status updates and a canned `call_result` after a few seconds.
-2. **The brain loop.** On every `heard`, the model decides one of three things: just let Bobby chat (optionally `whisper` him context), start a task, or cancel the running task. For a task:
+2. **The brain loop.** On every `heard`, the model decides one of three things: just let Tibby chat (optionally `whisper` him context), start a task, or cancel the running task. For a task:
    - Write a plan as steps, each with what to do and why, and publish it as `plan`.
-   - Then loop. Read the `screen`. Have the model choose one next action plus the line Bobby should say about it, which must include the reason, for example "I'm looking for the word 'Reply' to answer Sarah." Send the `say` and the `act` at the same instant. Wait for both `act_result` and `say_done`. Publish `step` updates. Repeat until the task is done or has failed.
+   - Then loop. Read the `screen`. Have the model choose one next action plus the line Tibby should say about it, which must include the reason, for example "I'm looking for the word 'Reply' to answer Sarah." Send the `say` and the `act` at the same instant. Wait for both `act_result` and `say_done`. Publish `step` updates. Repeat until the task is done or has failed.
    - Take the scenic route to apps: go home and swipe across the home screens looking for the icon, opening folders that might hold it, rather than using `launch`. Keep `launch` as the fallback after the scenic route fails.
-   - When an action fails or the screen isn't what was expected, re-read the screen and re-plan instead of repeating the same action. Give up after a sensible number of attempts and have Bobby say so.
+   - When an action fails or the screen isn't what was expected, re-read the screen and re-plan instead of repeating the same action. Give up after a sensible number of attempts and have Tibby say so.
    - Every frame you send carries `to`, as the contract's "Routing" section says.
 3. **The story behaviours:**
-   - **Notifications.** Remember recent `notification` messages. On `wake`, `whisper` Bobby a short digest so he can tell the user what came in.
-   - **Email.** Bobby gives a one-line summary of the reply, then the Mind sends it without asking for confirmation.
-   - **The call.** Look the person's name up in `CONTACTS` to get their number. If they aren't listed, have Bobby say he doesn't have a number for them. Otherwise send `call` to the Caller, `whisper` status changes, and when `call_result` arrives have Bobby `say` the summary.
-   - **Corrections.** Watch each `spoke`. If Bobby claims something the Mind knows is false, such as a task being done when it isn't, or a wrong name or time, send `correct` with the right fact. Keep this check cheap.
+   - **Notifications.** Remember recent `notification` messages. On `wake`, `whisper` Tibby a short digest so he can tell the user what came in.
+   - **Email.** Tibby gives a one-line summary of the reply, then the Mind sends it without asking for confirmation.
+   - **The call.** Look the person's name up in `CONTACTS` to get their number. If they aren't listed, have Tibby say he doesn't have a number for them. Otherwise send `call` to the Caller, `whisper` status changes, and when `call_result` arrives have Tibby `say` the summary.
+   - **Corrections.** Watch each `spoke`. If Tibby claims something the Mind knows is false, such as a task being done when it isn't, or a wrong name or time, send `correct` with the right fact. Keep this check cheap.
    - **Sleeping.** Send `sleep` as the contract's "Sleeping" rules describe: after about 20 s with no `heard` and no task or call running.
-4. **Cancelling.** Check each `heard` for plain words like "stop" and "cancel" before calling the model, so cancelling is instant. When the user says stop: send `hush`, stop the task after the current action, hide the cursor, publish the task as `cancelled`, and `whisper` Bobby what happened.
+4. **Cancelling.** Check each `heard` for plain words like "stop" and "cancel" before calling the model, so cancelling is instant. When the user says stop: send `hush`, stop the task after the current action, hide the cursor, publish the task as `cancelled`, and `whisper` Tibby what happened.
 5. **Hints.** `config.hints` is a list of per-app navigation notes that a teammate is writing. Add them to the model's instructions. Work fine when the list is empty. On the laptop, the runner loads every `*.md` file from `HINTS_DIR` if that folder exists.
 6. **Timeouts and absences.** Never hang.
    - Allow 10 s for an `act_result`, 15 s for a `say_done`, and 3 minutes for a call.
-   - Use `peers` to know who is connected. If Hands isn't there when a task starts, have Bobby say the phone isn't ready. Do the same for a call when the Caller isn't connected.
+   - Use `peers` to know who is connected. If Hands isn't there when a task starts, have Tibby say the phone isn't ready. Do the same for a call when the Caller isn't connected.
    - If the Mouth isn't connected, don't wait for `say_done`.
 7. **Logs.** Pass every model request and response, with how long it took, to `config.log`. On the laptop, the runner writes them to a file under `mind/logs/`, which git ignores.
 8. **Tests**, run with `npm test`: the brain against the fake hub with the model stubbed out, including one full run of the email story, so it passes without an API key. Also parse every contract example the Mind sends or receives.

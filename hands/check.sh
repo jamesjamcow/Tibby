@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hands/check.sh: everything that proves Bobby Hands works.
+# hands/check.sh: everything that proves Tibby Hands works.
 #
 #   hands/check.sh              # hub test (fake), unit tests, build, then on the phone: install,
 #                               # grant, smoke drive (reads home screen, points, taps nothing), hub test
@@ -12,7 +12,7 @@ HANDS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HANDS/.." && pwd)"
 TOOLS="$HANDS/tools"
 EX="$HANDS/example"
-APP_ID="dev.bobby.hands"
+APP_ID="dev.tibby.hands"
 LOGS="$ROOT/logs"
 BUILD_LOG="$LOGS/hands-check-build.log"
 METRO_LOG="$LOGS/hands-check-metro.log"
@@ -54,7 +54,7 @@ echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 echo "ok"
 
 step "unit tests + assembleDebug (log: logs/hands-check-build.log)"
-if ! (cd android && ./gradlew :bobby-hands:testDebugUnitTest assembleDebug >"$BUILD_LOG" 2>&1); then
+if ! (cd android && ./gradlew :tibby-hands:testDebugUnitTest assembleDebug >"$BUILD_LOG" 2>&1); then
   tail -40 "$BUILD_LOG"
   fail "gradle"
 fi
@@ -104,11 +104,11 @@ case $rc in
   0) echo "hub up" ;;
   3) echo "The hub refused token \"dev\" (4003): the test app has never stored it."
      echo "It is stored when the app's JS runs once. Start Metro (cd hands/example && npx expo start),"
-     echo "run 'adb reverse tcp:8081 tcp:8081', open \"Bobby Hands Test\" on the phone, then run check.sh again."
-     echo "If the final app (dev.bobby.app) owns the hub instead, run tools/grant.sh dev.bobby.hands again."
+     echo "run 'adb reverse tcp:8081 tcp:8081', open \"Tibby Hands Test\" on the phone, then run check.sh again."
+     echo "If the final app (dev.tibby.app) owns the hub instead, run tools/grant.sh dev.tibby.hands again."
      fail "hub token" ;;
   *) echo "Nothing answers on 8765. Is the accessibility service on? (see grant output above)"
-     echo "Another dev.bobby.* app's Hands service may still be bound; grant.sh removes it from settings."
+     echo "Another dev.tibby.* app's Hands service may still be bound; grant.sh removes it from settings."
      fail "hub not reachable" ;;
 esac
 

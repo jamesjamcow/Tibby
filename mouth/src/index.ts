@@ -1,4 +1,4 @@
-// bobby-mouth entry points (CONTRACT.md v1 "Packages"; protocol v2 in mind/PROTOCOL-V2.md).
+// tibby-mouth entry points (CONTRACT.md v1 "Packages"; protocol v2 in mind/PROTOCOL-V2.md).
 import { connectHub } from "./hub";
 import { Mouth } from "./mouth";
 import { openAIVoice } from "./openai";

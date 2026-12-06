@@ -1,6 +1,6 @@
 # Stage
 
-Everything that makes Bobby easy to watch: a live dashboard, the cursor art, and per-app hints for the Mind. No other part depends on Stage. It needs no keys and no phone.
+Everything that makes Tibby easy to watch: a live dashboard, the cursor art, and per-app hints for the Mind. No other part depends on Stage. It needs no keys and no phone.
 
 | Folder | What |
 |---|---|
@@ -29,7 +29,7 @@ Plain `open "…index.html?hub=…"` doesn't work on macOS: `open` treats the `?
 
 ## Run against the real phone (demo day)
 
-The hub runs inside the Bobby app on the phone. With the phone on USB:
+The hub runs inside the Tibby app on the phone. With the phone on USB:
 
 ```sh
 adb forward tcp:8765 tcp:8765
@@ -48,5 +48,5 @@ None. `STAGE_CHECK_PORT` (default 8799) sets the port `check.sh` uses for its re
 
 ## Dashboard extras
 
-- **Record:** the "● Record" button in the header saves every message the dashboard receives until you press Stop, as a `.jsonl` download in the `story.jsonl` format. Play it back with `node dashboard/replay.mjs --story ~/Downloads/bobby-….jsonl`.
-- **Voice ↔ cursor strip:** for each step, when Bobby's voice started and when the cursor's action finished. Green when they land within 1.5 s of each other.
+- **Record:** the "● Record" button in the header saves every message the dashboard receives until you press Stop, as a `.jsonl` download in the `story.jsonl` format. Play it back with `node dashboard/replay.mjs --story ~/Downloads/tibby-….jsonl`.
+- **Voice ↔ cursor strip:** for each step, when Tibby's voice started and when the cursor's action finished. Green when they land within 1.5 s of each other.

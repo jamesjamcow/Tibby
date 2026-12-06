@@ -95,7 +95,7 @@ export function makeModel(opts: ModelOptions): ModelFn {
       reasoning: { effort },
       max_output_tokens: req.maxTokens ?? 2000,
       // One cache key per role keeps routing stable; the prefix is the same for every call of a role.
-      prompt_cache_key: `bobby-mind-${role}`,
+      prompt_cache_key: `tibby-mind-${role}`,
       store: false,
     };
     opts.log(`model> ${req.purpose} [${role} ${model} ${effort}] (${req.user.length} chars${req.images?.length ? `, ${req.images.length} image` : ""}): ${oneLine(req.user, 1500)}`);

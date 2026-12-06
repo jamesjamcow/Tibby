@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bobby Cursor Preview</title>
+<title>Tibby Cursor Preview</title>
 <style>
   :root {
     --bg: #f4f3fa; --fg: #1b1640; --muted: #6b6790; --card: #ffffff; --line: #e3e0f2;
@@ -60,7 +60,7 @@
 </head>
 <body>
 <header>
-  <h1>Bobby cursor designs</h1>
+  <h1>Tibby cursor designs</h1>
   <p>Each phone is 360 × 760 dp at true size, top half light, bottom half dark. The cursor glides between targets with ease-in-out (400–900 ms by distance) and taps with a ripple. Hands draws the ripple on the phone; the drawable is only the resting cursor.</p>
   <div class="controls">
     <button id="hot" aria-pressed="true">Show hotspot</button>
@@ -68,7 +68,7 @@
   </div>
 </header>
 <main id="phones"></main>
-<p class="legend"><i></i> marks the hotspot: the exact centre (24, 24) of the 48 × 48 drawable, where Hands touches. Sources: <code>ring/ring.svg</code>, <code>glow/glow.svg</code>, <code>bobby/bobby.svg</code>, each with a matching <code>&lt;name&gt;/cursor.xml</code>.</p>
+<p class="legend"><i></i> marks the hotspot: the exact centre (24, 24) of the 48 × 48 drawable, where Hands touches. Sources: <code>ring/ring.svg</code>, <code>glow/glow.svg</code>, <code>tibby/tibby.svg</code>, each with a matching <code>&lt;name&gt;/cursor.xml</code>.</p>
 
 <template id="phone-tpl">
   <figure>
@@ -95,7 +95,7 @@
 const DESIGNS = [
   { name: "ring",  title: "Ring",  note: "Open centre keeps the label readable", rec: true },
   { name: "glow",  title: "Glow",  note: "Soft fingertip with a halo" },
-  { name: "bobby", title: "Bobby", note: "Friendly teardrop, tip on the target" },
+  { name: "tibby", title: "Tibby", note: "Friendly teardrop, tip on the target" },
 ];
 const tpl = document.getElementById("phone-tpl");
 const host = document.getElementById("phones");

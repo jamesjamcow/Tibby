@@ -221,7 +221,7 @@ export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
       const n = { type: "notification", app, title, text, at: Date.now() };
       phone.notifications.push({ app, title, text, at: n.at });
       log(`phone: notification from ${app}: ${title}: ${text}`);
-      if (app.startsWith("dev.bobby.")) return; // Hands never forwards its own
+      if (app.startsWith("dev.tibby.")) return; // Hands never forwards its own
       fromHands(n);
     },
     setHands(on) {

@@ -1,4 +1,4 @@
-// Pretend Bobby: connects as `mouth`. Each typed line is a press: `wake`, then `heard`.
+// Pretend Tibby: connects as `mouth`. Each typed line is a press: `wake`, then `heard`.
 // `!more <text>` sends a `heard` with no press (a paused command's tail, or chatter).
 // `!spoke <text>` sends a `spoke` instead (to test corrections). `!asleep` ends the session.
 // Run: npx tsx fakes/mouth.ts [--script file] [--hub ws://localhost:8765]
@@ -40,7 +40,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
     if (speaking || queue.length === 0) return;
     const s = queue.shift()!;
     conn.send({ type: "say_started", re: s.id });
-    log(`BOBBY SAYS: ${s.text}`);
+    log(`TIBBY SAYS: ${s.text}`);
     const ms = Math.max(msPerChar ? 200 : 5, s.text.length * msPerChar);
     speaking = {
       id: s.id,
@@ -73,7 +73,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
           break;
         case "correct":
           if (!awake) return;
-          log(`BOBBY CORRECTS: ${m.text}`);
+          log(`TIBBY CORRECTS: ${m.text}`);
           conn.send({ type: "spoke", text: `Sorry, correction: ${m.text}` });
           break;
         case "hush":
@@ -87,7 +87,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
           for (const q of queue.splice(0)) conn.send({ type: "say_done", re: q.id });
           break;
         case "sleep":
-          log("(sleep: Bobby goes quiet)");
+          log("(sleep: Tibby goes quiet)");
           awake = false;
           if (speaking) {
             clearTimeout(speaking.timer);
@@ -100,7 +100,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
         case "peers":
           break;
         case "progress":
-          log(`BOBBY (${m.priority}): ${m.text}`);
+          log(`TIBBY (${m.priority}): ${m.text}`);
           break;
         case "task_update":
           log(`(task ${m.task} ${m.status}${m.text ? `: ${m.text}` : ""})`);
@@ -114,7 +114,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
           log(`(status) ${m.text}`);
           break;
         case "confirm_request":
-          log(`BOBBY ASKS: ${m.summary}`);
+          log(`TIBBY ASKS: ${m.summary}`);
           lastConfirm = m;
           if (opts.autoConfirm) {
             const a = opts.autoConfirm;
@@ -126,7 +126,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
             log("(got ask_request: ignored, this Mouth has no answer tool)");
             break;
           }
-          log(`BOBBY ASKS: ${m.say ?? m.question}`);
+          log(`TIBBY ASKS: ${m.say ?? m.question}`);
           lastAsk = m;
           if (opts.autoAnswer) {
             const a = opts.autoAnswer;

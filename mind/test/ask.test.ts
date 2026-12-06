@@ -128,7 +128,7 @@ test("a free answer to a code question goes to the router with the question; onl
   const t = await setup({ v2: true, contacts: SAMS });
   let seen = "";
   t.ai.override("route", (user) => {
-    if (!/Bobby then asked: "Which Sam\?"/.test(user)) return null;
+    if (!/Tibby then asked: "Which Sam\?"/.test(user)) return null;
     seen = user;
     return { question: "", options: [], whisper: "", cancel_scope: "", route: "tasks", say: "", tasks: [{ title: "Open Spotify", goal: "Open the Spotify app", done_say: "Spotify's open.", shortcut_id: "app.open", slots: [{ name: "app", value: "Spotify" }], app: "", subgoals: [] }] };
   });
@@ -196,7 +196,7 @@ test("router question: asked once, the answer goes back to the router, which the
   const t = await setup({ v2: true });
   t.ai.override("route", (user) => {
     if (!/The user just said: "reply to that email"/.test(user)) return null;
-    if (!/Bobby then asked/.test(user)) return routeAsk("Which email", ["Sarah's about the meeting", "The Acme newsletter", "Sarah's about the meeting"]);
+    if (!/Tibby then asked/.test(user)) return routeAsk("Which email", ["Sarah's about the meeting", "The Acme newsletter", "Sarah's about the meeting"]);
     assert.match(user, /The user answered: "Sarah's about the meeting"\. You can't ask again/);
     return { question: "", options: [], whisper: "", cancel_scope: "", route: "tasks", say: "On it.", tasks: [replyToSarahTask("3")] };
   });
@@ -281,7 +281,7 @@ test("executor question, free answer ('oh, you know what...'): the router re-pla
     assert.equal(t.hub.phone.sent?.text, "4 works for me.");
     const amend = t.ai.calls.filter((c) => c.role === "route")[1];
     assert.match(amend.user, /Change the running task: oh you know what, tell her 4 works/);
-    assert.match(amend.user, /Bobby then asked: "Which email from Sarah\?"/);
+    assert.match(amend.user, /Tibby then asked: "Which email from Sarah\?"/);
   } finally {
     await t.close();
   }

@@ -1,6 +1,6 @@
 # Stage (`stage/`)
 
-You're building everything that makes Bobby look good and easy to follow: a live dashboard for the demo, the cursor artwork, per-app hints that make the brain smarter, and the material for the final README. No other part depends on yours, so you can experiment freely, and every piece you finish gets picked up on stitching day without anyone changing their code.
+You're building everything that makes Tibby look good and easy to follow: a live dashboard for the demo, the cursor artwork, per-app hints that make the brain smarter, and the material for the final README. No other part depends on yours, so you can experiment freely, and every piece you finish gets picked up on stitching day without anyone changing their code.
 
 - **Accounts and keys:** none, and no `.env`. The dashboard takes the hub address and token from its own URL, and `replay.mjs` accepts any token.
 - **Stack:** plain HTML, CSS and JavaScript with no build step, plus small Node scripts.
@@ -17,9 +17,9 @@ You're building everything that makes Bobby look good and easy to follow: a live
 
 1. **`stage/dashboard/replay.mjs`**, a Node script that pretends to be the hub on port 8765 so you can build with nothing else running:
    - It accepts connections on `/watch` with any token and plays back `stage/dashboard/story.jsonl` on a loop with realistic timing.
-   - Write `story.jsonl` yourself, one `watch` message per line, covering the whole demo: the parts connecting (`peers`), Bobby starting up (`wake`), a notification digest, the email reply with its plan and steps, then the phone call and its summary. Use the contract for the exact message shapes.
-2. **`stage/dashboard/index.html`**, a single page that connects to the hub's `/watch` path and shows what Bobby is doing, live. It is opened straight from disk on a laptop, with no web server. On demo day the hub is on the phone, and the laptop reaches it over USB after `adb forward tcp:8765 tcp:8765`. It will be on a projector and in the demo video, so it has to read from across a room.
-   - **Conversation:** what the user said (`heard`) and what Bobby said (`spoke`), as a running transcript.
+   - Write `story.jsonl` yourself, one `watch` message per line, covering the whole demo: the parts connecting (`peers`), Tibby starting up (`wake`), a notification digest, the email reply with its plan and steps, then the phone call and its summary. Use the contract for the exact message shapes.
+2. **`stage/dashboard/index.html`**, a single page that connects to the hub's `/watch` path and shows what Tibby is doing, live. It is opened straight from disk on a laptop, with no web server. On demo day the hub is on the phone, and the laptop reaches it over USB after `adb forward tcp:8765 tcp:8765`. It will be on a projector and in the demo video, so it has to read from across a room.
+   - **Conversation:** what the user said (`heard`) and what Tibby said (`spoke`), as a running transcript.
    - **Current task:** its title and status.
    - **Plan:** each step with what it does and why, ticking off as `step` messages arrive. This is the centrepiece.
    - **Phone feed:** each action sent to the phone, in plain words, such as "Tap Reply" or "Swipe left".
@@ -29,7 +29,7 @@ You're building everything that makes Bobby look good and easy to follow: a live
    - Check the layout yourself: if Chrome is installed, take headless screenshots while the replay runs and look at them.
 3. **`stage/hints/`**: one short Markdown file per app, named after the app, for Gmail, Messages, WhatsApp, Chrome, Maps, Spotify and Settings, plus `home.md` for the Samsung home screen itself: swiping between pages, folders, the app drawer, and what an app icon's label looks like. Each file explains in a few plain lines how to get common things done by reading on-screen labels: what the buttons are called, where they sit, and what tends to go wrong. The brain reads these files as they are, so write them as instructions to an assistant that can only see text labels and tap them. Put the labels you're least sure of in `stage/hints/TO-CHECK.md`, one per line, as "App: the label you expect, and where". The Hands part checks that list against the real phone and writes back to its own folder, in `hands/HINTS-CHECK.md`. After each `git pull`, if that file exists, fix your hints from it.
 4. **`stage/cursor/`**: three different cursor designs for the phone. For each, an SVG and a matching Android vector drawable XML named `cursor.xml` in its own subfolder, sized and centred as the contract's "Cursor artwork" section says, plus a `preview.html` showing all three gliding and tapping so the team can pick one. The team picks by writing the subfolder's name in `stage/cursor/CHOSEN`. Until they do, write your own favourite there.
-5. **`stage/icon/`**: an app icon for the final Bobby app, as a 1024 x 1024 PNG plus its SVG source, that matches the cursor you favour.
+5. **`stage/icon/`**: an app icon for the final Tibby app, as a 1024 x 1024 PNG plus its SVG source, that matches the cursor you favour.
 6. **`stage/readme/`**: a draft of the project README with a one-paragraph pitch, an architecture diagram of the parts and the hub (as SVG, and also as Mermaid), and a walkthrough of the demo story.
 7. **`stage/check.sh`**: checks every line of `story.jsonl` is valid JSON with a known message type, and every `cursor.xml` is well-formed XML with the contract's size.
 
@@ -45,7 +45,7 @@ Commit after each step.
 
 ## Done when
 
-Running `replay.mjs` and opening the dashboard shows the whole demo story playing through clearly enough that someone who has never heard of Bobby understands what he is doing and why.
+Running `replay.mjs` and opening the dashboard shows the whole demo story playing through clearly enough that someone who has never heard of Tibby understands what he is doing and why.
 
 ## Experiments, if you have time
 

@@ -66,9 +66,9 @@ export type Timing = {
   sleepMs: number;
   /** A screen read older than this is read again before tapping a node on it. */
   staleMs: number;
-  /** After the user says goodbye, how long Bobby gets to answer before `sleep`. */
+  /** After the user says goodbye, how long Tibby gets to answer before `sleep`. */
   goodbyeMs: number;
-  /** A step call slower than this makes Bobby say "give me a second" (once per task). */
+  /** A step call slower than this makes Tibby say "give me a second" (once per task). */
   stallMs: number;
   /** After `wake`, a command is taken once this long passes with no new `heard` (debounce). */
   commandMs: number;
@@ -205,13 +205,13 @@ export type SubgoalSpec = {
    * screen is re-read and done_when re-checked until then, before the screen-driven fallback.
    */
   settleMs?: number;
-  /** What Bobby says when this sub-goal fails, instead of the executor's line. */
+  /** What Tibby says when this sub-goal fails, instead of the executor's line. */
   failSay?: string;
   /** Never saved or replayed as a recipe (the right taps change from run to run). */
   noRecipe?: boolean;
   /** For irreversible sub-goals: what the confirmation says ("Here's the email to Sam. Am I good to send?"). */
   confirm?: Confirm;
-  /** Bobby's line when this sub-goal starts. */
+  /** Tibby's line when this sub-goal starts. */
   say?: string;
   /** From a skill the user taught by showing: the recorded steps, replayed with every check in code. */
   script?: ScriptStep[];
@@ -262,9 +262,9 @@ export type TaskPlan = {
   /** The contact the Mind resolved for this task, named in its confirmation. */
   recipient?: { name: string };
   call?: { name: string; number: string; goal: string };
-  /** What Bobby says when it is done ("Sent it to Sam."). */
+  /** What Tibby says when it is done ("Sent it to Sam."). */
   doneSay?: string;
-  /** Set when the task can't run at all (e.g. no number): Bobby says this instead. */
+  /** Set when the task can't run at all (e.g. no number): Tibby says this instead. */
   failSay?: string;
   /** The user's words this task came from, so it can be decided again when its app turns out to be missing. */
   said?: string;

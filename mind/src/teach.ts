@@ -21,7 +21,7 @@ import { FOLD, blank, fill, labelOf, locate, mapStrings, overlayExit } from "./s
 
 // ---------- what the user says ----------
 
-const WAKE_RE = /^[\s,]*(?:(?:hey|hi|ok(?:ay)?|yo|so|alright|all right|now)[\s,]+)*(?:(?:tibby|bobby)[\s,.!]+)?(?:(?:ok(?:ay)?|so|alright|now)[\s,]+)*/i;
+const WAKE_RE = /^[\s,]*(?:(?:hey|hi|ok(?:ay)?|yo|so|alright|all right|now)[\s,]+)*(?:tibby[\s,.!]+)?(?:(?:ok(?:ay)?|so|alright|now)[\s,]+)*/i;
 const TEACH_RE =
   /^(?:(?:i(?:'m| am|'ll| will|'d like to| would like to| want to| wanna)?\s+(?:(?:going to|gonna|about to|want to|wanna)\s+)?|let me\s+|(?:can|could|may) i\s+|let's\s+)?(?:show(?:ing)?|teach(?:ing)?|demonstrat(?:e|ing))\s+you\b|watch (?:me|how i|this)\b|learn (?:this|how to|a new skill)\b|here'?s how (?:to|you|i)\b)\s*(.*)$/i;
 const TEACH_DONE_RE =
@@ -87,7 +87,7 @@ function isLauncher(pkg: string, launcher?: string): boolean {
   return /launcher/i.test(pkg) || appLabel(pkg) === "Home screen";
 }
 
-const isOwn = (pkg: string) => pkg.startsWith("dev.bobby.");
+const isOwn = (pkg: string) => pkg.startsWith("dev.tibby.");
 
 /** A system navigation button (three-button navigation) -> the key it stands for. */
 function navKey(node: any): string | null {
@@ -804,7 +804,7 @@ export function matchSkill(skill: Skill, text: string): LocalMatch | null {
 
 // ---------- the book ----------
 
-const KEY = "bobby-mind/skills/v1";
+const KEY = "tibby-mind/skills/v1";
 const MAX_SKILLS = 40;
 
 export class SkillBook {

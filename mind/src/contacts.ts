@@ -1,4 +1,4 @@
-// The people Bobby knows. CONTACTS is `Name=+14155550123,Sam=+14155550124|sam@example.com,Mo=mo@example.com`:
+// The people Tibby knows. CONTACTS is `Name=+14155550123,Sam=+14155550124|sam@example.com,Mo=mo@example.com`:
 // each value is an E.164 number, an email, or both joined by `|`. More can be learned at run time
 // (memory), and the phone's own address book is read through Hands (`contacts`, PROTOCOL-V2.md).
 

@@ -1,4 +1,4 @@
-# Merging bobby-mouth into the final app
+# Merging tibby-mouth into the final app
 
 ## 0. OpenAI Realtime voice and the OpenAI caller
 
@@ -7,16 +7,16 @@
 - **Env** (all through `config.env`): `OPENAI_API_KEY` (the Mouth mints a short-lived Realtime client secret from it on the phone, for now; the key never leaves the phone except to api.openai.com), optional `MOUTH_VOICE_MODEL` (default `gpt-realtime-2.1-mini`), `MOUTH_VOICE` (default `marin`), `MOUTH_TRANSCRIBE_MODEL` (default `gpt-live-transcribe`). Caller: `CALLER_MODEL`, `CALLER_VOICE`, `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD`, `CALLER_SUMMARY_MODEL`, `CALLER_OWNER_NAME`, `OWNER_NUMBER` (caller number on the SIP trunk), `CALL_ALLOWLIST`, `CALLER_DRY_RUN` (default 1).
 - **Network:** HTTPS and WebRTC (UDP) to api.openai.com; WSS to api.openai.com for the caller's sideband.
 - Keep `@livekit/react-native-expo-plugin`: it configures WebRTC.
-- **Check on the phone:** Bobby plays through the earbuds; `say`/`progress` start within ~1 s; the mic closes after a command and reopens for a confirmation question and for a question with options (again once Bobby has finished reading it out).
+- **Check on the phone:** Tibby plays through the earbuds; `say`/`progress` start within ~1 s; the mic closes after a command and reopens for a confirmation question and for a question with options (again once Tibby has finished reading it out).
 
-Everything the final Bobby app (built by Hands) needs to include this package. The test app in `example/` is a working reference: copy from its `package.json`, `app.json` and `metro.config.js`.
+Everything the final Tibby app (built by Hands) needs to include this package. The test app in `example/` is a working reference: copy from its `package.json`, `app.json` and `metro.config.js`.
 
 ## 1. Install
 
 From the final app's folder, with the Expo version in `VERSIONS.md`:
 
 ```sh
-npm install bobby-mouth@file:../mouth
+npm install tibby-mouth@file:../mouth
 npm install "@livekit/react-native@2.12.0" "@livekit/react-native-webrtc@144.1.2" livekit-client \
   "@livekit/react-native-expo-plugin@~1.1.0" "@config-plugins/react-native-webrtc@^15.0.2"
 npx expo install expo-dev-client expo-build-properties
@@ -27,7 +27,7 @@ npx expo install expo-dev-client expo-build-properties
 
 ## 2. Metro
 
-`bobby-mouth` is plain TypeScript installed from `../mouth` (a symlink). Metro must watch that folder but resolve every dependency from the app's own `node_modules`, so there is one React:
+`tibby-mouth` is plain TypeScript installed from `../mouth` (a symlink). Metro must watch that folder but resolve every dependency from the app's own `node_modules`, so there is one React:
 
 ```js
 // metro.config.js
@@ -69,7 +69,7 @@ module.exports = config;
 ## 4. Wiring
 
 ```ts
-import { startMouth, startCaller } from "bobby-mouth";
+import { startMouth, startCaller } from "tibby-mouth";
 
 const config = { hubUrl: "ws://127.0.0.1:8765", token: env.HUB_TOKEN, env, log };
 const mouth = startMouth(config);   // connects as `mouth`
@@ -87,12 +87,12 @@ mouth.wake();                       // each time the app is opened (side button)
 
 ## 5. Working from the back (tested)
 
-After `wake()` the final app moves itself to the back. Without a **foreground service of type `microphone`**, Android freezes the app about 8 s later: in the emulator both hub sockets dropped (1006) and Bobby went deaf and silent. With one, the session keeps going: tested in the emulator with Home pressed right after `wake`, then a typed user turn → `heard` + `spoke`, a `say` → `say_started`/`say_done` right away and again 60 s later, then `sleep` → `asleep`.
+After `wake()` the final app moves itself to the back. Without a **foreground service of type `microphone`**, Android freezes the app about 8 s later: in the emulator both hub sockets dropped (1006) and Tibby went deaf and silent. With one, the session keeps going: tested in the emulator with Home pressed right after `wake`, then a typed user turn → `heard` + `spoke`, a `say` → `say_started`/`say_done` right away and again 60 s later, then `sleep` → `asleep`.
 
 **In the final app, Hands' keep-alive is that service.** `hands.startKeepAlive()` runs `KeepAliveService` with `foregroundServiceType="microphone|dataSync"` and uses the microphone type only when `RECORD_AUDIO` is granted. So:
 
 1. **Grant `RECORD_AUDIO` before the first wake** (runtime request or `adb shell pm grant`). Without it the keep-alive falls back to `dataSync` and the Mouth loses the microphone in the back.
-2. **Order:** `startKeepAlive()` → `mouth.wake()` → `moveToBack()`, all while the app is in front. That is what `app/src/bobby.ts` already does.
+2. **Order:** `startKeepAlive()` → `mouth.wake()` → `moveToBack()`, all while the app is in front. That is what `app/src/tibby.ts` already does.
 3. **Don't add `react-native-background-actions`** to the final app: the test app uses it (plus `example/plugins/withMicForegroundService.js`) only because it has no Hands. One microphone service is enough.
 
 ## 6. No React provider needed

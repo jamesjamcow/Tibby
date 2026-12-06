@@ -1,6 +1,6 @@
-# bobby-mouth
+# tibby-mouth
 
-Bobby's voice and the Caller, both on OpenAI. The voice is GPT Live (`gpt-live-1.1`) over WebRTC with built-in Decisions delegation (`src/live.ts`, the default), or, as the fallback (`MOUTH_ENGINE=realtime`), an OpenAI Realtime model over WebRTC with Bobby's tools (`request`, `amend`, `cancel`, `confirm`, `answer`, `status`, `teach`; protocol v2, `mind/PROTOCOL-V2.md`), and the Caller places calls through GPT-Live over a SIP trunk with a stock voice, starting with an AI disclosure. Every call is a dry run unless `CALLER_DRY_RUN=0`. Plain TypeScript with no build step; only `src/openai.ts` needs React Native.
+Tibby's voice and the Caller, both on OpenAI. The voice is GPT Live (`gpt-live-1.1`) over WebRTC with built-in Decisions delegation (`src/live.ts`, the default), or, as the fallback (`MOUTH_ENGINE=realtime`), an OpenAI Realtime model over WebRTC with Tibby's tools (`request`, `amend`, `cancel`, `confirm`, `answer`, `status`, `teach`; protocol v2, `mind/PROTOCOL-V2.md`), and the Caller places calls through GPT-Live over a SIP trunk with a stock voice, starting with an AI disclosure. Every call is a dry run unless `CALLER_DRY_RUN=0`. Plain TypeScript with no build step; only `src/openai.ts` needs React Native.
 
 | Path | What |
 |---|---|
@@ -16,7 +16,7 @@ Bobby's voice and the Caller, both on OpenAI. The voice is GPT Live (`gpt-live-1
 | `src/index.ts` | `startMouth(config)` → `{wake, stop, status}`, `startCaller(config)` → `{stop}`. |
 | `tools/caller.mjs` | Runs the Caller on the laptop against a hub, reading the root `.env`. |
 | `fakes/hub.mjs` | Pretend hub. |
-| `example/` | Expo test app (`dev.bobby.mouth`). |
+| `example/` | Expo test app (`dev.tibby.mouth`). |
 
 ## Run
 
@@ -26,7 +26,7 @@ npm install                 # in mouth/ (test tools only)
 SKIP_BUILD=1 ./check.sh     # without the Android build
 ```
 
-There is no setup script: the voice needs only `OPENAI_API_KEY`, and Bobby's instructions and tools are built in `src/realtime.ts` at the start of each session.
+There is no setup script: the voice needs only `OPENAI_API_KEY`, and Tibby's instructions and tools are built in `src/realtime.ts` at the start of each session.
 
 ## Against the pretend hub
 
@@ -40,7 +40,7 @@ Test app, in an Android emulator (the pretend hub is `10.0.2.2` from there):
 cd example && npm install
 # example/.env: EXPO_PUBLIC_HUB_URL=ws://10.0.2.2:8766 and EXPO_PUBLIC_OPENAI_API_KEY=...
 npx expo run:android
-adb shell pm grant dev.bobby.mouth android.permission.RECORD_AUDIO
+adb shell pm grant dev.tibby.mouth android.permission.RECORD_AUDIO
 ```
 
 **The Caller on the laptop** (against the pretend hub):
@@ -54,7 +54,7 @@ CALLER_DRY_RUN=0 node tools/caller.mjs --hub ws://localhost:8766   # real calls,
 
 Shell variables override the root `.env` for `tools/caller.mjs`.
 
-Opening the app connects as `mouth` and `caller` and calls `wake()`. Then in the hub type `user hi Bobby` (a typed user turn: arrives as `heard`), `say I'm looking for Reply`, `hush`, `sleep`.
+Opening the app connects as `mouth` and `caller` and calls `wake()`. Then in the hub type `user hi Tibby` (a typed user turn: arrives as `heard`), `say I'm looking for Reply`, `hush`, `sleep`.
 
 ## In the final app
 
@@ -65,8 +65,8 @@ See `MERGE.md`.
 GPT-Live places outbound calls itself through your SIP trunk (`POST /v1/live/sessions` with `transport.type:"sip"`), so **no public endpoint, webhook or bridge is needed** (`mouth/bridge/` would only be needed for the inbound `realtime.call.incoming` webhook flow or a Twilio Media Streams bridge; neither is used). The Caller attaches the sideband WebSocket for call progress and transcripts, speaks an AI disclosure first, hangs up when the model signals the conversation is over (a client delegation), when the Mind sends `hangup`, or after 5 minutes, then summarizes what they said with `CALLER_SUMMARY_MODEL` (default `gpt-6-luna`).
 
 One-time Twilio setup (from Twilio's Elastic SIP Trunking docs; check the current console wording):
-1. Console > Elastic SIP Trunking > Trunks > Create a trunk (e.g. "bobby").
-2. Termination: set a Termination SIP URI, e.g. `bobby.pstn.twilio.com`. `CALLER_SIP_URL=sips:bobby.pstn.twilio.com:5061`.
+1. Console > Elastic SIP Trunking > Trunks > Create a trunk (e.g. "tibby").
+2. Termination: set a Termination SIP URI, e.g. `tibby.pstn.twilio.com`. `CALLER_SIP_URL=sips:tibby.pstn.twilio.com:5061`.
 3. Termination > Authentication > Credential List: create a username and password. `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD`.
 4. General > Secure Trunking: on (OpenAI needs TLS signaling and SRTP media).
 5. Numbers: attach the bought number to the trunk. `OWNER_NUMBER` is sent as the caller number: it must be a number on the account (or a caller ID Twilio accepts on the trunk), otherwise use the bought number.

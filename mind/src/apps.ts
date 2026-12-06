@@ -19,8 +19,8 @@ export type AppInfo = {
   uri?: string;
 };
 
-/** Never offered to the router: Bobby himself, home screens, the system. */
-const HIDDEN = /^(?:dev\.bobby\.|android$|com\.android\.systemui$)|launcher/i;
+/** Never offered to the router: Tibby himself, home screens, the system. */
+const HIDDEN = /^(?:dev\.tibby\.|android$|com\.android\.systemui$)|launcher/i;
 const MAX_LISTED = 160;
 
 /** "Google Maps" and "Maps", "the Notes app" and "Samsung Notes" are the same name. */

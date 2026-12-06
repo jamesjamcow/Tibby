@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AppState, Button, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Hands, { HandsStatus, SettingsPage } from 'bobby-hands';
+import Hands, { HandsStatus, SettingsPage } from 'tibby-hands';
 
 // The test app always uses the token `dev`, so `tools/drive.mjs` can connect without setup.
 const TOKEN = 'dev';
@@ -8,7 +8,7 @@ const TOKEN = 'dev';
 type Row = { key: keyof HandsStatus; page: SettingsPage; label: string };
 
 const ROWS: Row[] = [
-  { key: 'accessibility', page: 'accessibility', label: 'Accessibility service (Bobby Hands)' },
+  { key: 'accessibility', page: 'accessibility', label: 'Accessibility service (Tibby Hands)' },
   { key: 'notificationAccess', page: 'notificationAccess', label: 'Notification access' },
   { key: 'notifications', page: 'notifications', label: 'Notifications' },
 ];
@@ -48,7 +48,7 @@ export default function App() {
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
-      <Text style={styles.h1}>Bobby Hands</Text>
+      <Text style={styles.h1}>Tibby Hands</Text>
       <Text style={styles.sub}>Test app · token "{TOKEN}"</Text>
 
       {ROWS.map((r) => {

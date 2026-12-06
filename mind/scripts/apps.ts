@@ -147,7 +147,7 @@ const LABELS: Record<string, string> = {
  */
 const NO_ICON: { pkg: string; uri: string }[] = [{ pkg: "com.sec.android.daemonapp", uri: "samsungweather://" }];
 
-const SKIP = /^(?:dev\.bobby\.|org\.chromium\.webapk\.)/;
+const SKIP = /^(?:dev\.tibby\.|org\.chromium\.webapk\.)/;
 const FILLER = new Set(["com", "org", "net", "io", "app", "apps", "android", "mobile", "google", "samsung", "sec", "www", "id", "intl", "consumerapp", "main", "client", "prod"]);
 
 function guessLabel(pkg: string): string {

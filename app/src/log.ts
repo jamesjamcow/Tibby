@@ -11,7 +11,7 @@ function stamp(): string {
 
 export function log(line: string): void {
   const text = `${stamp()} ${line}`;
-  console.log(`[bobby] ${text}`);
+  console.log(`[tibby] ${text}`);
   lines.push(text);
   if (lines.length > MAX) lines.splice(0, lines.length - MAX);
   listeners.forEach((l) => l());
