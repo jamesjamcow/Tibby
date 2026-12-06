@@ -1,14 +1,14 @@
 {
-  "name": "bobby-hands",
+  "name": "tibby-hands",
   "version": "0.1.0",
-  "description": "Bobby Hands: accessibility service, hub and cursor",
+  "description": "Tibby Hands: accessibility service, hub and cursor",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
     "build": "node internal/module_scripts/build.js",
     "clean": "node internal/module_scripts/clean.js",
     "lint": "eslint src/",
-    "test": "cd example/android && ./gradlew :bobby-hands:testDebugUnitTest",
+    "test": "cd example/android && ./gradlew :tibby-hands:testDebugUnitTest",
     "prepare": "node internal/module_scripts/prepare.js",
     "open:ios": "node internal/module_scripts/open-ios.js",
     "open:android": "node internal/module_scripts/open-android.js"
@@ -17,7 +17,7 @@
     "react-native",
     "expo",
     "hands",
-    "BobbyHands"
+    "TibbyHands"
   ],
   "repository": "https://github.com/jamesjamcow/Tibby",
   "bugs": {

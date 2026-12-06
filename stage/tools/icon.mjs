@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const jobs = [
-  ["bobby-icon.svg", "bobby-icon-1024.png"],
-  ["bobby-adaptive-foreground.svg", "bobby-adaptive-foreground-1024.png"],
+  ["tibby-icon.svg", "tibby-icon-1024.png"],
+  ["tibby-adaptive-foreground.svg", "tibby-adaptive-foreground-1024.png"],
 ];
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

@@ -1,4 +1,4 @@
-// Config plugin for bobby-hands. The services, permissions and <queries> live in the library's
+// Config plugin for tibby-hands. The services, permissions and <queries> live in the library's
 // own AndroidManifest.xml and are merged automatically. This plugin adds what a library
 // manifest can't:
 //  - cleartext traffic, so the app's own clients can reach ws://127.0.0.1:8765;
@@ -29,6 +29,6 @@ function withCleartext(config) {
   });
 }
 
-module.exports = function withBobbyHands(config) {
+module.exports = function withTibbyHands(config) {
   return withCleartext(withMinSdk(config));
 };

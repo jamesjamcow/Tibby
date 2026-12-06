@@ -37,7 +37,7 @@ export function dryRunCall(msg: Frame, allowed: string[]): Frame[] {
     {
       type: "call_result", re, ok: true,
       summary: "Dry run: no call was placed. They said that works for them.",
-      transcript: [{ who: "me", text: `Hi, this is Bobby, an AI assistant calling for my owner. ${goal || "Just saying hello."}` }, { who: "them", text: "Sure, that works." }],
+      transcript: [{ who: "me", text: `Hi, this is Tibby, an AI assistant calling for my owner. ${goal || "Just saying hello."}` }, { who: "them", text: "Sure, that works." }],
     },
   ];
 }

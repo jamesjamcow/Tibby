@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "Bobby Hands Test",
-    "slug": "bobby-hands-example",
+    "name": "Tibby Hands Test",
+    "slug": "tibby-hands-example",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.bobby.hands"
+      "bundleIdentifier": "dev.tibby.hands"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,12 +18,12 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.bobby.hands"
+      "package": "dev.tibby.hands"
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "scheme": "bobbyhands",
+    "scheme": "tibbyhands",
     "plugins": [
       "../app.plugin.js"
     ],

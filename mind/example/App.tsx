@@ -1,9 +1,9 @@
-// bobby-mind example: proves the package runs in Expo Go.
+// tibby-mind example: proves the package runs in Expo Go.
 // 1) one real model call through makeModel(), 2) startMind() connected to a hub.
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Button, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { makeModel, startMind } from 'bobby-mind';
+import { makeModel, startMind } from 'tibby-mind';
 
 // Example app only: Expo inlines EXPO_PUBLIC_* from example/.env at bundle time.
 // The package itself never reads process.env; the final app passes keys through config.env.
@@ -73,7 +73,7 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>bobby-mind in Expo</Text>
+      <Text style={styles.title}>tibby-mind in Expo</Text>
       <Text style={styles.status}>{model}</Text>
       <Text style={styles.status}>{hub}</Text>
       <View style={styles.row}>

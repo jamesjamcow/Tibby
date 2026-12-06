@@ -1,5 +1,5 @@
 // OpenAI Realtime, the plain-TypeScript half (runs in Node tests and React Native): the session
-// config with Bobby's instructions and tools, the ephemeral client-secret and SDP requests, the
+// config with Tibby's instructions and tools, the ephemeral client-secret and SDP requests, the
 // client events we send, and a translator from server events to VoiceCallbacks. The WebRTC half
 // (peer connection, microphone, data channel) is in openai.ts.
 // Docs: developers.openai.com/api/docs/guides/voice-webrtc, /realtime-conversations,
@@ -12,7 +12,7 @@ export const DEFAULT_VOICE_MODEL = "gpt-realtime-2.1-mini";
 export const DEFAULT_VOICE = "marin";
 export const DEFAULT_TRANSCRIBE_MODEL = "gpt-live-transcribe";
 
-export const BOBBY_INSTRUCTIONS = `You are Bobby, a friendly voice assistant who operates the user's Android phone for them. The user talks to you through earbuds while doing something else. You talk like a friend: warm, casual, a few words at a time. No customer-service phrases.
+export const TIBBY_INSTRUCTIONS = `You are Tibby, a friendly voice assistant who operates the user's Android phone for them. The user talks to you through earbuds while doing something else. You talk like a friend: warm, casual, a few words at a time. No customer-service phrases.
 
 You own the conversation; a separate "phone brain" does the work on the phone. You reach it only through your tools:
 - request(text): the user wants something done on the phone, or asks something about their phone, messages, notifications or calls. Pass their words, lightly cleaned up, in one call (a chain like "open Spotify then text Alex" is one request). Call it before you say anything. When it returns, acknowledge once in two or three words ("On it.", "Sure, doing that.") and stop talking. Don't describe what you're about to do and don't repeat the request back.
@@ -34,7 +34,7 @@ Hard rules:
 
 export type ToolDef = { type: "function"; name: string; description: string; parameters: Record<string, unknown> };
 
-export const BOBBY_TOOLS: ToolDef[] = [
+export const TIBBY_TOOLS: ToolDef[] = [
   {
     type: "function",
     name: "request",
@@ -107,18 +107,18 @@ export function sessionConfig(o: RealtimeOptions = {}) {
   return {
     type: "realtime",
     model: o.model || DEFAULT_VOICE_MODEL,
-    instructions: [o.instructions ?? BOBBY_INSTRUCTIONS, o.extra ?? ""].filter(Boolean).join("\n\n"),
+    instructions: [o.instructions ?? TIBBY_INSTRUCTIONS, o.extra ?? ""].filter(Boolean).join("\n\n"),
     audio: {
       input: {
         transcription: { model: o.transcribeModel || DEFAULT_TRANSCRIBE_MODEL },
         // create_response off: the Mouth answers only real words (a non-empty transcript), so noise
-        // and Bobby's own voice from the speaker don't start a reply, and it never starts a second
-        // response while one is active. interrupt_response stays on so the user can talk over Bobby.
+        // and Tibby's own voice from the speaker don't start a reply, and it never starts a second
+        // response while one is active. interrupt_response stays on so the user can talk over Tibby.
         turn_detection: { type: "semantic_vad", create_response: false, interrupt_response: true },
       },
       output: { voice: o.voice || DEFAULT_VOICE },
     },
-    tools: BOBBY_TOOLS,
+    tools: TIBBY_TOOLS,
     tool_choice: "auto",
   };
 }
@@ -163,9 +163,9 @@ export const ev = {
   say: (text: string) => ({
     type: "response.create",
     response: {
-      instructions: `You are Bobby, the user's friendly phone assistant, talking to them through their earbuds. Say this line out loud exactly as written, word for word, once, in a warm casual voice: "${text}"\nDon't add, drop or change any words. Don't answer it or comment on it. Say nothing before or after it.`,
+      instructions: `You are Tibby, the user's friendly phone assistant, talking to them through their earbuds. Say this line out loud exactly as written, word for word, once, in a warm casual voice: "${text}"\nDon't add, drop or change any words. Don't answer it or comment on it. Say nothing before or after it.`,
       tool_choice: "none",
-      metadata: { bobby: "line" },
+      metadata: { tibby: "line" },
     },
   }),
   toolOutput: (callId: string, output: string) => ({ type: "conversation.item.create", item: { type: "function_call_output", call_id: callId, output } }),
@@ -189,7 +189,7 @@ export function translator(cb: VoiceCallbacks, log: (l: string) => void = () => 
     switch (e.type) {
       case "response.created": {
         const id = String(e.response?.id ?? "");
-        if (e.response?.metadata?.bobby === "line") lines.set(id, 0);
+        if (e.response?.metadata?.tibby === "line") lines.set(id, 0);
         cb.onResponse?.({ phase: "created", id });
         break;
       }

@@ -1,4 +1,4 @@
-// npm run teach:bench: four ways to turn one demonstration into something Bobby can repeat,
+// npm run teach:bench: four ways to turn one demonstration into something Tibby can repeat,
 // measured on the same pretend phone at real phone speed (cursor glides, settles) with simulated
 // model latencies (router 700 ms, executor 900 ms, check 500 ms, as in `npm run story -- --sim`).
 //
@@ -10,7 +10,7 @@
 //
 // Each cell: teach "add a project" once on a fresh phone, change the app as the scenario says,
 // ask for a new project, and look at the phone afterwards. "ok" means exactly one new project
-// with the right name exists AND Bobby said it was done; "WRONG" means he said done and it isn't
+// with the right name exists AND Tibby said it was done; "WRONG" means he said done and it isn't
 // so, or he changed something else. The model is the scripted fake (an idealised executor that
 // follows the guide and batches predictable steps), so the guided numbers are a best case.
 //   --json   also print the raw cells

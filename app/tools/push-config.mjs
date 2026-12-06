@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Sends every line of the root .env to the Bobby app over USB. No typing on the phone.
+// Sends every line of the root .env to the Tibby app over USB. No typing on the phone.
 // The app stores the values in secure storage on the phone; nothing goes into the build.
 //
 //   node tools/push-config.mjs                 # uses ../.env and the only/first adb device
 //   node tools/push-config.mjs --env path/.env --serial R3CR704ZX1K
 //   node tools/push-config.mjs --dry           # print the names it would send, send nothing
 //
-// How: the .env text is base64url-encoded and sent as one or more bobby://config deep links
+// How: the .env text is base64url-encoded and sent as one or more tibby://config deep links
 // with `adb shell am start`. Values are never printed.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -55,11 +55,11 @@ const adb = (...a) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ..
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 for (let i = 0; i < parts.length; i++) {
-  const url = `bobby://config?id=${id}&part=${i + 1}&of=${parts.length}&data=${parts[i]}`;
+  const url = `tibby://config?id=${id}&part=${i + 1}&of=${parts.length}&data=${parts[i]}`;
   // The remote shell parses the command line: quote the URL so & is not a shell operator.
   const out = adb(
     'shell',
-    `am start -W -a android.intent.action.VIEW -n dev.bobby.app/.MainActivity -d '${url}'`,
+    `am start -W -a android.intent.action.VIEW -n dev.tibby.app/.MainActivity -d '${url}'`,
   );
   if (/Error/i.test(out)) {
     console.error(out.trim());

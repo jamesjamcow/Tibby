@@ -1,8 +1,8 @@
 {
-  "name": "bobby-mouth",
+  "name": "tibby-mouth",
   "version": "0.1.0",
   "private": true,
-  "description": "Bobby's voice (OpenAI Realtime) and the Caller (GPT-Live over SIP), for the Bobby Expo app.",
+  "description": "Tibby's voice (OpenAI Realtime) and the Caller (GPT-Live over SIP), for the Tibby Expo app.",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {

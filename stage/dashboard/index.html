@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bobby Stage</title>
+<title>Tibby Stage</title>
 <style>
 :root {
   --bg: #f4f2ee; --panel: #ffffff; --ink: #1b1d22; --muted: #6b6f78; --line: #e2dfd8;
   --accent: #2f6df6; --accent-soft: #e4ecff; --ok: #1f9d55; --ok-soft: #dcf3e5;
-  --bad: #d64545; --bad-soft: #fbe3e3; --warn: #c98a00; --you: #efece6; --bobby: #e4ecff;
+  --bad: #d64545; --bad-soft: #fbe3e3; --warn: #c98a00; --you: #efece6; --tibby: #e4ecff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0f1115; --panel: #171a21; --ink: #eef0f4; --muted: #9298a5; --line: #262b35;
     --accent: #6d9bff; --accent-soft: #1b2742; --ok: #3ccf7f; --ok-soft: #133324;
-    --bad: #ff6b6b; --bad-soft: #3a1a1c; --warn: #f2b84b; --you: #222630; --bobby: #1b2742;
+    --bad: #ff6b6b; --bad-soft: #3a1a1c; --warn: #f2b84b; --you: #222630; --tibby: #1b2742;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0f1115; --panel: #171a21; --ink: #eef0f4; --muted: #9298a5; --line: #262b35;
   --accent: #6d9bff; --accent-soft: #1b2742; --ok: #3ccf7f; --ok-soft: #133324;
-  --bad: #ff6b6b; --bad-soft: #3a1a1c; --warn: #f2b84b; --you: #222630; --bobby: #1b2742;
+  --bad: #ff6b6b; --bad-soft: #3a1a1c; --warn: #f2b84b; --you: #222630; --tibby: #1b2742;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -69,7 +69,7 @@ body.no-phone main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minm
 .line { max-width: 92%; padding: 10px 14px; border-radius: 14px; font-size: 20px; animation: pop .25s ease-out; }
 .line .who { display: block; font-size: 14px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
 .line.you { align-self: flex-end; background: var(--you); border-bottom-right-radius: 4px; }
-.line.bobby { align-self: flex-start; background: var(--bobby); border-bottom-left-radius: 4px; }
+.line.tibby { align-self: flex-start; background: var(--tibby); border-bottom-left-radius: 4px; }
 .line.sys { align-self: center; background: none; padding: 2px; font-size: 14px; color: var(--muted); }
 @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
@@ -180,7 +180,7 @@ body.no-phone #phone-panel { display: none; }
 </head>
 <body>
 <header>
-  <div class="brand">Bobby<span>.</span></div>
+  <div class="brand">Tibby<span>.</span></div>
   <div id="task"><span id="task-title" class="empty">Waiting for a task</span><span id="task-status"></span></div>
   <div id="peers"></div>
   <button id="rec" type="button" title="Record the live stream to a .jsonl file that replay.mjs can play">● Record</button>
@@ -331,9 +331,9 @@ handlers.wire = (f) => {
   if (fn) { try { fn(m, f); } catch (e) { console.error("wire", m.type, e); } }
 };
 wire.heard = (m) => addLine("you", "You", m.text);
-wire.spoke = (m) => addLine("bobby", "Bobby", m.text);
-wire.wake = () => addLine("sys", "", "Bobby is listening");
-wire.asleep = () => addLine("sys", "", "Bobby went to sleep");
+wire.spoke = (m) => addLine("tibby", "Tibby", m.text);
+wire.wake = () => addLine("sys", "", "Tibby is listening");
+wire.asleep = () => addLine("sys", "", "Tibby went to sleep");
 
 // ---------- peers ----------
 const PEERS = [["hands", "Hands"], ["mind", "Mind"], ["mouth", "Mouth"], ["caller", "Caller"]];
@@ -431,7 +431,7 @@ wire.call_result = (m) => {
     const tx = el("div", "tx");
     for (const t of m.transcript) {
       const line = el("div");
-      line.append(el("b", null, t.who === "me" ? "Bobby: " : "Them: "), document.createTextNode(t.text));
+      line.append(el("b", null, t.who === "me" ? "Tibby: " : "Them: "), document.createTextNode(t.text));
       tx.append(line);
     }
     box.append(tx);
@@ -440,7 +440,7 @@ wire.call_result = (m) => {
 
 // ---------- voice-cursor sync strip (experiment) ----------
 // The Mind sends each step's `say` and `act` at the same instant. For each pair this shows when
-// Bobby's voice started (say_started) and when the cursor's action finished (act_result), so the
+// Tibby's voice started (say_started) and when the cursor's action finished (act_result), so the
 // team can see whether voice and cursor land together. Uses the hub's `at` stamps.
 const sync = { lastSay: null, bySay: new Map(), byAct: new Map(), rows: [] };
 const SYNC_SPAN_MS = 4000;     // width of the bar
@@ -689,7 +689,7 @@ $("rec").addEventListener("click", () => {
   const blob = new Blob([rec.lines.join("\n") + "\n"], { type: "application/x-ndjson" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "bobby-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".jsonl";
+  a.download = "tibby-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".jsonl";
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });

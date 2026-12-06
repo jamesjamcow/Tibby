@@ -19,6 +19,6 @@ open mailto:sam@example.com?subject=Hi&body=Hello
 expect app
 home
 # An unknown scheme nobody handles is not_found
-?open bobbynothing://x
+?open tibbynothing://x
 expect error=not_found
 home

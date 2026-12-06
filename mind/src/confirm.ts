@@ -3,7 +3,7 @@
 // Only critical steps are confirmed: contacting someone outside (email, text, message, call;
 // known contacts too), posting publicly, sharing or attaching files, paying/buying/ordering/
 // booking, and deleting for good. Notes, reminders, alarms, drafts, settings, opening apps,
-// searches, maps, archiving and undoing Bobby's own work never ask.
+// searches, maps, archiving and undoing Tibby's own work never ask.
 //
 // The question is built here from a template, never from the draft: the draft stays on the
 // screen and is not read aloud.
@@ -21,7 +21,7 @@ export function toImpact(v: unknown): Impact | undefined {
 /**
  * A control whose label alone makes tapping it critical, a backstop for the models' own flag.
  * A bare "Delete" or "Remove" is left to the model: it is often a trash the user can restore
- * from, or Bobby undoing its own work.
+ * from, or Tibby undoing its own work.
  */
 export const IRREVERSIBLE_LABEL =
   /^\s*(send|post|publish|pay|buy|purchase(?!\s+history\s*$)|place order|order now|confirm (purchase|order|booking|payment)|book now|reserve|delete (forever|permanently)|permanently delete|empty (trash|bin)|call(?!\s+(settings|logs?|history|details|forwarding|blocking|waiting)\s*$))\b/i;

@@ -30,7 +30,7 @@ type Item =
    *  `queuedAt` (progress lines only) makes the line go stale after lineStaleMs. */
   | { kind: "line"; text: string; mic?: boolean; queuedAt?: number; ask?: string };
 
-/** Bobby's tools (protocol v2), announced in `voice_caps`. */
+/** Tibby's tools (protocol v2), announced in `voice_caps`. */
 export const V2_TOOLS = ["request", "amend", "cancel", "confirm", "status", "teach", "answer"];
 
 export class Mouth {
@@ -50,7 +50,7 @@ export class Mouth {
   private micTimer: ReturnType<typeof setTimeout> | null = null;
   private micCap: ReturnType<typeof setTimeout> | null = null;
   private commandCap: ReturnType<typeof setTimeout> | null = null;
-  /** Delay from a say arriving to Bobby starting to speak it, in ms (latest first). */
+  /** Delay from a say arriving to Tibby starting to speak it, in ms (latest first). */
   readonly sayLatencies: number[] = [];
   // ---- protocol v2 (the voice model's tools are the input) ----
   /** The last raw user transcript (speech-to-text), sent with request/confirm_reply. */
@@ -65,14 +65,14 @@ export class Mouth {
   private statusCalls = new Map<string, { callId: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
   private lastBargeAt = 0;
-  /** speech_started while Bobby was audible (maybe his own voice from the speaker): barge_in only if words follow. */
+  /** speech_started while Tibby was audible (maybe his own voice from the speaker): barge_in only if words follow. */
   private bargeHeldAt = 0;
-  /** When Bobby last stopped speaking. */
+  /** When Tibby last stopped speaking. */
   private quietAt = 0;
-  /** What Bobby said lately, to tell his echo from the speaker apart from the user. */
+  /** What Tibby said lately, to tell his echo from the speaker apart from the user. */
   private recentSpoken: { text: string; at: number }[] = [];
-  /** The latest speech started while Bobby was audible: only such speech can be his echo. */
-  private speechOverBobby = false;
+  /** The latest speech started while Tibby was audible: only such speech can be his echo. */
+  private speechOverTibby = false;
   private micClosedAt = 0;
   // ---- one response at a time (sessions with respond(), i.e. OpenAI Realtime) ----
   /** A response is active, or we asked for one and it hasn't finished yet. */
@@ -299,7 +299,7 @@ export class Mouth {
         // The Mind closed it after the user spoke: it already took that speech as the answer.
         if (id && id !== ask?.id && this.closedAsk?.id === id && this.closedAsk.spoken) {
           this.closedAsk = null; // once: the next call with this id is a new turn
-          return reply({ recorded: true, note: "Bobby already has this answer. Say nothing about what happens next until an UPDATE." }, false);
+          return reply({ recorded: true, note: "Tibby already has this answer. Say nothing about what happens next until an UPDATE." }, false);
         }
         if (!id || id !== ask?.id) return reply({ error: "no question is waiting for an answer; send what the user said with request" }, true, false);
         const option = Number.isInteger(args.option) ? Number(args.option) : 0;
@@ -331,13 +331,13 @@ export class Mouth {
     }
   }
 
-  /** The user started talking while a task runs: the Mind pauses it at the next step. While Bobby
+  /** The user started talking while a task runs: the Mind pauses it at the next step. While Tibby
    *  is audible the "speech" may be his own voice from the speaker, so it counts only once real
    *  words are transcribed. */
   private onSpeechStarted(): void {
-    this.speechOverBobby = this.state === "live" && this.bobbyAudible();
+    this.speechOverTibby = this.state === "live" && this.tibbyAudible();
     if (!this.canBarge()) return;
-    if (this.bobbyAudible()) {
+    if (this.tibbyAudible()) {
       this.bargeHeldAt = this.now();
       return;
     }
@@ -357,16 +357,16 @@ export class Mouth {
     this.d.send({ type: "barge_in" });
   }
 
-  /** Bobby is speaking, about to, or stopped under a second ago (echo tail). */
-  private bobbyAudible(): boolean {
+  /** Tibby is speaking, about to, or stopped under a second ago (echo tail). */
+  private tibbyAudible(): boolean {
     return this.mode === "speaking" || this.settle !== null || this.busy || this.now() - this.quietAt < 1_000;
   }
 
-  /** Speech that started while Bobby was audible and is the whole of a recent line, or 4+ of its
+  /** Speech that started while Tibby was audible and is the whole of a recent line, or 4+ of its
    *  words in a row. A short answer that shares words with the question ("go ahead") is not echo,
    *  and neither is one of the offered options. */
   private isEcho(t: string): boolean {
-    if (!this.speechOverBobby) return false;
+    if (!this.speechOverTibby) return false;
     const n = norm(t);
     if (this.pendingAsk?.options?.includes(n)) return false;
     const now = this.now();
@@ -508,7 +508,7 @@ export class Mouth {
     this.lastCreate = null;
     this.bargeHeldAt = 0;
     this.recentSpoken = [];
-    this.speechOverBobby = false;
+    this.speechOverTibby = false;
     this.finishCurrent(true);
     this.dropQueue();
     this.flushHeld();
@@ -533,9 +533,9 @@ export class Mouth {
   private onUserTranscript(text: string): void {
     const t = text.trim();
     if (!/[\p{L}\p{N}]/u.test(t)) return; // "..." and other noise-only transcripts
-    // Bobby's own line picked up from the speaker: not the user.
+    // Tibby's own line picked up from the speaker: not the user.
     if (this.isEcho(t)) {
-      this.d.log(`echo of Bobby, ignored: ${t}`);
+      this.d.log(`echo of Tibby, ignored: ${t}`);
       return;
     }
     this.lastHeard = t;
@@ -548,7 +548,7 @@ export class Mouth {
       this.typedTurns.splice(i, 1);
       return;
     }
-    // Real words after speech that started while Bobby talked: that was the user, not his echo.
+    // Real words after speech that started while Tibby talked: that was the user, not his echo.
     if (this.bargeHeldAt && this.now() - this.bargeHeldAt < 15_000) this.bargeIn();
     if (!this.listening) {
       this.d.log(`mic closed: not sent as heard: ${t}`);

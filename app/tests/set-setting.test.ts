@@ -1,4 +1,4 @@
-// setSetting in src/bobby.ts, with the native modules and the parts stubbed out.
+// setSetting in src/tibby.ts, with the native modules and the parts stubbed out.
 // Run: npx tsx --test tests/set-setting.test.ts
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,11 +24,11 @@ test('setSetting: two saves at once both land, and no key means not ready', asyn
     '../generated/hints': { hints: [] },
   };
   mock.method(Module as never, '_load', (req: string, ...a: unknown[]) => (req in stubs ? stubs[req] : load(req, ...a)));
-  const { setSetting, getState, missing } = await import('../src/bobby');
+  const { setSetting, getState, missing } = await import('../src/tibby');
   assert.deepEqual(await Promise.all([setSetting('MIND_CONFIRM', 'always'), setSetting('MOUTH_VOICE', 'marin')]), [null, null]);
   assert.deepEqual(Object.keys(getState().env).sort(), ['HUB_TOKEN', 'MIND_CONFIRM', 'MOUTH_VOICE']);
   assert.deepEqual(JSON.parse(store.get('env_names')!), ['HUB_TOKEN', 'MIND_CONFIRM', 'MOUTH_VOICE']);
-  assert.deepEqual(missing(), ['OpenAI API key (type it under Settings)'], 'other settings alone do not make Bobby ready');
+  assert.deepEqual(missing(), ['OpenAI API key (type it under Settings)'], 'other settings alone do not make Tibby ready');
   assert.equal(await setSetting('OPENAI_API_KEY', 'sk-test'), null);
   assert.deepEqual(missing(), []);
 });

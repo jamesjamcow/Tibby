@@ -28,10 +28,10 @@ logs/
 .claude/settings.local.json
 
 # Marker files the AIs use while a build is running
-.bobby-run
-.bobby-run.count
+.tibby-run
+.tibby-run.count
 
 .DS_Store
 
 # Who this clone belongs to (see CLAUDE.md, "Starting")
-.bobby-who
+.tibby-who

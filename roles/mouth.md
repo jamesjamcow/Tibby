@@ -1,12 +1,12 @@
 # Mouth and the call (`mouth/`)
 
-You're building Bobby's voice and the phone call, as one TypeScript package that ends up inside an Expo app on the phone. That is three small pieces: a pretend hub for testing, the Mouth, which runs an OpenAI Realtime speech model with Bobby's tools, and the Caller, which places a call through GPT-Live over a SIP trunk, in a stock voice, and says up front that it is an AI assistant calling for the owner.
+You're building Tibby's voice and the phone call, as one TypeScript package that ends up inside an Expo app on the phone. That is three small pieces: a pretend hub for testing, the Mouth, which runs an OpenAI Realtime speech model with Tibby's tools, and the Caller, which places a call through GPT-Live over a SIP trunk, in a stock voice, and says up front that it is an AI assistant calling for the owner.
 
 Much of this part is vendor setup. Do as much of it as possible with the vendors' APIs, so the human only does what truly needs a person. Your code is thin glue. **Keep it small:** build the pieces in the order below, simplest and most certain first, and don't add anything that isn't listed.
 
-- **Stack:** TypeScript, package name `bobby-mouth`, in `mouth/`, with OpenAI Realtime over WebRTC (`@livekit/react-native-webrtc`, and `@livekit/react-native` for audio routing). Node 22 or newer on the laptop, with npm.
+- **Stack:** TypeScript, package name `tibby-mouth`, in `mouth/`, with OpenAI Realtime over WebRTC (`@livekit/react-native-webrtc`, and `@livekit/react-native` for audio routing). Node 22 or newer on the laptop, with npm.
 - **Accounts needed:** OpenAI (an API key with billing) and Twilio (a bought number and an Elastic SIP Trunk).
-- **No wake word.** Bobby starts when the app is opened, which the phone's side button does. Don't add a wake-word library or service.
+- **No wake word.** Tibby starts when the app is opened, which the phone's side button does. Don't add a wake-word library or service.
 - **Device: an Android emulator, never a real phone.** The team has one Android phone, and the Hands part has it for the whole build, so never ask for it. Set up the emulator yourself: a current Google APIs image that matches this Mac's processor, with the host microphone turned on so it hears the laptop's mic, and sound out through the laptop. From the emulator, the pretend hub is at `ws://10.0.2.2:8765`.
 
 ## The package
@@ -66,23 +66,23 @@ Your test app gets what it needs from a `.env` in its own folder. Git ignores it
    - **Real calls without a person.** To prove the real path, make the team's own bought Twilio number answer with a short recorded message, add it to the allowlist yourself, and call that. Nobody has to pick up, so repeat it as often as you need. Put that number's settings back when you're done.
    - `mouth/tools/caller.mjs` runs it on the laptop with Node, against the pretend hub, reading the root `.env`.
 3. **The Mouth**, started by `startMouth`:
-   - `wake()` starts an OpenAI Realtime session over WebRTC with Bobby's instructions and tools (protocol v2, `mind/PROTOCOL-V2.md`), and sends `voice_caps` before `wake`.
-   - It forwards each final user transcript as `heard`, each thing Bobby says as `spoke`, and each tool call as its v2 message.
+   - `wake()` starts an OpenAI Realtime session over WebRTC with Tibby's instructions and tools (protocol v2, `mind/PROTOCOL-V2.md`), and sends `voice_caps` before `wake`.
+   - It forwards each final user transcript as `heard`, each thing Tibby says as `spoke`, and each tool call as its v2 message.
    - It implements `whisper`, `say`, `correct`, `hush` and `sleep` exactly as the contract describes, including `say_started` and `say_done`, plus the v2 `progress`, `confirm_request`, `ask_request` and `task_update`. Silent context goes in as a system item; a line to speak goes out as a response the model speaks. Getting `say` to start within one second is the hard part, so spend your effort there. Measure the delay and record it in STATUS.md.
-   - It follows the contract's "Sleeping" rules. On `sleep` it ends the session, sends `asleep` and goes idle, with the microphone off, until `wake()` is called again. It doesn't time out on silence by itself, apart from the 5 minute backstop, because a phone call can leave Bobby silent for minutes.
+   - It follows the contract's "Sleeping" rules. On `sleep` it ends the session, sends `asleep` and goes idle, with the microphone off, until `wake()` is called again. It doesn't time out on silence by itself, apart from the 5 minute backstop, because a phone call can leave Tibby silent for minutes.
    - It follows the contract's reconnect rules, including not reconnecting after close code 4001.
-   - Audio goes through connected Bluetooth earbuds when there are any. The emulator can't test this, so write the code from the docs, and add "check that Bobby plays through the earbuds" to `mouth/MERGE.md`.
-4. **`mouth/example/`**, a small Expo test app, id `dev.bobby.mouth`, for the version in `VERSIONS.md`, installing the package from `..`:
+   - Audio goes through connected Bluetooth earbuds when there are any. The emulator can't test this, so write the code from the docs, and add "check that Tibby plays through the earbuds" to `mouth/MERGE.md`.
+4. **`mouth/example/`**, a small Expo test app, id `dev.tibby.mouth`, for the version in `VERSIONS.md`, installing the package from `..`:
    - It needs a development build, because WebRTC has native code. Build and run it in the emulator with `npx expo run:android`.
    - Opening it calls `startMouth` and `startCaller`, then `wake()`. One screen shows a status line (idle, live or disconnected) and a button for the microphone permission. Grant the permission yourself with `adb shell pm grant` while testing.
-   - **Test it in the back.** After `wake()`, send the app to the back with `adb shell input keyevent HOME`, and confirm from the pretend hub that Bobby still hears and still speaks. Whatever that takes goes in `mouth/MERGE.md`.
+   - **Test it in the back.** After `wake()`, send the app to the back with `adb shell input keyevent HOME`, and confirm from the pretend hub that Tibby still hears and still speaks. Whatever that takes goes in `mouth/MERGE.md`.
 5. **Tests**, run with `npm test` in Node: message handling, the `say` queue, parsing every contract example the Mouth or the Caller sends or receives, and the Caller with `fetch` stubbed out.
 6. **`mouth/check.sh`**: `npm test`, a type check, a dry-run call through `tools/caller.mjs` against the pretend hub, and a build of the test app.
 7. **`mouth/MERGE.md`**, as the contract describes.
 
 ## The two sets of instructions
 
-- **Bobby** (`src/realtime.ts`). Bobby is warm and brief. He chats naturally. He never claims to have started, finished or cancelled anything on his own: when the user asks for something he calls `request`, gives a short acknowledgement like "On it" and waits for the outcome. He speaks the lines he's given in his own voice, and treats background context as things he knows without reading it out.
+- **Tibby** (`src/realtime.ts`). Tibby is warm and brief. He chats naturally. He never claims to have started, finished or cancelled anything on his own: when the user asks for something he calls `request`, gives a short acknowledgement like "On it" and waits for the outcome. He speaks the lines he's given in his own voice, and treats background context as things he knows without reading it out.
 - **The caller** (`src/caller-live.ts`). The caller is an AI assistant calling for the phone's owner, and says so first. It is friendly and brief, gets to the goal it was given, listens to the answer, and ends the call politely once it has one.
 
 ## Order
@@ -95,7 +95,7 @@ Commit after each step.
 4. Opening the app starting a session, with `heard` and `spoke` arriving at the pretend hub.
 5. `hush`, `correct`, going back to sleep, working from the back, and earbud routing.
 
-You can't speak to the emulator or hear it, and nobody is there to do it for you. Play the user's side by sending their turns as text, which the Realtime API supports, and check Bobby's side from events, logs and transcripts. Then write one short "listen test" under "Try it yourself": what to say out loud, and what they should hear.
+You can't speak to the emulator or hear it, and nobody is there to do it for you. Play the user's side by sending their turns as text, which the Realtime API supports, and check Tibby's side from events, logs and transcripts. Then write one short "listen test" under "Try it yourself": what to say out loud, and what they should hear.
 
 ## Done when
 

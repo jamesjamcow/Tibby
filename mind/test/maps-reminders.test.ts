@@ -228,7 +228,7 @@ test("the router hears what the phone shows now, not an app from an old screen r
   try {
     t.mouth!.request("open Spotify");
     assert.ok(await until(() => ended(t).length > 0, 5000), "Spotify opened");
-    // The app is closed behind Bobby's back; the Mind's last read still says Spotify.
+    // The app is closed behind Tibby's back; the Mind's last read still says Spotify.
     t.hub.phone.reset();
     t.mouth!.request("what's the weather like");
     assert.ok(await until(() => seen.length === 1, 4000), "routed");

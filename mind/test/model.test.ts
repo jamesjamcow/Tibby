@@ -48,7 +48,7 @@ test("request: Responses API, strict schema, developer prefix first, per-role mo
   assert.equal(body.input[1].role, "user");
   assert.equal(body.text.format.type, "json_schema");
   assert.equal(body.text.format.strict, true);
-  assert.equal(body.prompt_cache_key, "bobby-mind-exec");
+  assert.equal(body.prompt_cache_key, "tibby-mind-exec");
   assert.equal(body.store, false);
   assert.ok(lines.some((l) => /cached=1024/.test(l)));
   assert.ok(!lines.join("\n").includes("sk-test"), "the key is never logged");

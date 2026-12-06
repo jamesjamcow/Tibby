@@ -45,7 +45,7 @@ class FakeLive {
       return id;
     });
   }
-  bobby(text: string): string[] {
+  tibby(text: string): string[] {
     return text.split(" ").map((w) => {
       const id = this.ev({ type: "session.output_transcript.delta", start_ms: this.t, end_ms: this.t + 200, delta: ` ${w}` });
       this.t += 200;
@@ -129,7 +129,7 @@ test("session body: Decisions delegation (route + difficulty), the stop trigger,
   assert.equal(s.delegation.decisions.model, "gpt-6-luna");
   assert.deepEqual(s.delegation.decisions.questions.map((q: any) => q.name), ["route", "difficulty"]);
   assert.deepEqual(s.delegation.decisions.questions[0].choices.map((c: any) => c.value), ["new_task", "amend", "cancel", "confirm_yes", "confirm_edit", "confirm_no", "status", "chat"]);
-  // stop_now on the user's words only; claims_done was too noisy on Bobby's (see live.ts).
+  // stop_now on the user's words only; claims_done was too noisy on Tibby's (see live.ts).
   assert.deepEqual(s.triggers.map((t: any) => [t.event_type, t.decisions.questions[0].name]), [["session.input_transcript.delta", "stop_now"]]);
   assert.equal((liveSession({ ackDelayMs: 5000 }) as any).delegation.acknowledgement_delay_ms, 800);
   assert.equal(s.service_tier, undefined); // normal tier only
@@ -215,25 +215,25 @@ test("each route arrives at the Mind as its frame, after a final heard, with the
 test("a chat turn Live answers without delegating goes to the Mind as heard only, once the transcript settles", async () => {
   const s = await live({ chatSettleMs: 30 });
   s.v.user("How's your day");
-  s.v.bobby("Pretty steady,"); // Live may start answering before the user's last delta
+  s.v.tibby("Pretty steady,"); // Live may start answering before the user's last delta
   s.v.user("going?");
   await sleep(15);
   assert.equal(s.of("heard").filter((h) => h.partial).length > 0, true);
   assert.equal(s.of("heard").filter((h) => !h.partial).length, 0);
-  s.v.bobby("helping out where I can.");
+  s.v.tibby("helping out where I can.");
   await sleep(50);
   assert.deepEqual(s.of("heard").filter((h) => !h.partial), [{ type: "heard", text: "How's your day going?" }]);
   assert.deepEqual(s.of("spoke").map((f) => f.text), ["Pretty steady,", "helping out where I can."]);
   assert.equal(s.frames().length, 0);
 });
 
-test("a yes said over the tail of Bobby's question is still routed as the answer", async () => {
+test("a yes said over the tail of Tibby's question is still routed as the answer", async () => {
   const s = await live();
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
-  s.v.bobby("Here's the text to Sarah. Am I");
+  s.v.tibby("Here's the text to Sarah. Am I");
   s.v.user("yes");
   const end = s.v.t;
-  s.v.bobby("good to send?");
+  s.v.tibby("good to send?");
   const dg = s.v.delegate(end);
   s.v.decide(dg, "confirm_yes");
   assert.deepEqual(s.of("confirm_reply")[0], { type: "confirm_reply", re: "m7", ok: true, heard: "yes", dg });
@@ -293,7 +293,7 @@ test("a turn whose words are still coming after holdMs is incomplete: a stop sto
 test("a short answer that ends well before the delegation offset (\"Nah\") routes at once when the transcript is settled", async () => {
   const s = await live({ settledMs: 20 });
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
-  s.v.bobby("Am I good to send?");
+  s.v.tibby("Am I good to send?");
   s.v.user("Nah");
   await sleep(30); // the real gap: last delta ~0.9 s before the decision
   const dg = s.v.delegate(s.v.t + 600);
@@ -495,17 +495,17 @@ test("an old yes whose words arrive after a newer confirmation opened isn't boun
   assert.equal(s.of("request").length, 0);
 });
 
-test("an old yes whose audio comes before Bobby asked the newer confirmation isn't bound to it, however late it arrives", async () => {
+test("an old yes whose audio comes before Tibby asked the newer confirmation isn't bound to it, however late it arrives", async () => {
   const s = await live();
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
-  s.v.bobby("Am I good to send?");
+  s.v.tibby("Am I good to send?");
   const yesAt = s.v.t; // the user says yes to m7 here; its events are late
   s.v.t += 400;
   s.m.onHub({ type: "task_update", task: "t1", status: "done" });
   s.m.onHub({ type: "task_update", task: "t2", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the email to Hamza. Am I good to send?" });
-  s.v.bobby("Here's the email to Hamza");
+  s.v.tibby("Here's the email to Hamza");
   const end = s.v.t;
   s.v.t = yesAt;
   s.v.user("yes");
@@ -520,13 +520,13 @@ test("a new request said while a confirmation is out still goes ahead; a stale s
   const s = await live();
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
-  const d1 = s.v.turn("Also set a timer for five minutes", "new_task"); // before Bobby asked
+  const d1 = s.v.turn("Also set a timer for five minutes", "new_task"); // before Tibby asked
   assert.equal(s.of("request")[0].dg, d1);
   s.v.turn("yes", "new_task");
   assert.equal(s.of("request").length, 1);
 });
 
-test("a yes whose words arrive before Bobby's transcript of the question still answers it (audio time decides)", async () => {
+test("a yes whose words arrive before Tibby's transcript of the question still answers it (audio time decides)", async () => {
   const s = await live();
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Am I good to send?" });
@@ -536,7 +536,7 @@ test("a yes whose words arrive before Bobby's transcript of the question still a
   const dg = s.v.delegate();
   const end = s.v.t;
   s.v.t = askAt;
-  s.v.bobby("Am I good to send?");
+  s.v.tibby("Am I good to send?");
   s.v.t = end;
   s.v.decide(dg, "confirm_yes");
   assert.deepEqual(s.of("confirm_reply")[0], { type: "confirm_reply", re: "m7", ok: true, heard: "yes", dg });
@@ -611,7 +611,7 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   const say = s.v.of("session.commentary.append").pop();
   assert.deepEqual([say.delegation_id, say.content], [d1, "Here's the email to Hamza. Am I good to send?"]);
   assert.deepEqual(s.v.mic.slice(-1), [true], "the mic opens for the answer");
-  s.v.bobby("Am I good to send?"); // Live speaks it; answers come after
+  s.v.tibby("Am I good to send?"); // Live speaks it; answers come after
 
   // Edit: "Yeah, but add that I'll call her tomorrow" -> edit + ask again on the edit's delegation.
   const d2 = s.v.turn("Yeah but add that I'll call tomorrow", "confirm_edit");
@@ -619,7 +619,7 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   assert.equal(s.of("barge_in").length, 0, "answering a confirmation is not a barge-in");
   s.m.onHub({ type: "confirm_request", id: "m8", task: "t1", summary: "Here's the email to Hamza. Am I good to send?" });
   assert.equal(s.v.of("session.commentary.append").pop().delegation_id, d2);
-  s.v.bobby("Am I good to send?");
+  s.v.tibby("Am I good to send?");
 
   // Yes -> ok:true with the yes's delegation; the outcome line goes there too.
   const d3 = s.v.turn("Yes", "confirm_yes");
@@ -646,7 +646,7 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   s.v.turn("Text Sarah I'm late", "new_task");
   s.m.onHub({ type: "task_update", task: "t2", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the text to Sarah. Am I good to send?" });
-  s.v.bobby("Am I good to send?");
+  s.v.tibby("Am I good to send?");
   const d5 = s.v.turn("Nah", "confirm_no");
   assert.deepEqual(s.of("confirm_reply")[2], { type: "confirm_reply", re: "m9", ok: false, heard: "Nah", dg: d5 });
 });
@@ -735,7 +735,7 @@ test("quiet lines wait for Live's automatic acknowledgement; a spoken line relea
 
 // ---------- typed turns (test bridge) ----------
 
-test("test_user_turn: typed text becomes the turn, routed by standalone Decisions; Live speaks Bobby's lines", async () => {
+test("test_user_turn: typed text becomes the turn, routed by standalone Decisions; Live speaks Tibby's lines", async () => {
   const asked: { text: string; context: string[] }[] = [];
   const s = await live({
     decide: async (text, context) => {
@@ -805,7 +805,7 @@ test("sleep parks the warm session; the next wake reuses it; it closes after par
   assert.equal(connects, 101, "a new session after the park ran out");
 });
 
-test("the session ending on Live's side puts Bobby to sleep", async () => {
+test("the session ending on Live's side puts Tibby to sleep", async () => {
   const s = await live();
   s.v.ev({ type: "session.closed", reason: "expired" });
   await sleep(1);

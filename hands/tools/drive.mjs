@@ -585,7 +585,7 @@ const findSend = (r) => r.nodes.find((n) => norm(n.desc) === 'send' || (n.tap &&
 async function demo(senderArg, dry) {
   const sender = senderArg || setting('HANDS_TEST_SENDER', '');
   if (!sender) throw new Error('no sender: give one (demo "Sarah Chen") or set HANDS_TEST_SENDER in the root .env');
-  const reply = 'Thanks! Got it — sent by Bobby.';
+  const reply = 'Thanks! Got it — sent by Tibby.';
   step(`scenic route to Gmail, reply to the newest email from "${sender}"${dry ? ' (DRY: stops before Send)' : ''}`);
 
   const g = await findGmailOnHome();

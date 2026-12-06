@@ -1,5 +1,5 @@
 // Settings stored on the phone in secure storage. Keys are never in the build:
-// tools/push-config.mjs sends the root .env over USB as a bobby://config deep link.
+// tools/push-config.mjs sends the root .env over USB as a tibby://config deep link.
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import type { Part } from './types';
@@ -114,7 +114,7 @@ export function decodeBase64Url(data: string): string {
   return out;
 }
 
-/** The Mind's memory and recipes (bobby-mind KeyValueStore), in secure storage. SecureStore keys
+/** The Mind's memory and recipes (tibby-mind KeyValueStore), in secure storage. SecureStore keys
  *  allow only letters, digits, ".", "-" and "_". Values are small (facts, outcomes, <= 60 recipes). */
 const mindKey = (k: string) => `mind_${k.replace(/[^A-Za-z0-9._-]/g, '_')}`;
 export const mindStorage = {

@@ -1,5 +1,5 @@
 {
-  "name": "bobby",
+  "name": "tibby",
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
@@ -8,9 +8,9 @@
     "@livekit/react-native": "^2.12.0",
     "@livekit/react-native-expo-plugin": "~1.1.0",
     "@livekit/react-native-webrtc": "^144.1.2",
-    "bobby-hands": "file:../hands",
-    "bobby-mind": "file:../mind",
-    "bobby-mouth": "file:../mouth",
+    "tibby-hands": "file:../hands",
+    "tibby-mind": "file:../mind",
+    "tibby-mouth": "file:../mouth",
     "expo": "~58.0.26",
     "expo-build-properties": "~58.0.12",
     "expo-crypto": "~58.0.8",

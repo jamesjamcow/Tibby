@@ -157,26 +157,26 @@ test("type into a field holding the user's own text is refused unless it appends
   assert.equal(r.acts.length, 1, "nothing was typed over the user's text");
   assert.equal(r.acts[0].mode, "append");
 
-  // What may be replaced: a search box, text Bobby wrote itself, an empty field, or when the user asked to change it.
+  // What may be replaced: a search box, text Tibby wrote itself, an empty field, or when the user asked to change it.
   const t = (nd: any) => holdsOthersText({ do: "type", text: "x", on: { n: 0 } }, scr("a", [node(0, { cls: "EditText", edit: true, ...nd })]), ["Starbucks"]);
   assert.equal(t({ text: "Starbucks555555", hint: "Search here" }), null);
-  assert.equal(t({ text: "Starbucks" }), null, "Bobby typed it");
-  assert.equal(t({ text: "Thanks Starbucks" }), "Thanks Starbucks", "the user's text with Bobby's after it");
+  assert.equal(t({ text: "Starbucks" }), null, "Tibby typed it");
+  assert.equal(t({ text: "Thanks Starbucks" }), "Thanks Starbucks", "the user's text with Tibby's after it");
   assert.equal(t({ text: "", hint: "Title" }), null);
   assert.equal(t({ text: "Dinner with Sam" }), "Dinner with Sam");
-  assert.equal(t({ text: "Original draft\nStarbucks" }), "Original draft\nStarbucks", "Bobby's text after the user's is still the user's field");
+  assert.equal(t({ text: "Original draft\nStarbucks" }), "Original draft\nStarbucks", "Tibby's text after the user's is still the user's field");
   assert.equal(asksToChange("Change the title to Lunch"), true);
   assert.equal(asksToChange("Add a note to Notion saying update the budget"), false, "a note's words aren't the request");
   assert.equal(asksToChange('Text Sam "please fix the sink"'), false);
   assert.equal(asksToChange("Add to my shopping note, don't replace it"), false);
   assert.equal(asksToChange("Add to my shopping note, don’t replace it"), false, "curly apostrophe");
-  assert.equal(t({ text: "STARBUCKS" }), "STARBUCKS", "not exactly what Bobby wrote");
+  assert.equal(t({ text: "STARBUCKS" }), "STARBUCKS", "not exactly what Tibby wrote");
   const nested = scr("a", [node(0, { cls: "EditText", edit: true, text: "", bounds: [0, 0, 1080, 2000] }), node(1, { cls: "EditText", edit: true, text: "Dinner with Sam", bounds: [0, 0, 1080, 100] })]);
   assert.equal(holdsOthersText({ do: "type", text: "x", on: { x: 500, y: 50 } }, nested, []), "Dinner with Sam", "the innermost editor, like Hands");
   assert.equal(holdsOthersText({ do: "type", text: "x", on: { x: 500, y: 50 } }, scr("a", [node(0, { cls: "EditText", edit: true, text: "Dinner with Sam" })]), []), "Dinner with Sam", "a pixel target is the field under it");
 });
 
-test("every path types through one guard; a declined draft loses one copy of Bobby's text, not the user's", async () => {
+test("every path types through one guard; a declined draft loses one copy of Tibby's text, not the user's", async () => {
   const t = await setup({ v2: true });
   try {
     const p = t.hub.phone;
@@ -185,11 +185,11 @@ test("every path types through one guard; a declined draft loses one copy of Bob
     p.user.type("Thanks");
     await t.brain.readScreen();
     // A recipe or taught script replacing the user's text is refused at the dispatch.
-    const r = await t.brain.act({ do: "type", text: "Bobby's words", on: { text: "Project name" } }, { fast: true });
+    const r = await t.brain.act({ do: "type", text: "Tibby's words", on: { text: "Project name" } }, { fast: true });
     assert.equal(r.ok, false);
     assert.equal(r.error, "protected");
     assert.equal(p.projName, "Thanks");
-    // Bobby appended "Thanks" to the user's "Thanks"; the user declined: one copy comes off.
+    // Tibby appended "Thanks" to the user's "Thanks"; the user declined: one copy comes off.
     p.user.type("Thanks\nThanks");
     await t.brain.readScreen();
     const out = await (t.brain as any).clearDrafts({ wrote: ["Thanks"] });
@@ -200,7 +200,7 @@ test("every path types through one guard; a declined draft loses one copy of Bob
   }
 });
 
-test("Hands refuses to type over text it found behind a tap; Bobby's own text is replaced on a second try", async () => {
+test("Hands refuses to type over text it found behind a tap; Tibby's own text is replaced on a second try", async () => {
   const t = await setup({ v2: true });
   try {
     const p = t.hub.phone;
@@ -218,9 +218,9 @@ test("Hands refuses to type over text it found behind a tap; Bobby's own text is
     });
     protect("Thanks");
     const r = await t.brain.act({ do: "type", text: "milk", on: { x: 540, y: 600 } }, { fast: true });
-    assert.equal(r.error, "protected", "not Bobby's text (no task wrote it): no retry");
+    assert.equal(r.error, "protected", "not Tibby's text (no task wrote it): no retry");
     assert.equal(sent.length, 1);
-    // Bobby's own text: retried as an explicit replace, into the field the tap focused.
+    // Tibby's own text: retried as an explicit replace, into the field the tap focused.
     sent.length = 0;
     const own = await t.brain.act({ do: "type", text: "", on: { x: 540, y: 600 } }, { fast: true, own: true });
     assert.equal(own.ok, true);
@@ -236,7 +236,7 @@ test("Hands refuses to type over text it found behind a tap; Bobby's own text is
   }
 });
 
-test("a declined text clears the draft Bobby wrote, and says so", async () => {
+test("a declined text clears the draft Tibby wrote, and says so", async () => {
   const t = await setup({ v2: true, autoConfirm: { ok: false, heard: "no, don't send it" } });
   try {
     t.mouth!.request("text Alex I'm late");
@@ -248,7 +248,7 @@ test("a declined text clears the draft Bobby wrote, and says so", async () => {
     assert.ok(lines.some((l) => /I've cleared what I wrote/.test(l)), lines.join(" | "));
     assert.ok(!lines.some((l) => /^Okay, I won't\. Nothing was sent\.$/.test(l)));
     const typed = t.acts().filter((a) => a.do === "type");
-    assert.deepEqual(typed.map((a) => a.text), [""], "only Bobby's text was taken back");
+    assert.deepEqual(typed.map((a) => a.text), [""], "only Tibby's text was taken back");
   } finally {
     await t.close();
   }

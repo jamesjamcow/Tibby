@@ -1,4 +1,4 @@
-// The test app installs bobby-mouth from ".." (a symlink). Let Metro see the package source,
+// The test app installs tibby-mouth from ".." (a symlink). Let Metro see the package source,
 // but resolve every dependency from this app's node_modules only, so there is one React.
 const { getDefaultConfig } = require("expo/metro-config");
 const path = require("path");

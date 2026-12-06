@@ -13,7 +13,7 @@
 - 3.1 `hints/home.md`: icons, dock, pages and swiping, folders, app drawer, widgets, what goes wrong.
 - 3.2 `hints/gmail.md`: rewritten for contract v1 (key names, text matching), adds a check of the sender before replying and "no leftover drafts".
 - 3.3 `hints/TO-CHECK.md`: one label per line for home and Gmail, pointing at `hands/HINTS-CHECK.md`.
-- 4.1 Cursors moved to `cursor/<name>/` (`cursor.xml` + SVG) for ring, glow and bobby; `CHOSEN` = ring; `preview.html` paths fixed; Python `make.py` removed.
+- 4.1 Cursors moved to `cursor/<name>/` (`cursor.xml` + SVG) for ring, glow and tibby; `CHOSEN` = ring; `preview.html` paths fixed; Python `make.py` removed.
 - 5.1 `check.sh` (+ `tools/check.mjs`): story lines are valid JSON with known types, Mind frames carry `to`, act targets are one form, each `cursor.xml` is a 48dp/48x48 vector, CHOSEN exists, required hints exist, XML well-formed, replay plays through. Passes; verified it fails on a bad line.
 - 5.2 `README.md` (how to run against the replay and the real phone) and `MERGE.md` (hints, cursor, icon pickup), replacing the dropped design's README.
 - Extra 1 (James C): hints rewritten for contract v1 and this brief: `messages.md` (Google and Samsung Messages), `whatsapp.md`, `chrome.md`, `maps.md`, `spotify.md`, `settings.md` (One UI), each about 1.5–1.9 KB with "What goes wrong"; 15 uncertain labels added to `TO-CHECK.md`.
@@ -66,5 +66,5 @@ Extras (open to James C's AI from the start, most important first):
 - Screenshots use `puppeteer-core` with the installed Chrome: Chrome's `--virtual-time-budget` screenshots fire before the WebSocket connects.
 
 ## Contract questions
-- For Hamza (app/): `with-bobby-art.js` could also read `stage/cursor/<CHOSEN>/cursor.xml`, and `app.config.js` could read `icon/bobby-icon-1024.png`; then Stage's copies can go. The app already skips `TO-CHECK.md`, so the question below is settled.
+- For Hamza (app/): `with-tibby-art.js` could also read `stage/cursor/<CHOSEN>/cursor.xml`, and `app.config.js` could read `icon/tibby-icon-1024.png`; then Stage's copies can go. The app already skips `TO-CHECK.md`, so the question below is settled.
 - Hands bundles every `stage/hints/*.md` and the Mind loads every `*.md` in `HINTS_DIR`, which includes `TO-CHECK.md` (the brief fixes that name). Suggest both skip `TO-CHECK.md`. Meanwhile its first line tells the model to ignore it.

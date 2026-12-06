@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="780" viewBox="0 0 1000 780" role="img" aria-labelledby="t d">
-  <title id="t">Bobby architecture</title>
+  <title id="t">Tibby architecture</title>
   <desc id="d">One Expo app on an Android phone. The Mind, the Mouth and the Caller are WebSocket clients of a hub at ws://127.0.0.1:8765 inside the Hands package. Hands holds the accessibility service, the cursor overlay and the notification listener. The Mind calls the Anthropic API, the Mouth streams audio with OpenAI Realtime, the Caller places calls through GPT-Live, and a laptop dashboard watches the hub through adb forward.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -26,7 +26,7 @@
   <!-- own background so it reads on light and dark pages -->
   <rect x="0" y="0" width="1000" height="780" rx="18" fill="#f8fafc" stroke="#e2e8f0"/>
 
-  <text x="32" y="44" class="h1">How Bobby fits together</text>
+  <text x="32" y="44" class="h1">How Tibby fits together</text>
   <text x="32" y="67" class="sub">Everything runs on the phone, in one Expo app. The parts talk through one WebSocket hub.</text>
 
   <!-- Cloud -->
@@ -41,7 +41,7 @@
 
   <!-- Phone -->
   <rect x="32" y="212" width="660" height="548" rx="28" fill="#eef2ff" stroke="#818cf8" stroke-width="2"/>
-  <text x="56" y="748" class="cap">ANDROID PHONE · ONE EXPO APP, "BOBBY"</text>
+  <text x="56" y="748" class="cap">ANDROID PHONE · ONE EXPO APP, "TIBBY"</text>
 
   <!-- Clients -->
   <rect x="56" y="236" width="176" height="100" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="2"/>
@@ -53,12 +53,12 @@
   <rect x="274" y="236" width="176" height="100" rx="12" fill="#ffffff" stroke="#db2777" stroke-width="2"/>
   <text x="290" y="262" class="name" style="fill:#be185d">Mouth</text>
   <text x="290" y="283" class="small">TypeScript · OpenAI</text>
-  <text x="290" y="301" class="small">Bobby's voice in your</text>
+  <text x="290" y="301" class="small">Tibby's voice in your</text>
   <text x="290" y="319" class="small">earbuds. He only talks.</text>
 
   <rect x="492" y="236" width="176" height="100" rx="12" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
   <text x="508" y="262" class="name" style="fill:#c2410c">Caller</text>
-  <text x="508" y="283" class="small">TypeScript · bobby-mouth</text>
+  <text x="508" y="283" class="small">TypeScript · tibby-mouth</text>
   <text x="508" y="301" class="small">phones a friend as an AI</text>
   <text x="508" y="319" class="small">assistant (dry run)</text>
 

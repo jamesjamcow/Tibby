@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { Mouth } from "../src/mouth";
 import type { Frame } from "../src/hub";
 import type { VoiceCallbacks, VoiceSession } from "../src/voice";
-import { BOBBY_TOOLS, ev, exchangeSdp, mintClientSecret, sessionConfig, translator } from "../src/realtime";
+import { TIBBY_TOOLS, ev, exchangeSdp, mintClientSecret, sessionConfig, translator } from "../src/realtime";
 import { voiceChoice } from "../src/vendors";
 
 class ToolVoice implements VoiceSession {
@@ -47,7 +47,7 @@ test("wake announces voice_caps v2 (tools) before wake", async () => {
   assert.deepEqual(s.sent[0].tools, ["request", "amend", "cancel", "confirm", "status", "teach", "answer"]);
 });
 
-test("teach tool -> `teach` start/done/cancel with the raw transcript; Bobby invites the demo", async () => {
+test("teach tool -> `teach` start/done/cancel with the raw transcript; Tibby invites the demo", async () => {
   const s = await live();
   s.v.cb.onUserTranscript("hey tibby i'm going to show you how to add a new project i'll type test test");
   s.v.cb.onToolCall!("teach", { action: "start", text: "add a new project; they'll type test test" }, "t1");
@@ -60,7 +60,7 @@ test("teach tool -> `teach` start/done/cancel with the raw transcript; Bobby inv
   s.v.cb.onToolCall!("teach", { action: "cancel", text: "" }, "t3");
   assert.equal(s.of("teach")[2].action, "cancel");
   assert.equal(s.of("request").length, 0, "a lesson is not a request");
-  assert.ok(BOBBY_TOOLS.some((t) => t.name === "teach"), "the voice model is offered the tool");
+  assert.ok(TIBBY_TOOLS.some((t) => t.name === "teach"), "the voice model is offered the tool");
 });
 
 test("request tool -> `request` with the raw transcript; the model may acknowledge (respond:true)", async () => {
@@ -149,7 +149,7 @@ test("a progress line delayed less than lineStaleMs is still spoken", async () =
   const m = new Mouth({ send: () => {}, voice: async (cb) => ((v.cb = cb), v), log: () => {}, listenSettleMs: 0, now: () => t });
   made.push(m);
   await m.wake();
-  v.cb.onModeChange("speaking"); // Bobby is chatting with the user
+  v.cb.onModeChange("speaking"); // Tibby is chatting with the user
   m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Here's the nearest Tim Hortons.", priority: "when_idle" });
   t += 10_000;
   v.cb.onModeChange("listening");
@@ -181,7 +181,7 @@ test("v1 still works: say gets say_started/say_done and is spoken through speak(
 
 // ---------- OpenAI Realtime, plain-TS half ----------
 
-test("session config: model from env, semantic VAD, transcription, Bobby's six tools, voice", () => {
+test("session config: model from env, semantic VAD, transcription, Tibby's six tools, voice", () => {
   const c = sessionConfig({ model: "gpt-realtime-2.1", voice: "cedar" });
   assert.equal(c.type, "realtime");
   assert.equal(c.model, "gpt-realtime-2.1");
@@ -189,7 +189,7 @@ test("session config: model from env, semantic VAD, transcription, Bobby's six t
   assert.equal(c.audio.input.turn_detection.type, "semantic_vad");
   assert.ok(c.audio.input.transcription.model);
   assert.deepEqual(c.tools.map((t) => t.name), ["request", "amend", "cancel", "confirm", "answer", "status", "teach"]);
-  for (const t of BOBBY_TOOLS) assert.equal(t.type, "function");
+  for (const t of TIBBY_TOOLS) assert.equal(t.type, "function");
   assert.match(c.instructions, /Never say a task is done/);
   assert.equal(sessionConfig().model, "gpt-realtime-2.1-mini");
 });
@@ -489,7 +489,7 @@ test("no reply to noise, or to room talk long after the mic closed", async () =>
   await m.wake();
   v.cb.onUserTranscript("...");
   v.cb.onUserTranscript("  ");
-  assert.equal(v.responds, 0, "noise-only transcripts: Bobby says nothing");
+  assert.equal(v.responds, 0, "noise-only transcripts: Tibby says nothing");
   v.cb.onUserTranscript("open spotify");
   assert.equal(v.responds, 1);
   v.cb.onResponse!({ phase: "done", id: "r1", status: "completed", spoke: true });
@@ -499,14 +499,14 @@ test("no reply to noise, or to room talk long after the mic closed", async () =>
   assert.equal(v.responds, 1, "room talk after the mic closed gets no reply");
 });
 
-test("barge_in: speech while Bobby speaks counts only if real words follow", async () => {
+test("barge_in: speech while Tibby speaks counts only if real words follow", async () => {
   const s = await gated();
   s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "running" });
   s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Checking the Clock options.", priority: "when_idle" });
   s.res("created", "r1");
   s.v.cb.onModeChange("speaking");
   s.v.cb.onSpeechStarted!();
-  assert.equal(s.of("barge_in").length, 0, "maybe Bobby's own voice from the speaker");
+  assert.equal(s.of("barge_in").length, 0, "maybe Tibby's own voice from the speaker");
   s.v.cb.onUserTranscript("...");
   assert.equal(s.of("barge_in").length, 0, "noise is not the user");
   s.v.cb.onUserTranscript("wait use the other app");
@@ -522,7 +522,7 @@ test("translator: response lifecycle, one transcript per item, a line that repea
     onResponse: (e) => got.push(`${e.phase}:${e.id}${e.phase === "done" ? `:${e.status}:${e.spoke}` : ""}`),
   };
   const on = translator(cb, () => {}, (e) => out.push(e));
-  on({ type: "response.created", response: { id: "r1", metadata: { bobby: "line" } } });
+  on({ type: "response.created", response: { id: "r1", metadata: { tibby: "line" } } });
   on({ type: "response.output_item.added", response_id: "r1", item: { id: "i1", type: "message" } });
   on({ type: "response.output_audio_transcript.done", response_id: "r1", item_id: "i1", content_index: 0, transcript: "Opening Gmail." });
   on({ type: "response.output_audio_transcript.done", response_id: "r1", item_id: "i1", content_index: 0, transcript: "Opening Gmail." });
@@ -542,13 +542,13 @@ test("session config answers only on request; a line is said word for word, with
   assert.equal(c.audio.input.turn_detection.interrupt_response, true);
   const say = ev.say("Opening Maps.") as any;
   assert.equal(say.response.tool_choice, "none");
-  assert.equal(say.response.metadata.bobby, "line");
+  assert.equal(say.response.metadata.tibby, "line");
   assert.match(say.response.instructions, /word for word/);
   assert.match(say.response.instructions, /"Opening Maps\."/);
   assert.match(c.instructions, /Never greet the user or start talking on your own/);
 });
 
-test("Bobby's own line heard back from the speaker is not the user: no heard, no reply, no barge_in", async () => {
+test("Tibby's own line heard back from the speaker is not the user: no heard, no reply, no barge_in", async () => {
   const s = await gated();
   s.m.onHub({ type: "task_update", to: "mouth", task: "t1", status: "running" });
   s.m.onHub({ type: "progress", to: "mouth", task: "t1", text: "Opening Gmail.", priority: "when_idle" });
@@ -587,7 +587,7 @@ test("an answer that repeats words of the question is not echo", async () => {
   assert.equal(s.of("heard").length, 1);
 });
 
-test("echo: only speech that started over Bobby; it never becomes heard; history ends with the session", async () => {
+test("echo: only speech that started over Tibby; it never becomes heard; history ends with the session", async () => {
   const s = await gated();
   s.m.onHub({ type: "ask_request", to: "mouth", id: "m8", task: "", question: "Which Alex should I text?", options: [] });
   s.res("created", "r1");

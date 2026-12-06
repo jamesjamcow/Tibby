@@ -75,7 +75,7 @@ type Case = { tag: string; said: string; phone: keyof typeof phones; want: strin
 
 const isApp = (o: Outcome, re: RegExp) => o.route === "tasks" && o.where.startsWith("app:") && re.test(o.where) && o.installed !== false;
 const isShortcut = (o: Outcome, ...ids: string[]) => o.route === "tasks" && ids.some((id) => o.where === `shortcut:${id}` || o.where === `local:${id}`);
-/** Bobby says what is missing: the whole reply, or one task's "cannot". Both are spoken as they are. */
+/** Tibby says what is missing: the whole reply, or one task's "cannot". Both are spoken as they are. */
 const saysMissing = (o: Outcome, re: RegExp) => o.route === "chat" && re.test(o.whisper);
 
 const cases: Case[] = [

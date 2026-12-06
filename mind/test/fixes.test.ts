@@ -37,8 +37,8 @@ test("'stop' said while the Mind is still routing means the task never starts", 
     await sleep(800);
     assert.equal(t.tasks().length, 0, "no task published");
     assert.equal(t.acts().length, 0, "nothing done on the phone");
-    assert.ok(t.fromMind("hush").length >= 1, "Bobby hushed");
-    assert.ok(t.fromMind("whisper").some((w) => /before anything began/.test(w.text)), "Bobby told nothing started");
+    assert.ok(t.fromMind("hush").length >= 1, "Tibby hushed");
+    assert.ok(t.fromMind("whisper").some((w) => /before anything began/.test(w.text)), "Tibby told nothing started");
     t.mouth!.hear("open Spotify");
     assert.ok(await until(() => t.tasks().some((m) => m.title === "Open Spotify"), 4000), "next request starts normally");
   } finally {
@@ -190,7 +190,7 @@ test("Hands dropping off mid-task ends the task quickly with a spoken reason", a
   }
 });
 
-test("'bye' lets Bobby finish before the session is put to sleep", async () => {
+test("'bye' lets Tibby finish before the session is put to sleep", async () => {
   const t = await setup({ timing: { goodbyeMs: 700 } });
   try {
     t.mouth!.hear("thanks, bye");

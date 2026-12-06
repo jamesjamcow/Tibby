@@ -10,7 +10,7 @@ module.exports = ({ config }) => {
 
   const iconDir = path.join(root, 'stage', 'icon');
   const pick = (...names) => names.map((n) => path.join(iconDir, n)).find((p) => fs.existsSync(p));
-  const icon = pick('icon.png', 'app-icon.png', 'bobby.png');
+  const icon = pick('icon.png', 'app-icon.png', 'tibby.png');
   const fg = pick('android-icon-foreground.png', 'foreground.png', 'adaptive-foreground.png');
   const android = { ...config.android };
   if (icon) {

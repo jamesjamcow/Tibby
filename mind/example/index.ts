@@ -1,6 +1,6 @@
 import { registerRootComponent } from 'expo';
 
-// Load bobby-mind while React Refresh is hidden (needed while it used @anthropic-ai/sdk; harmless now).
+// Load tibby-mind while React Refresh is hidden (needed while it used @anthropic-ai/sdk; harmless now).
 // In dev builds Metro's require() hands every freshly loaded module's exports to React Refresh,
 // reading each export getter. The SDK has circular imports (beta/messages <-> BetaToolRunner),
 // so one getter is read before its module has finished loading and throws
@@ -12,7 +12,7 @@ const refreshKey = '__ReactRefresh';
 const refresh = g[refreshKey];
 g[refreshKey] = undefined;
 try {
-  require('bobby-mind');
+  require('tibby-mind');
 } finally {
   g[refreshKey] = refresh;
 }

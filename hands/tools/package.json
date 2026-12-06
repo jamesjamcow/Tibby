@@ -1,8 +1,8 @@
 {
-  "name": "bobby-hands-tools",
+  "name": "tibby-hands-tools",
   "version": "0.1.0",
   "private": true,
-  "description": "Laptop tools for Bobby Hands: drive.mjs (plays the Mind), fakehub.mjs (fake phone hub), hub-test.mjs, grant.sh",
+  "description": "Laptop tools for Tibby Hands: drive.mjs (plays the Mind), fakehub.mjs (fake phone hub), hub-test.mjs, grant.sh",
   "type": "module",
   "scripts": {
     "fakehub": "node fakehub.mjs",

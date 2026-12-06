@@ -91,7 +91,7 @@ type Task = {
   editing?: string;
   /** The Live delegation this task answers to: frames about it carry it (PROTOCOL-V2.md, "GPT Live"). */
   dg?: string;
-  /** Text Bobby put on the screen for this task (typed, or prefilled by an `open`). */
+  /** Text Tibby put on the screen for this task (typed, or prefilled by an `open`). */
   wrote: string[];
   /** Acts done on the phone for this task, and the last one in words. */
   acts: number;
@@ -149,7 +149,7 @@ export class Brain {
   awake = false;
   notifications: Notif[] = [];
   private undigested = 0;
-  private convo: { who: "user" | "bobby"; text: string }[] = [];
+  private convo: { who: "user" | "tibby"; text: string }[] = [];
   current: Task | null = null;
   queue: Task[] = [];
   private taskSeq = 0;
@@ -289,7 +289,7 @@ export class Brain {
     return this.o.askMax ?? 1;
   }
 
-  /** The people the owner typed into CONTACTS, and the ones Bobby learned. */
+  /** The people the owner typed into CONTACTS, and the ones Tibby learned. */
   private ownContacts(): Contact[] {
     const learned = this.memory.contacts.filter((c) => !this.book.some((b) => b.name === c.name));
     return [...this.book, ...learned];
@@ -341,7 +341,7 @@ export class Brain {
     this.o.log(`mind: say: ${text}`);
     this.recentSays.push({ text, at: Date.now() });
     if (this.recentSays.length > 20) this.recentSays.shift();
-    this.pushConvo("bobby", text);
+    this.pushConvo("tibby", text);
     if (!this.peers.mouth) return Promise.resolve();
     const id = this.o.hub.nextId();
     this.pendingSays.add(id);
@@ -378,7 +378,7 @@ export class Brain {
       if (!this.peers.mouth) return;
       this.o.log(`mind: progress (${priority}): ${text}`);
       this.recentSays.push({ text, at: Date.now() });
-      this.pushConvo("bobby", text);
+      this.pushConvo("tibby", text);
       this.send({ type: "progress", to: "mouth", task: task?.id ?? "", text, priority, ...(task?.dg ? { dg: task.dg } : {}) });
       return;
     }
@@ -766,7 +766,7 @@ export class Brain {
     }
   }
 
-  private pushConvo(who: "user" | "bobby", text: string) {
+  private pushConvo(who: "user" | "tibby", text: string) {
     this.convo.push({ who, text });
     if (this.convo.length > 12) this.convo.splice(0, this.convo.length - 12);
   }
@@ -984,7 +984,7 @@ export class Brain {
     const said = task.plan.said;
     if (!said || missing.length > MAX_REROUTES) return { say };
     this.o.log(`mind: ${label} isn't on this phone; deciding "${said}" again without it`);
-    const input = `${this.routerInput(said)}\n\nBobby started on this as "${task.plan.title}" (${task.plan.goal}), but ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not on this phone. Decide that part again, as one task, following "Where a request goes": another installed app that does the same job, else "web.search" when looking it up would give the user what they want, else route "chat" with "whisper" saying plainly what is missing.`;
+    const input = `${this.routerInput(said)}\n\nTibby started on this as "${task.plan.title}" (${task.plan.goal}), but ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not on this phone. Decide that part again, as one task, following "Where a request goes": another installed app that does the same job, else "web.search" when looking it up would give the user what they want, else route "chat" with "whisper" saying plainly what is missing.`;
     this.stats.route += 1;
     const r = await Promise.race([
       this.o.model({ purpose: "route", role: "router", system: this.routerSys, user: input, schema: ROUTER_SCHEMA, timeoutMs: 12_000, maxTokens: 2500 }),
@@ -1005,7 +1005,7 @@ export class Brain {
     if (clar) {
       const opts = clar.q.options.length ? ` (options: ${clar.q.options.join("; ")})` : "";
       const got = clar.assumed ? `The user didn't answer, so go with "${clar.answer}".` : `The user answered: "${clar.answer}".`;
-      lines.push(`Bobby then asked: "${clar.q.question}"${opts}. ${got} You can't ask again: decide now.`);
+      lines.push(`Tibby then asked: "${clar.q.question}"${opts}. ${got} You can't ask again: decide now.`);
     } else if (this.askMax <= 0) lines.push("You can't ask the user anything: decide yourself.");
     lines.push("");
     lines.push(`Now: ${now.toDateString()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} (local time)`);
@@ -1029,7 +1029,7 @@ export class Brain {
     const known = this.knownAnswers();
     if (known.length) lines.push(`The user's answers to earlier questions (don't ask these again):\n${known.map((k) => `- ${k}`).join("\n")}`);
     const convo = this.convo.slice(-9, -1);
-    if (convo.length) lines.push(`Recent conversation:\n${convo.map((c) => `${c.who === "user" ? "User" : "Bobby"}: ${c.text}`).join("\n")}`);
+    if (convo.length) lines.push(`Recent conversation:\n${convo.map((c) => `${c.who === "user" ? "User" : "Tibby"}: ${c.text}`).join("\n")}`);
     return lines.join("\n");
   }
 
@@ -1410,7 +1410,7 @@ export class Brain {
     this.watch({ type: "task", task: t.task, title: `Learned: ${skill.title}`, status: "done" });
     const needs = skill.slots.filter((s) => s.required).map((s) => s.desc);
     const line = `Got it. I've learned how to ${lower(skill.title)}.${needs.length ? ` Next time, just tell me ${needs.join(" and ")}.` : ""}${demo.secret ? " I stopped at the password, though: I don't keep those." : ""}`;
-    this.addFact(`The user taught Bobby a skill by showing it: "${skill.title}" (${skill.parts.reduce((n, p) => n + p.steps.length, 0)} steps in ${appLabel(skill.app)}).`);
+    this.addFact(`The user taught Tibby a skill by showing it: "${skill.title}" (${skill.parts.reduce((n, p) => n + p.steps.length, 0)} steps in ${appLabel(skill.app)}).`);
     await this.progress(null, line, "when_idle");
   }
 
@@ -1504,7 +1504,7 @@ export class Brain {
     this.o.log(`mind: ask ${id}: ${say}`);
     if (this.mouthV2 && this.mouthAsks) {
       this.recentSays.push({ text: say, at: Date.now() });
-      this.pushConvo("bobby", say);
+      this.pushConvo("tibby", say);
       this.send({ type: "ask_request", to: "mouth", id, task: task?.id ?? "", question: q.question, options: q.options, say });
     } else if (this.mouthV2) void this.progress(task, say, "when_idle");
     else {
@@ -1663,7 +1663,7 @@ export class Brain {
     if (!r) return { ok: false, error: "timeout", screen: null };
     if (asked && a.do === "launch" && !r.ok && r.error === "not_found") this.apps.noteMissing(asked);
     // Hands found text in a field it could only reach by tapping, and left it. When that text is
-    // Bobby's own from this task, replacing it loses nothing: type once more, into the field the
+    // Tibby's own from this task, replacing it loses nothing: type once more, into the field the
     // tap focused (the old target's {n} is from before the re-read), and only while it still
     // holds exactly that text.
     if (a.do === "type" && !a.mode && r.error === "protected" && typeof r.held === "string" && (opts.own || (task && !task.cancelled && wroteIt(task.wrote, r.held)))) {
@@ -1672,7 +1672,7 @@ export class Brain {
       const nodes: any[] = Array.isArray(this.lastScreen?.nodes) ? this.lastScreen!.nodes : [];
       const focused = nodes.find((nd) => nd.edit && nd.focused);
       if (focused && String(focused.text ?? "").trim() === r.held.trim()) {
-        this.o.log(`mind: act type: the field holds Bobby's own text; replacing it`);
+        this.o.log(`mind: act type: the field holds Tibby's own text; replacing it`);
         const { on: _on, ...rest } = a;
         // Hands checks the field again right before it replaces, so an edit made since stays.
         return this.act({ ...rest, mode: "replace", if_holds: r.held }, opts);
@@ -1709,12 +1709,12 @@ export class Brain {
     if (running) this.setStep(task, Number(running[0]), "failed");
     this.watch({ type: "task", task: task.id, title: task.plan.title, status: "cancelled" });
     this.taskUpdate(task, "cancelled");
-    // Said no to sending: take back what Bobby wrote, so no draft is left behind.
+    // Said no to sending: take back what Tibby wrote, so no draft is left behind.
     // The task keeps the phone until then, so nothing queued starts mid-cleanup.
     const draft = task.declined && !this.stopped ? await this.clearDrafts(task) : "none";
     if (this.current === task) this.current = null;
     this.send({ type: "cursor", to: "hands", show: false });
-    const kept = draft === "left" ? " Bobby couldn't confirm the draft it wrote was cleared, so it may still be on the screen." : draft === "unseen" ? " What Bobby wrote may still be in the app as a draft." : draft === "cleared" ? " Bobby cleared the draft it had written." : "";
+    const kept = draft === "left" ? " Tibby couldn't confirm the draft it wrote was cleared, so it may still be on the screen." : draft === "unseen" ? " What Tibby wrote may still be in the app as a draft." : draft === "cleared" ? " Tibby cleared the draft it had written." : "";
     const fact = task.declined
       ? `Task "${task.plan.title}" was not finished: the user didn't confirm the last step, so nothing was sent.${kept}`
       : `Task "${task.plan.title}" was cancelled by the user${last ? ` after: ${last}` : task.acts ? "" : " before any action"}. Nothing more will happen on the phone.`;
@@ -1740,7 +1740,7 @@ export class Brain {
   }
 
   /**
-   * Empties the text fields that still hold what Bobby wrote for this task (only Bobby's part,
+   * Empties the text fields that still hold what Tibby wrote for this task (only Tibby's part,
    * when it was added after the user's own text). "none": nothing was written; "left": some of
    * it couldn't be taken back; "unseen": it was written but isn't on this screen any more.
    */
@@ -1748,8 +1748,8 @@ export class Brain {
     const ours = [...new Set(task.wrote.map((t) => t.trim()).filter((t) => t.length >= 2))];
     if (!ours.length) return "none";
     if (!this.peers.hands) return "left";
-    // Every field holding Bobby's text, found on one screen, each cleaned once: one copy of
-    // Bobby's text comes off, and what was there before stays.
+    // Every field holding Tibby's text, found on one screen, each cleaned once: one copy of
+    // Tibby's text comes off, and what was there before stays.
     const first = await this.readScreen();
     const nodes: any[] = Array.isArray(first?.nodes) ? first!.nodes : [];
     const jobs: { on: Target | null; was: string; rest: string }[] = [];
@@ -1913,7 +1913,7 @@ export class Brain {
       this.sleepAfterReply = false;
       this.sleepSoon();
     }
-    this.pushConvo("bobby", text);
+    this.pushConvo("tibby", text);
     const t = this.current;
     if (t && !t.correctedOnce && t.plan.kind === "phone" && DONE_RE.test(text) && !/\b(not|n't|almost|until|once|when|soon)\b/i.test(text)) {
       t.correctedOnce = true;
@@ -2037,7 +2037,7 @@ function dgOf(m: Msg): string | undefined {
   return typeof m.dg === "string" && m.dg ? m.dg : undefined;
 }
 
-/** [held] is exactly something Bobby wrote in this task (as `holdsOthersText` judges it). */
+/** [held] is exactly something Tibby wrote in this task (as `holdsOthersText` judges it). */
 function wroteIt(wrote: string[], held: string): boolean {
   const h = held.trim();
   return h.length >= 2 && wrote.some((w) => w.trim() === h);

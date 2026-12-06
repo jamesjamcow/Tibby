@@ -1,5 +1,5 @@
-// STAND-IN for bobby-mouth, until mouth/ exports startMouth and startCaller. No voice:
-// wake() tells the Mind Bobby is awake, every `say` is answered with say_done spoken:false,
+// STAND-IN for tibby-mouth, until mouth/ exports startMouth and startCaller. No voice:
+// wake() tells the Mind Tibby is awake, every `say` is answered with say_done spoken:false,
 // and every `call` fails, so nothing real is ever dialled.
 import type { MouthHandle, PartConfig, Stoppable } from '../src/types';
 import { connect } from './client';

@@ -1,5 +1,5 @@
 // Questions back to the user. A question is one short spoken line plus up to four options that
-// Bobby reads out ("Option one: ..."). The first option is the Mind's own pick, so a question
+// Tibby reads out ("Option one: ..."). The first option is the Mind's own pick, so a question
 // nobody answers costs nothing: the Mind carries on with what it would have guessed anyway.
 // The answer is resolved here, in code, from the user's own words: an option's label ("Kim"),
 // an ordinal ("the second one", "option B"), "you pick", "never mind", or free speech, which
@@ -46,7 +46,7 @@ export function cleanQuestion(raw: any): Question | null {
   return { question, options };
 }
 
-/** The line Bobby reads: "Which Alex? Option one: Alex Chen. Option two: Alex Kim." */
+/** The line Tibby reads: "Which Alex? Option one: Alex Chen. Option two: Alex Kim." */
 export function spokenQuestion(q: Question): string {
   if (q.options.length === 0) return q.question;
   if (q.options.length === 1) return `${q.question} I'd go with ${q.options[0]}.`;

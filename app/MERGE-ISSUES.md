@@ -2,9 +2,9 @@
 
 Problems found while putting the packages into the final app, with the exact fix each owner
 should make. The app works around each one meanwhile. Last checked 2026-11-22, after the real
-`bobby-mind` and `bobby-mouth` were swapped in (release APK builds).
+`tibby-mind` and `tibby-mouth` were swapped in (release APK builds).
 
-## bobby-mouth (`mouth/`)
+## tibby-mouth (`mouth/`)
 
 1. **Not verified from the back yet** (your MERGE.md section 5). The app starts Hands' keep-alive
    (foreground service type `microphone|dataSync`; `microphone` when RECORD_AUDIO is granted) before
@@ -12,7 +12,7 @@ should make. The app works around each one meanwhile. Last checked 2026-11-22, a
 2. The WebRTC plugin adds a second foreground service of type `mediaProjection` (screen share),
    which is never started. Harmless; noting it in case Play-style checks complain.
 
-## bobby-mind (`mind/`)
+## tibby-mind (`mind/`)
 
 1. **Its typecheck can't find `@anthropic-ai/sdk` from the app** when `mind/node_modules` isn't
    installed, because TypeScript looks for it next to `mind/src`. Nothing to fix in `mind/`. In the
@@ -21,12 +21,12 @@ should make. The app works around each one meanwhile. Last checked 2026-11-22, a
    reads `mind/node_modules`.
 2. The React Refresh shim from your MERGE.md is in `app/index.ts`.
 
-## bobby-hands (`hands/`)
+## tibby-hands (`hands/`)
 
 None open.
 - Fixed by Hands: the 12:40 release APK crashed the Hands service with an R8 `VerifyError` in the
   minified java-websocket (Expo 58 release builds run R8). `hands/android/consumer-rules.pro` now keeps
-  `org.java_websocket.**` and `dev.bobby.hands.**`. LiveKit and WebRTC ship their own consumer rules.
+  `org.java_websocket.**` and `dev.tibby.hands.**`. LiveKit and WebRTC ship their own consumer rules.
 - `openedFromNotification()` is now tracked natively through `OnNewIntent`.
   `app/plugins/with-new-intent.js` (`setIntent` in `MainActivity.onNewIntent`) is kept; it's harmless.
 - minSdk 30 and cleartext come from `../hands/app.plugin.js`, which is now in `app.json`;

@@ -51,7 +51,7 @@ export type SubgoalRun = {
   mustAct?: boolean;
   /** Answers the user gave to earlier questions ("Which Alex? -> Alex Kim"), so they aren't asked again. */
   known?: string[];
-  /** Text Bobby itself put on the screen during this task: replacing that loses nothing of the user's. */
+  /** Text Tibby itself put on the screen during this task: replacing that loses nothing of the user's. */
   wrote?: string[];
 };
 
@@ -476,7 +476,7 @@ const clipText = (t: string, max = 60) => (t.length > max ? t.slice(0, max - 1) 
 
 /**
  * What the field a `type` would replace already holds, when that is someone's own text: not
- * empty, not its placeholder, not a search box, and not something Bobby typed in this task.
+ * empty, not its placeholder, not a search box, and not something Tibby typed in this task.
  * Null when replacing it loses nothing.
  */
 export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string[]): string | null {
@@ -496,7 +496,7 @@ export function holdsOthersText(act: HandsAct, screen: Msg | null, wrote: string
   const held = String(nd.text ?? "").trim();
   if (!held || held === String(nd.hint ?? "").trim()) return null;
   if (/search/i.test(`${nd.hint ?? ""} ${nd.desc ?? ""} ${nd.id ?? ""}`)) return null;
-  // Exactly what Bobby wrote (an app's completion after it is a search box's, handled above).
+  // Exactly what Tibby wrote (an app's completion after it is a search box's, handled above).
   if (held.length >= 2 && wrote.some((w) => w.trim() === held)) return null;
   return held;
 }

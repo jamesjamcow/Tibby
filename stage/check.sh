@@ -13,10 +13,10 @@ if command -v xmllint >/dev/null; then
   echo "ok   cursor XML well-formed"
 fi
 
-# Copies the final app looks for (app/plugins/with-bobby-art.js, app/app.config.js) must match their sources.
+# Copies the final app looks for (app/plugins/with-tibby-art.js, app/app.config.js) must match their sources.
 chosen=$(tr -d '[:space:]' < cursor/CHOSEN)
 cmp -s "cursor/$chosen/cursor.xml" "cursor/cursor_$chosen.xml" || { echo "FAIL cursor/cursor_$chosen.xml differs from cursor/$chosen/cursor.xml: cp cursor/$chosen/cursor.xml cursor/cursor_$chosen.xml"; exit 1; }
-cmp -s icon/bobby-icon-1024.png icon/icon.png || { echo "FAIL icon/icon.png differs from icon/bobby-icon-1024.png: cp icon/bobby-icon-1024.png icon/icon.png"; exit 1; }
+cmp -s icon/tibby-icon-1024.png icon/icon.png || { echo "FAIL icon/icon.png differs from icon/tibby-icon-1024.png: cp icon/tibby-icon-1024.png icon/icon.png"; exit 1; }
 echo "ok   app copies match (cursor_$chosen.xml, icon.png)"
 
 # Replay plays the whole story once at high speed and exits cleanly.

@@ -1,4 +1,4 @@
-// Test app for bobby-mouth. Opening it starts the Mouth and the Caller and calls wake(),
+// Test app for tibby-mouth. Opening it starts the Mouth and the Caller and calls wake(),
 // like the final app does. Config comes from example/.env:
 //   EXPO_PUBLIC_HUB_URL=ws://10.0.2.2:8765
 //   EXPO_PUBLIC_OPENAI_API_KEY=...
@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import BackgroundService from "react-native-background-actions";
-import { startCaller, startMouth } from "bobby-mouth";
+import { startCaller, startMouth } from "tibby-mouth";
 
 const env = {
   OPENAI_API_KEY: process.env.EXPO_PUBLIC_OPENAI_API_KEY,
@@ -32,9 +32,9 @@ async function startMicService(log: (l: string) => void) {
   };
   try {
     await BackgroundService.start(keepAlive, {
-      taskName: "bobby-mouth",
-      taskTitle: "Bobby is listening",
-      taskDesc: "Bobby keeps talking with you while other apps are open.",
+      taskName: "tibby-mouth",
+      taskTitle: "Tibby is listening",
+      taskDesc: "Tibby keeps talking with you while other apps are open.",
       taskIcon: { name: "ic_launcher", type: "mipmap" },
       foregroundServiceType: ["microphone"],
     });
@@ -57,7 +57,7 @@ export default function App() {
 
   useEffect(() => {
     const log = (l: string) => {
-      console.log(`[bobby-mouth] ${l}`);
+      console.log(`[tibby-mouth] ${l}`);
       setLines((prev) => [...prev.slice(-30), l]);
     };
     const m = startMouth({ hubUrl, token, env, log });
@@ -79,7 +79,7 @@ export default function App() {
 
   return (
     <View style={styles.root}>
-      <Text style={styles.title}>Bobby Mouth (test app)</Text>
+      <Text style={styles.title}>Tibby Mouth (test app)</Text>
       <Text testID="status" style={styles.status}>{status}</Text>
       <Text style={styles.small}>hub {hubUrl} · OpenAI key {env.OPENAI_API_KEY ? "set" : "MISSING"} · mic {mic ? "granted" : "not granted"}</Text>
       {!mic && (

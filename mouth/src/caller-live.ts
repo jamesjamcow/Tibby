@@ -54,11 +54,11 @@ export interface LiveCallDeps {
 
 export function disclosure(env: Record<string, string | undefined>): string {
   const owner = (env.CALLER_OWNER_NAME ?? "").trim();
-  return `Hi, this is Bobby, an AI assistant calling on behalf of ${owner || "my owner"}.`;
+  return `Hi, this is Tibby, an AI assistant calling on behalf of ${owner || "my owner"}.`;
 }
 
 export function callerInstructions(goal: string, context: string, env: Record<string, string | undefined>): string {
-  return `You are Bobby, an AI assistant making a short phone call on behalf of the phone's owner. You are not the owner and never pretend to be a person.
+  return `You are Tibby, an AI assistant making a short phone call on behalf of the phone's owner. You are not the owner and never pretend to be a person.
 Goal of this call: ${goal || "Say hello."}
 ${context ? `Context: ${context}\n` : ""}Start with the disclosure you are given, then get to the goal in one or two friendly sentences. Listen to the answer. If they ask something you don't know, say you'll pass it on. Once you have an answer (or they can't talk), thank them, say goodbye, and then ask your backend for help to end the call; that hangs up. Keep it under a minute. ${env.CALLER_EXTRA_INSTRUCTIONS ?? ""}`.trim();
 }
@@ -119,7 +119,7 @@ export async function summarizeCall(transcript: Line[], goal: string, env: Recor
           store: false,
           input: [
             { role: "developer", content: [{ type: "input_text", text: "Summarize in one or two short sentences what the other person said on this phone call, for the phone's owner. Refer to them as 'they' or by name; never 'the user'. Plain text." }] },
-            { role: "user", content: [{ type: "input_text", text: `Goal of the call: ${goal}\n\nTranscript:\n${transcript.map((l) => `${l.who === "me" ? "Bobby" : "Them"}: ${l.text.trim()}`).join("\n")}` }] },
+            { role: "user", content: [{ type: "input_text", text: `Goal of the call: ${goal}\n\nTranscript:\n${transcript.map((l) => `${l.who === "me" ? "Tibby" : "Them"}: ${l.text.trim()}`).join("\n")}` }] },
           ],
           max_output_tokens: 200,
         }),

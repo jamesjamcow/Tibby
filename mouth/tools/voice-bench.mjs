@@ -9,7 +9,7 @@
 // Targets (all over WebSocket from the laptop, so numbers exclude phone WebRTC setup):
 //   realtime:<model>  OpenAI Realtime (wss://api.openai.com/v1/realtime?model=...). Script:
 //     1. say    - response.create with a SAY line (Mind narration)        -> ms to first audio
-//     2. chat   - user text "Hi Bobby, how are you?"                      -> ms to first audio
+//     2. chat   - user text "Hi Tibby, how are you?"                      -> ms to first audio
 //     3. tool   - user text "Text Alex I'm running late"                  -> ms to the request() call,
 //                 then function_call_output + response.create            -> ms to first audio of the ack
 //   live:<model>      GPT-Live (wss://api.openai.com/v1/live/sessions). Script: session.start ->
@@ -36,7 +36,7 @@ const now = () => performance.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const TOOLS = [{ type: "function", name: "request", description: "Send what the user wants done on the phone to the phone brain.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false } }];
-const INSTR = "You are Bobby, a brief friendly voice assistant. For anything to do on the phone, call request(text) and then say two or three words. Lines marked SAY: say them right away.";
+const INSTR = "You are Tibby, a brief friendly voice assistant. For anything to do on the phone, call request(text) and then say two or three words. Lines marked SAY: say them right away.";
 
 function open(url, headers) {
   return new Promise((resolve, reject) => {
@@ -71,7 +71,7 @@ async function benchRealtime(model, base, headers) {
   const sayMs = now() - t;
   await done();
   // 2. chat
-  c.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "Hi Bobby, how are you?" }] } });
+  c.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "Hi Tibby, how are you?" }] } });
   t = now();
   c.send({ type: "response.create" });
   await firstAudio();
@@ -100,7 +100,7 @@ async function benchRealtime(model, base, headers) {
 async function benchLive(model, base, headers) {
   const t0 = now();
   const c = await open(`${base}/v1/live/sessions`, headers);
-  c.send({ type: "session.start", event_id: "start", session: { model, instructions: "You are Bobby, brief and friendly. Say update lines from your backend aloud.", audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } }, delegation: { type: "client" } } });
+  c.send({ type: "session.start", event_id: "start", session: { model, instructions: "You are Tibby, brief and friendly. Say update lines from your backend aloud.", audio: { format: { type: "audio/pcm", rate: 24000 }, output: { voice: "marin" } }, delegation: { type: "client" } } });
   await c.next((e) => e.type === "session.started");
   const startMs = now() - t0;
   const t = now();

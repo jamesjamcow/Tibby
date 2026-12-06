@@ -8,7 +8,7 @@
 
 ## What goes wrong
 
-- These change the real phone. Never turn off Wi-Fi, mobile data, Bluetooth (the earbuds use it), Airplane mode, accessibility services or notification access unless the user said so in plain words, and say what will happen first. Bobby can lose his connection.
+- These change the real phone. Never turn off Wi-Fi, mobile data, Bluetooth (the earbuds use it), Airplane mode, accessibility services or notification access unless the user said so in plain words, and say what will happen first. Tibby can lose his connection.
 - Names differ between One UI versions. If a section isn't where you expect, use "Search settings".
 - A page that asks for a PIN, pattern or fingerprint: stop and tell the user. Never guess.
 - `key back` goes up one level. `key home` leaves Settings.

@@ -1,7 +1,7 @@
 // Background timers. React Native fires setTimeout/setInterval on display frames, and with the app
 // in the back there are none: Samsung stops frame callbacks for background apps outright ("stop
 // animation in background states"), and stock Android pauses RN's timers unless a headless task
-// runs. Bobby works with the app in the back, so the Mind's idle sleep, the Mouth's time limits and
+// runs. Tibby works with the app in the back, so the Mind's idle sleep, the Mouth's time limits and
 // the barge-in resume all froze until the app came to the front.
 //
 // installTimerPump wraps the global timers: each timer still uses React Native's own timer, and is

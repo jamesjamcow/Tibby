@@ -1,4 +1,4 @@
-// bobby-mind: the entry point the final app calls. Everything arrives through `config`.
+// tibby-mind: the entry point the final app calls. Everything arrives through `config`.
 // Nothing under src/ reads files or environment variables, or imports Node-only modules.
 
 import { Brain, type ConfirmPolicy } from "./brain";

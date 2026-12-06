@@ -2,12 +2,12 @@
 
 You have two jobs, in this order.
 
-1. **The Hands package**, in `hands/`: a Kotlin module for Expo that reads the phone's screen and performs the taps, swipes and typing the Mind asks for, while drawing a cursor that glides to each target first. The cursor is the only thing Bobby ever draws on screen. This package also hosts the hub that the other parts connect to.
+1. **The Hands package**, in `hands/`: a Kotlin module for Expo that reads the phone's screen and performs the taps, swipes and typing the Mind asks for, while drawing a cursor that glides to each target first. The cursor is the only thing Tibby ever draws on screen. This package also hosts the hub that the other parts connect to.
 2. **The final app**, in `app/`: one Expo app that includes your package, the Mind package and the Mouth package. You build it because you have the phone.
 
 - **Target:** Samsung Galaxy S21 on a current Android version. Kotlin for native code, TypeScript for the rest, minSdk 30.
 - **Accounts and keys:** none. You never need to know any other part's keys by name. The root `.env` may hold one plain setting for you, `HANDS_TEST_SENDER`: the name of the teammate whose test email the demo replies to.
-- **Device:** the S21, plugged in to this Mac over USB. It is the team's only Android phone, and no other part uses it. Leave it in a normal state: no leftover drafts, and no settings changed beyond what Bobby needs.
+- **Device:** the S21, plugged in to this Mac over USB. It is the team's only Android phone, and no other part uses it. Leave it in a normal state: no leftover drafts, and no settings changed beyond what Tibby needs.
 
 ## First steps
 
@@ -22,7 +22,7 @@ You have two jobs, in this order.
 
 ## Job 1: the Hands package
 
-1. **An Expo native module** in `hands/`, package name `bobby-hands`, created with Expo's module tooling so it comes with a test app in `hands/example/`. The test app's id is `dev.bobby.hands`. It needs a development build: build and install it on the phone with `npx expo run:android`. A config plugin in the package adds everything the Android manifest needs, so any app that installs the package gets it.
+1. **An Expo native module** in `hands/`, package name `tibby-hands`, created with Expo's module tooling so it comes with a test app in `hands/example/`. The test app's id is `dev.tibby.hands`. It needs a development build: build and install it on the phone with `npx expo run:android`. A config plugin in the package adds everything the Android manifest needs, so any app that installs the package gets it.
 2. **Accessibility service**, in Kotlin, the core of the package:
    - Turns the live accessibility tree into a `screen_result`, following the contract's rules on which nodes to include.
    - Performs every `do` in the contract's table: gestures for tap, long press and swipe; setting text for `type`; global actions for `key`; a launch intent for `launch`.
@@ -58,14 +58,14 @@ You have two jobs, in this order.
 
 Start this as soon as Job 1's "Done when" is met. Don't wait for the other parts to finish: the entry points in the contract's "Packages" section are fixed, so you can wire everything up now and fill in real packages as they land in the repo.
 
-1. **An Expo app** in `app/`, named "Bobby", id `dev.bobby.app`, for the Expo version in `VERSIONS.md`. It installs the three packages from their folders (`../hands`, `../mind`, `../mouth`). Set up the bundler so packages outside `app/` work.
+1. **An Expo app** in `app/`, named "Tibby", id `dev.tibby.app`, for the Expo version in `VERSIONS.md`. It installs the three packages from their folders (`../hands`, `../mind`, `../mouth`). Set up the bundler so packages outside `app/` work.
 2. **Stand-ins.** Until `mind/` or `mouth/` exists in the repo with the entry points the contract names, use a tiny stand-in for it inside `app/`, so the app always builds. After each `git pull`, swap in whichever real package has arrived, follow its `MERGE.md`, and rebuild. Treat every build failure from a newly arrived package as yours to solve. If the fix belongs in their folder, write exactly what they should change in `app/MERGE-ISSUES.md`, and work around it in `app/` meanwhile.
 3. **What the app does when it starts:**
    - It loads the stored settings, generates a random `HUB_TOKEN` if there isn't one, and calls `configure`.
    - It starts the Mind, the Mouth and the Caller with the contract's `config`: the hub URL `ws://127.0.0.1:8765`, the token, the stored `env`, and a `log` function. The Mind also gets the hint files as `hints`.
-   - **Opening the app starts Bobby.** Each time the app comes to the front and its settings are complete, it calls the Mouth's `wake()`, then `moveToBack()`. This is what the phone's side button triggers.
-   - Opening the app from its notification shows the settings screen instead, and doesn't wake Bobby.
-4. **Staying alive.** The app must keep working while Gmail or any other app is on screen. Run a foreground service with a notification from the moment Bobby wakes, with the microphone type the Mouth's `MERGE.md` asks for. Confirm with a long task that the JavaScript side keeps running in the back, and that it still works with the screen having been off. If it doesn't hold, find out why and fix it, because the demo depends on it.
+   - **Opening the app starts Tibby.** Each time the app comes to the front and its settings are complete, it calls the Mouth's `wake()`, then `moveToBack()`. This is what the phone's side button triggers.
+   - Opening the app from its notification shows the settings screen instead, and doesn't wake Tibby.
+4. **Staying alive.** The app must keep working while Gmail or any other app is on screen. Run a foreground service with a notification from the moment Tibby wakes, with the microphone type the Mouth's `MERGE.md` asks for. Confirm with a long task that the JavaScript side keeps running in the back, and that it still works with the screen having been off. If it doesn't hold, find out why and fix it, because the demo depends on it.
 5. **Settings screen:**
    - The permission checklist from your test app, plus microphone.
    - Switches to turn the Mind, the Mouth and the Caller on and off one at a time, so each can be tested alone.
@@ -75,8 +75,8 @@ Start this as soon as Job 1's "Done when" is met. Don't wait for the other parts
    - Which settings are stored, by name only. Never show a key's value.
 6. **`app/tools/push-config.mjs`**: sends every line of the root `.env` to the app over USB, with no typing on the phone. The app stores them in secure storage on the phone and uses them as `env`. It doesn't need to know what any line means, and it must never put them in the build.
 7. **Hints and art.** At build time, bundle every `stage/hints/*.md` file that exists into the app. Use the cursor artwork named in `stage/cursor/CHOSEN`, and the app icon in `stage/icon/`, when they exist.
-8. **`app/check.sh`**: build, install, `grant.sh dev.bobby.app`, then a `drive.mjs --script` run against the final app with the Mind switched off.
-9. **`app/README.md`**: the exact steps for stitching day, from a clean phone to a working Bobby.
+8. **`app/check.sh`**: build, install, `grant.sh dev.tibby.app`, then a `drive.mjs --script` run against the final app with the Mind switched off.
+9. **`app/README.md`**: the exact steps for stitching day, from a clean phone to a working Tibby.
 
 ## Order
 

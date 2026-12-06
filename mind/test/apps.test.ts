@@ -55,7 +55,7 @@ test("inventory: with no list from the phone, apps are learned as they are seen 
   assert.equal(apps.status("Weather"), "unknown");
   assert.match(apps.block(), /has not given its full app list/);
   apps.noteSeen("com.google.android.gm");
-  apps.noteSeen("dev.bobby.app");
+  apps.noteSeen("dev.tibby.app");
   apps.noteSeen("com.sec.android.app.launcher");
   assert.deepEqual(apps.list().map((a) => a.label), ["Gmail"]);
   apps.noteMissing("Voice Recorder");

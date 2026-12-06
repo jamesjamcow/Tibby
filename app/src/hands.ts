@@ -1,19 +1,19 @@
-// Safe wrapper around bobby-hands: if the native module is missing (e.g. a build without it),
+// Safe wrapper around tibby-hands: if the native module is missing (e.g. a build without it),
 // the app still runs and the settings screen says so, instead of crashing on import.
-import type { HandsStatus, SettingsPage, UnlockStatus } from 'bobby-hands';
+import type { HandsStatus, SettingsPage, UnlockStatus } from 'tibby-hands';
 
-type HandsApi = typeof import('bobby-hands');
+type HandsApi = typeof import('tibby-hands');
 
 let api: Partial<HandsApi> | null = null;
 let loadError = '';
 try {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  api = require('bobby-hands') as HandsApi;
+  api = require('tibby-hands') as HandsApi;
 } catch (e) {
   loadError = String(e);
 }
 
-export const handsMissing = (): string => (api ? '' : loadError || 'bobby-hands not loaded');
+export const handsMissing = (): string => (api ? '' : loadError || 'tibby-hands not loaded');
 
 function call<T>(name: keyof HandsApi, fallback: T, ...args: unknown[]): T {
   const fn = api?.[name] as unknown;
@@ -21,7 +21,7 @@ function call<T>(name: keyof HandsApi, fallback: T, ...args: unknown[]): T {
   try {
     return (fn as (...a: unknown[]) => T)(...args);
   } catch (e) {
-    console.warn(`bobby-hands ${String(name)} failed: ${String(e)}`);
+    console.warn(`tibby-hands ${String(name)} failed: ${String(e)}`);
     return fallback;
   }
 }

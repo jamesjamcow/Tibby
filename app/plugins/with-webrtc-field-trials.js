@@ -6,7 +6,7 @@
 // MainApplication.onCreate. The pre-negotiated data channel needs no trial (mouth/src/live-webrtc.ts).
 const { withMainApplication } = require('expo/config-plugins');
 
-const MARK = '// bobby: WebRTC field trials (WARP)';
+const MARK = '// tibby: WebRTC field trials (WARP)';
 const TRIALS = 'WebRTC-ForceDtls13/Enabled/WebRTC-Sctp-Snap/Enabled/WebRTC-IceHandshakeDtls/Enabled/';
 
 module.exports = function withWebrtcFieldTrials(config) {

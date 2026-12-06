@@ -1,16 +1,16 @@
 {
   "expo": {
-    "name": "Bobby Mouth",
-    "slug": "bobby-mouth-example",
+    "name": "Tibby Mouth",
+    "slug": "tibby-mouth-example",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.bobby.mouth",
+      "bundleIdentifier": "dev.tibby.mouth",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Bobby listens to you through the microphone."
+        "NSMicrophoneUsageDescription": "Tibby listens to you through the microphone."
       }
     },
     "android": {
@@ -21,7 +21,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.bobby.mouth",
+      "package": "dev.tibby.mouth",
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",

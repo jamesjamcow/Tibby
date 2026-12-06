@@ -1,4 +1,4 @@
-// What the Mouth needs from a speech agent session (protocol v2: a voice model with Bobby's tools).
+// What the Mouth needs from a speech agent session (protocol v2: a voice model with Tibby's tools).
 // openai.ts implements it (OpenAI Realtime over WebRTC). Tests use a fake.
 
 export type VoiceMode = "speaking" | "listening";
@@ -13,9 +13,9 @@ export interface VoiceCallbacks {
   onAgentResponse(text: string): void;
   onModeChange(mode: VoiceMode): void;
   onError(message: string): void;
-  /** The voice model called one of Bobby's tools (request, amend, cancel, confirm, answer, status). */
+  /** The voice model called one of Tibby's tools (request, amend, cancel, confirm, answer, status). */
   onToolCall(name: string, args: Record<string, unknown>, callId: string): void;
-  /** The user started talking (voice activity), e.g. over Bobby or during a task. */
+  /** The user started talking (voice activity), e.g. over Tibby or during a task. */
   onSpeechStarted(): void;
   /** A model response began or ended (Realtime response.created / response.done). Sessions that
    *  implement `respond()` must report these. `spoke`: the response said something out loud. */
@@ -32,7 +32,7 @@ export interface VoiceSession {
   /** Push-to-talk: close (true) or open (false) the microphone. The agent keeps speaking. */
   setMicMuted(muted: boolean): void;
   end(): Promise<void>;
-  /** Say this line now, in Bobby's voice. */
+  /** Say this line now, in Tibby's voice. */
   speak(text: string): void;
   /** Return a tool's result; `respond` lets the model speak after it. */
   toolResult(callId: string, output: string, respond: boolean): void;

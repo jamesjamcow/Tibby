@@ -13,7 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { SettingsPage } from 'bobby-hands';
+import type { SettingsPage } from 'tibby-hands';
 
 import {
   getState,
@@ -25,15 +25,15 @@ import {
   onState,
   setSetting,
   setSwitch,
-  stopBobby,
+  stopTibby,
   wake,
-} from './src/bobby';
+} from './src/tibby';
 import { hands, handsMissing } from './src/hands';
 import { getLines, log, onLog } from './src/log';
 import type { Part } from './src/types';
 
 // A trip to a permission dialog or a settings page pauses the app; coming back from it
-// should not wake Bobby.
+// should not wake Tibby.
 let suppressWakeUntil = 0;
 let lastLinkAt = 0;
 const quietFor = (ms: number) => (suppressWakeUntil = Date.now() + ms);
@@ -92,7 +92,7 @@ export default function App() {
     started.current = true;
     const linkSub = Linking.addEventListener('url', (e) => void onUrl(e.url));
     // Side button held on a PIN-locked phone with the unlock armed: the app can't come to the
-    // front, so Hands tells us here. Bobby then listens for the owner's phrase.
+    // front, so Hands tells us here. Tibby then listens for the owner's phrase.
     const assistSub = hands.addAssistListener(() => {
       void init().then(() => wake('side button, phone locked'));
     });
@@ -144,11 +144,11 @@ export default function App() {
   };
 
   const checklist: { label: string; ok: boolean; fix: () => void }[] = [
-    { label: 'Accessibility service (Bobby Hands)', ok: status.accessibility, fix: () => open('accessibility') },
+    { label: 'Accessibility service (Tibby Hands)', ok: status.accessibility, fix: () => open('accessibility') },
     { label: 'Notification access', ok: status.notificationAccess, fix: () => open('notificationAccess') },
     { label: 'Post notifications', ok: status.notifications, fix: askNotifications },
     { label: 'Microphone', ok: status.microphone, fix: askMic },
-    // Optional: not in missing(). Without it Bobby knows only the people typed into CONTACTS.
+    // Optional: not in missing(). Without it Tibby knows only the people typed into CONTACTS.
     { label: 'Contacts (optional): text, call and email people by name', ok: status.contacts, fix: askContacts },
   ];
   const lights: { label: string; on: boolean }[] = [
@@ -178,7 +178,7 @@ export default function App() {
   const unlockLine = !unlock.secureLockSet
     ? 'The phone has no PIN lock, so there is nothing to unlock.'
     : !unlock.setUp
-      ? 'Off. Set it up to let Bobby type your PIN when he hears your phrase.'
+      ? 'Off. Set it up to let Tibby type your PIN when he hears your phrase.'
       : unlock.armed
         ? `On, with ${unlock.earbuds} (${unlock.earbudsConnected ? 'connected' : 'not connected'}).`
         : `Off after a failed try: ${unlock.disarmedReason}. Set it up again to turn it back on.`;
@@ -187,9 +187,9 @@ export default function App() {
     <View style={styles.screen}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>Bobby</Text>
+        <Text style={styles.title}>Tibby</Text>
         <Text style={miss.length ? styles.warn : styles.good}>
-          {!st.ready ? 'Starting…' : miss.length ? `Not ready: ${miss.join(', ')}` : 'Ready. Open the app to wake Bobby.'}
+          {!st.ready ? 'Starting…' : miss.length ? `Not ready: ${miss.join(', ')}` : 'Ready. Open the app to wake Tibby.'}
         </Text>
         {handsErr ? <Text style={styles.warn}>Hands native module missing: {handsErr}</Text> : null}
 
@@ -239,7 +239,7 @@ export default function App() {
           <Pressable style={styles.btn} onPress={() => wake('button')}>
             <Text style={styles.btnText}>Wake now</Text>
           </Pressable>
-          <Pressable style={styles.btn} onPress={stopBobby}>
+          <Pressable style={styles.btn} onPress={stopTibby}>
             <Text style={styles.btnText}>Stop keep-alive</Text>
           </Pressable>
         </View>
@@ -280,7 +280,7 @@ export default function App() {
 
         <Text style={styles.h}>Settings</Text>
         <Text style={styles.small}>
-          OpenAI API key ({st.env.OPENAI_API_KEY ? 'stored' : 'not stored'}). Bobby thinks and talks with it. It
+          OpenAI API key ({st.env.OPENAI_API_KEY ? 'stored' : 'not stored'}). Tibby thinks and talks with it. It
           stays on this phone and is never shown again.
         </Text>
         <View style={styles.row}>

@@ -84,7 +84,7 @@ test("teach by showing, then ask: the steps replay with the new name and no mode
     assert.equal(skill.parts[0].steps[1].act.text, "{{name}}");
     assert.deepEqual(skill.parts[0].steps[2].expect.text_present, ["{{name}}"], "the check after Create is the new project showing, nothing weaker");
     assert.deepEqual(skill.parts[0].done_when.text_present, ["{{name}}"], "and so is 'done'");
-    assert.ok(said(t).some((l) => /learned how to add a project.*the project's name/i.test(l)), "Bobby says what he learned and what he needs");
+    assert.ok(said(t).some((l) => /learned how to add a project.*the project's name/i.test(l)), "Tibby says what he learned and what he needs");
     assert.equal(t.ai.count("teach"), 1, "one model call to name it and find the slot");
     assert.deepEqual(t.fromMind("observe").map((m) => m.on), [true, false]);
 
@@ -116,7 +116,7 @@ test("said in plain words (no teach tool), and with a v1 Mouth: the Mind catches
       else t.mouth!.hear(SAID);
       assert.ok(await until(() => t.brain.teaching?.phase === "watching", 3000), `watching (v2=${v2})`);
       const line = v2 ? said(t) : t.fromMind("say").map((m) => String(m.text));
-      assert.ok(await until(() => (v2 ? said(t) : t.fromMind("say").map((m) => String(m.text))).some((l) => /show me/i.test(l)), 2000), `Bobby invites the demo (${line.join(" | ")})`);
+      assert.ok(await until(() => (v2 ? said(t) : t.fromMind("say").map((m) => String(m.text))).some((l) => /show me/i.test(l)), 2000), `Tibby invites the demo (${line.join(" | ")})`);
       showAddProject(t);
       await sleep(60);
       if (v2) t.mouth!.request("stop");
@@ -280,7 +280,7 @@ test("a demo that needed scrolling: the replay scrolls the same way to find the 
   }
 });
 
-test("asked without the value it needs: Bobby says what is missing and touches nothing", async () => {
+test("asked without the value it needs: Tibby says what is missing and touches nothing", async () => {
   const t = await setup({ v2: true });
   try {
     await teachAddProject(t);
