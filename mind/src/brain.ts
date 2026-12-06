@@ -1196,7 +1196,7 @@ export class Brain {
     this.watch({ type: "step", task: task.id, n, status });
   }
 
-  private async runTask(task: Task) {
+  private async runTask(task: Task): Promise<void> {
     const plan = task.plan;
     // Its spend counts from here, so a queued task isn't charged for the ones ahead of it.
     task.spentAt = this.spent();
@@ -1253,6 +1253,12 @@ export class Brain {
     // Every step checked out; one look at the whole before saying so.
     const grade = await this.gradeTask(task);
     if (grade === "cancelled" || task.cancelled || this.stopped) return this.finishCancelled(task);
+    // The user changed the task while it was being graded: that grade was for the old plan.
+    if (task.amended) {
+      this.o.log(`mind: task ${task.id} was changed during its grade; running the new plan`);
+      this.applyAmend(task);
+      return this.runTask(task);
+    }
     if (grade?.verdict === "no") {
       this.settleRecipes(task, false);
       return this.finishTask(task, "failed", notDoneLine(task.plan.title, grade));

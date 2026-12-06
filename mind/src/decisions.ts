@@ -168,7 +168,7 @@ export function gradeQuestions(steps: string[]): DecisionQuestion[] {
       ],
     },
   ];
-  if (steps.length > 1) {
+  if (steps.length >= 1) {
     qs.push({
       type: "choice",
       name: "left",

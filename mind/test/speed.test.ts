@@ -337,7 +337,7 @@ test("grade: goal_met decides; a low grade names what's left and never says done
   // goal_met low but the screen looks complete: the two disagree, so a screenshot decides.
   assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.2 }, completion: { type: "score", name: "completion", score: 3.8 } })!.verdict, "unsure");
   assert.equal(gradeOf({}), null);
-  assert.deepEqual(gradeQuestions(["one step"]).map((q) => q.name), ["goal_met", "completion"], "no 'left' choice for one step");
+  assert.deepEqual(gradeQuestions(["one step"]).map((q) => q.name), ["goal_met", "completion", "left"], "asked for one step too, so a named missing step can fail it");
 });
 
 const ended = (t: Awaited<ReturnType<typeof setup>>) => t.fromMind("task_update").filter((m) => ["done", "failed", "cancelled"].includes(m.status));
@@ -378,6 +378,22 @@ test("a low end-of-task grade: Bobby says what's left instead of done, and no re
     assert.equal(ok.ai.decisions.filter((d) => d.purpose === "grade").length, grades, "a replay isn't graded");
   } finally {
     await ok.close();
+  }
+});
+
+test("a change made while the task is being graded runs the new plan instead of reporting the old one done", async () => {
+  const t = await setup({ v2: true, decisions: true, latency: { "decide:grade": 400 } });
+  try {
+    t.mouth!.request("reply to Sarah and tell her 3 works");
+    assert.ok(await until(() => t.ai.decisions.some((d) => d.purpose === "grade"), 8000), "being graded");
+    t.mouth!.amend("actually make it 4");
+    assert.ok(await until(() => ended(t).length > 0, 10_000), "ended");
+    assert.ok(t.lines.some((l) => /was changed during its grade; running the new plan/.test(l)));
+    assert.equal(ended(t).length, 1, "one terminal status, for the new plan");
+    assert.equal(ended(t)[0].status, "done");
+    assert.equal(t.hub.phone.sent?.text, "4 works for me.");
+  } finally {
+    await t.close();
   }
 });
 

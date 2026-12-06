@@ -86,6 +86,13 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
     const qs: any[] = body?.questions ?? [];
     const purpose = qs.some((q) => q.name === "subgoal_done") ? "done" : qs.some((q) => q.name === "goal_met") ? "grade" : qs.some((q) => q.name === "stuck") ? "stuck" : "other";
     decisions.push({ purpose, names: qs.map((q) => q.name), text, json, image: content.some((p) => p.type === "input_image"), body });
+    return { purpose, qs, text };
+  };
+  /** Answers a Decisions request (after `latency.decide` ms, when set). */
+  const answer = async (body: any) => {
+    const { purpose, qs, text } = decide(body);
+    const ms = opts.latency?.[`decide:${purpose}`] ?? opts.latency?.decide ?? 0;
+    if (ms) await sleep(ms);
     const answers = qs.map((q) => {
       let v: number | string | null = null;
       for (const r of decideRules[q.name] ?? []) {
@@ -102,7 +109,7 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
   const fn = async (url: any, init: any) => {
     const body = JSON.parse(String(init?.body ?? "{}"));
     if (/\/decisions$/.test(String(url))) {
-      const out = decide(body);
+      const out = await answer(body);
       return { ok: true, status: 200, text: async () => JSON.stringify(out) } as any;
     }
     http.push(body);

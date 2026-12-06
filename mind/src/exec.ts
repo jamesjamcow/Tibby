@@ -152,8 +152,9 @@ export class Executor {
     // Unsure from the text alone: one look at the screen itself.
     const shot = await this.d.readScreen({ image: true });
     const image = typeof shot?.image === "string" ? shot.image : "";
+    // Whatever came back is the newest screen, for the check model too, image or not.
+    if (shot) this.lastSettled = shot;
     if (!shot || !image) return "none";
-    this.lastSettled = shot;
     const p2 = await ask(shot, image);
     if (p2 === "cancelled") return "cancelled";
     // The same bar with the screenshot; still unsure: the check model decides.
