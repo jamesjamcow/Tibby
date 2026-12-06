@@ -280,8 +280,9 @@ export interface LiveMouthDeps {
   ackDelayMs?: number;
   /** Timeouts, in ms. */
   partialMs?: number; // debounce for heard {partial:true}
-  holdMs?: number; // a decision whose turn's transcript hasn't caught up waits this long for it
-  settledMs?: number; // ...unless no delta came for this long (the transcriber is done; "Nah" ends ~0.6 s before the offset)
+  holdMs?: number; // a decision whose turn's words still haven't caught up after this long is incomplete: nothing acts on it
+  settledMs?: number; // the words have caught up when no delta came for this long (the transcriber is done; "Nah" ends ~0.6 s before the offset)
+  orderMs?: number; // turns go to the Mind in speech order; a later one waits this long at most for an earlier one's decision
   chatSettleMs?: number; // words no delegation took this long after the last delta were chat (Live answered them itself)
   outFlushMs?: number; // Bobby's words go to the Mind as `spoke` after this much quiet
   micCloseMs?: number; // push-to-talk: the mic closes this long after the turn is routed
@@ -298,7 +299,9 @@ const CAUGHT_UP_MS = 100;
 
 /** `confirm`: the confirmation that was out when these words arrived; a turn answers only that one. */
 type Delta = { id: string; text: string; start: number; end: number; at: number; confirm?: string };
-type Pending = { dg: string; offset: number; answers?: Answers; hold?: ReturnType<typeof setTimeout> };
+/** A delegation waiting for its decision and its words. `confirm`: the confirmation out when Live
+ *  delegated; `decidedAt`: wall clock of the decision. */
+type Pending = { dg: string; offset: number; confirm?: string; answers?: Answers; decidedAt?: number };
 type State = "asleep" | "starting" | "live";
 
 /** Bobby's tools as the Mind knows them (PROTOCOL-V2 voice_caps); the Live Mouth fills them from
@@ -329,6 +332,9 @@ export class LiveMouth {
   // ---- the Mind's state, as far as the Mouth needs it ----
   private activeTasks = new Set<string>();
   private queuedTasks = new Set<string>();
+  /** Tasks running / whether any were queued when the user started this turn (for stop_now). */
+  private turnTasks = new Set<string>();
+  private turnQueued = false;
   private pendingConfirm: { id: string; task: string } | null = null;
   private pendingAsk: { id: string; task: string } | null = null;
   /** task -> the delegation its lines go to. */
@@ -336,6 +342,9 @@ export class LiveMouth {
   /** The newest request's delegation, until the Mind names a task for it. */
   private unclaimed: string | null = null;
   private lastDg: string | null = null;
+  /** Delegation ids of the current Live session; an id echoed from an older session is dropped. */
+  private sessionDgs = new Set<string>();
+  private pumpTimer: ReturnType<typeof setTimeout> | null = null;
   private statusCalls = new Map<string, { dg: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
   private typedSeq = 0;
@@ -489,6 +498,7 @@ export class LiveMouth {
   private dgFor(msg: Frame): string | null {
     const task = String(msg.task ?? "");
     if (typeof msg.dg === "string" && msg.dg) {
+      if (!this.sessionDgs.has(msg.dg)) return null; // from an earlier session (or a typed turn)
       if (task) this.taskDg.set(task, msg.dg);
       return msg.dg;
     }
@@ -542,7 +552,9 @@ export class LiveMouth {
       case "session.delegation.created": {
         const dg = String(e.delegation?.id ?? "");
         if (!dg) return;
-        this.pending.push({ dg, offset: Number(e.offset_ms ?? Infinity) });
+        this.sessionDgs.add(dg);
+        this.pending.push({ dg, offset: Number(e.offset_ms ?? Infinity), confirm: this.pendingConfirm?.id });
+        this.pending.sort((a, b) => a.offset - b.offset);
         return;
       }
       case "decision.event":
@@ -574,6 +586,9 @@ export class LiveMouth {
     this.deltas.push({ id: String(e.event_id ?? ""), text, start, end: Number(e.end_ms ?? 0), at: this.now(), confirm: this.pendingConfirm?.id });
     this.armBackstop();
     if (first) {
+      // What a stop said now can mean: the tasks running as the user started talking.
+      this.turnTasks = new Set(this.activeTasks);
+      this.turnQueued = this.queuedTasks.size > 0;
       this.bargeIn(); // the user is talking over a running task: the Mind pauses it
       if (!this.commandCap && this.listening) this.commandCap = setTimeout(() => this.closeMic(), this.d.commandMaxMs ?? 10_000);
     }
@@ -588,7 +603,7 @@ export class LiveMouth {
       if (!this.pending.length) this.finishChatTurn();
     }, this.d.chatSettleMs ?? 2_500);
     // A decision that was waiting for its turn's last words.
-    for (const p of this.pending) if (p.answers && this.caughtUp(p)) this.route(p);
+    this.pump();
   }
 
   private schedulePartial(): void {
@@ -635,10 +650,8 @@ export class LiveMouth {
       const p = this.pending.find((x) => x.dg === e.delegation_id);
       if (!p || p.answers) return; // not ours, or already routed
       p.answers = a;
-      if (this.caughtUp(p)) return this.route(p);
-      // The decision came before the turn's last words: wait a little for them.
-      p.hold = setTimeout(() => this.route(p), this.d.holdMs ?? 350);
-      return;
+      p.decidedAt = this.now();
+      return this.pump();
     }
     const src = String(e.source_event_id ?? "");
     if (e.source_event_type === "session.input_transcript.delta" && a.stop !== undefined) this.onStopScore(src, a.stop);
@@ -652,7 +665,9 @@ export class LiveMouth {
     if (!this.activeTasks.size && !this.pendingConfirm) return; // nothing to stop
     // With tasks queued, cancelling the current one starts the next before a bare "stop" can clear
     // the queue: the barge-in pause holds it until the routed turn says which scope.
-    if (this.queuedTasks.size) return;
+    if (this.turnQueued || this.queuedTasks.size) return;
+    // A task that started after the user began talking isn't the one they meant.
+    if ([...this.activeTasks].some((t) => !this.turnTasks.has(t))) return;
     this.stopSent = true;
     // Only the task in progress: the rest of the words ("stop the alarm one") aren't in yet. A bare
     // "stop" also drops the queue once the turn is routed.
@@ -669,9 +684,34 @@ export class LiveMouth {
     return this.now() - Math.max(...this.deltas.map((d) => d.at)) >= (this.d.settledMs ?? 400);
   }
 
+  /** Sends decided turns to the Mind in speech order ("Open Spotify. Stop." never cancels first and
+   *  launches after). A turn goes once its words have caught up; one whose words still haven't after
+   *  holdMs is incomplete. A later turn skips an earlier undecided one only after orderMs. */
+  private pump(): void {
+    if (this.pumpTimer) clearTimeout(this.pumpTimer);
+    this.pumpTimer = null;
+    const now = this.now();
+    let wait = false;
+    for (const p of [...this.pending]) {
+      if (!p.answers) {
+        const later = this.pending.filter((q) => q.offset > p.offset && q.answers);
+        if (!later.length) break;
+        if (later.some((q) => now - (q.decidedAt ?? now) >= (this.d.orderMs ?? 1_500))) continue;
+        wait = true;
+        break;
+      }
+      if (this.caughtUp(p)) this.route(p, false);
+      else if (now - (p.decidedAt ?? now) >= (this.d.holdMs ?? 1_500)) this.route(p, true);
+      else {
+        wait = true;
+        break;
+      }
+    }
+    if (wait) this.pumpTimer = setTimeout(() => this.pump(), 50);
+  }
+
   /** A routed turn: its words (deltas before the delegation's offset) go to the Mind as a frame. */
-  private route(p: Pending): void {
-    if (p.hold) clearTimeout(p.hold);
+  private route(p: Pending, incomplete: boolean): void {
     if (!this.pending.includes(p)) return;
     this.pending = this.pending.filter((x) => x !== p);
     // An earlier delegation still waiting on its decision keeps the words before its own offset.
@@ -680,7 +720,10 @@ export class LiveMouth {
     const words = this.deltas.filter(mine);
     this.deltas = this.deltas.filter((d) => !mine(d));
     this.routedSpans = [...this.routedSpans.slice(-7), [from, p.offset]];
-    this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, words[0]?.confirm);
+    // The confirmation these words answer: the same one when they started and when Live delegated,
+    // or none for sure (a stale or uncertain answer is never bound to a newer question).
+    const confirm = words[0] && words[0].confirm === p.confirm ? p.confirm : "?";
+    this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, confirm, incomplete);
   }
 
   private finishChatTurn(): void {
@@ -704,7 +747,7 @@ export class LiveMouth {
 
   /** One user turn with its route: the frame to the Mind, and Live's side of it. */
   /** `confirm`: the confirmation that was out when the turn began; it answers that one only. */
-  private dispatch(dg: string, text: string, a: Answers, typed: boolean, confirm: string | undefined): void {
+  private dispatch(dg: string, text: string, a: Answers, typed: boolean, confirm: string | undefined, incomplete = false): void {
     const stopSent = this.stopSent;
     this.resetTurn();
     const route: Route = a.route ?? "new_task";
@@ -731,6 +774,17 @@ export class LiveMouth {
     }
     const f = text ? routeFrame(route, { text, dg, difficulty: a.difficulty, confirmId, askId: this.pendingAsk?.id, statusId }) : null;
     this.endCommand();
+    // Words that never caught up ("stop" heard, "the alarm one" not yet): nothing acts on a part of
+    // a command. A stop still stops the task in progress, never more.
+    if (incomplete && f && f.type !== "status") {
+      this.d.log(`live: turn ${dg} incomplete ("${text}"): not acted on`);
+      if (f.type === "cancel") {
+        if (!stopSent) this.d.send({ type: "cancel", scope: "current", dg });
+        return;
+      }
+      this.link?.send(liveEv.thinking(liveDg(dg), "You didn't catch all of that and nothing was done. Ask the user to say it again."));
+      return;
+    }
     if (!f) {
       // Nothing for the Mind: Live answers this itself (chat), or there was nothing to answer.
       const live = liveDg(dg);
@@ -893,6 +947,7 @@ export class LiveMouth {
   /** Delegation ids belong to one Live session; a new session starts with none. */
   private forgetDelegations(): void {
     this.taskDg.clear();
+    this.sessionDgs.clear();
     this.unclaimed = null;
     this.lastDg = null;
   }
@@ -903,7 +958,8 @@ export class LiveMouth {
     this.deltas = [];
     this.stopSent = false;
     this.routedSpans = [];
-    for (const p of this.pending) if (p.hold) clearTimeout(p.hold);
+    if (this.pumpTimer) clearTimeout(this.pumpTimer);
+    this.pumpTimer = null;
     this.pending = [];
     this.flushOut();
     for (const w of this.statusCalls.values()) clearTimeout(w.timer);

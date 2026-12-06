@@ -261,14 +261,33 @@ test("a delegation before the last transcript delta waits for the turn's last wo
   assert.equal(s.of("request").length, 1);
 });
 
-test("a decision whose late words never come goes out after holdMs with what was heard", async () => {
-  const s = await live();
+test("a decision whose late words never come goes out with what was heard once the transcript settles", async () => {
+  const s = await live({ settledMs: 20 });
   s.v.user("Text Hamza");
   const dg = s.v.delegate(s.v.t + 2000);
   s.v.decide(dg, "new_task");
   assert.equal(s.of("request").length, 0);
-  await sleep(60);
+  await sleep(80);
   assert.equal(s.of("request")[0].text, "Text Hamza");
+});
+
+test("a turn whose words are still coming after holdMs is incomplete: a stop stops only the current task, anything else is asked again", async () => {
+  const s = await live({ settledMs: 10_000 });
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.v.user("stop");
+  const d1 = s.v.delegate(s.v.t + 1000); // "the alarm one" not transcribed yet
+  s.v.decide(d1, "cancel");
+  await sleep(80);
+  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "current", dg: d1 }]);
+  s.v.user("the alarm one"); // late: part of the turn already handled
+  assert.equal(s.of("cancel").length, 1);
+  s.v.t += 1000;
+  s.v.user("Text");
+  const d2 = s.v.delegate(s.v.t + 1000);
+  s.v.decide(d2, "new_task");
+  await sleep(80);
+  assert.equal(s.of("request").length, 0);
+  assert.match(s.v.of("session.thinking.append").pop().content, /say it again/);
 });
 
 test("a short answer that ends well before the delegation offset (\"Nah\") routes at once when the transcript is settled", async () => {
@@ -288,12 +307,36 @@ test("two delegations: each takes only its own words, even when the second decid
   s.v.user("and set a timer");
   const d2 = s.v.delegate();
   s.v.decide(d2, "new_task");
+  assert.equal(s.of("request").length, 0, "the later turn waits for the earlier one");
   s.v.decide(d1, "new_task");
   const r = s.of("request");
   assert.deepEqual(r.map((f) => [f.dg, f.text]), [
-    [d2, "and set a timer"],
     [d1, "Open Spotify"],
+    [d2, "and set a timer"],
   ]);
+});
+
+test("turns go to the Mind in speech order: \"Open Spotify. Stop.\" never cancels first and launches after", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t0", status: "running" });
+  s.v.user("Open Spotify");
+  const d1 = s.v.delegate();
+  s.v.user("Stop");
+  const d2 = s.v.delegate();
+  s.v.decide(d2, "cancel");
+  s.v.decide(d1, "new_task");
+  assert.deepEqual(s.frames().filter((f) => f.type !== "barge_in").map((f) => f.type), ["request", "cancel"]);
+});
+
+test("a later turn doesn't wait forever for an earlier one that's never decided", async () => {
+  const s = await live({ orderMs: 30 });
+  s.v.user("Open Spotify");
+  s.v.delegate();
+  s.v.user("set a timer");
+  const d2 = s.v.delegate();
+  s.v.decide(d2, "new_task");
+  await sleep(100);
+  assert.deepEqual(s.of("request").map((f) => [f.dg, f.text]), [[d2, "set a timer"]]);
 });
 
 test("partial transcripts go to the Mind debounced, marked partial", async () => {
@@ -349,6 +392,16 @@ test("with tasks queued, a stop score waits for the routed turn (cancelling the 
   assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "all", dg }]);
 });
 
+test("a stop score doesn't cancel a task that started after the user began talking", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  const [id] = s.v.user("Stop");
+  s.m.onHub({ type: "task_update", task: "t1", status: "done" });
+  s.m.onHub({ type: "task_update", task: "t2", status: "running" });
+  s.v.trigger(id, "stop_now", 0.97);
+  assert.equal(s.of("cancel").length, 0);
+});
+
 test("out-of-order trigger results: low and stale scores do nothing; a late score for a routed turn is ignored", async () => {
   const s = await live();
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
@@ -398,12 +451,26 @@ test("a yes begun before a newer confirmation isn't sent even as a request (the 
   assert.match(s.v.of("session.thinking.append").pop().content, /ask the user that question again/);
 });
 
-test("a later delegation doesn't take late words from a turn already routed", async () => {
+test("an old yes whose words arrive after a newer confirmation opened isn't bound to it", async () => {
   const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
+  const dg = s.v.delegate(s.v.t + 200); // Live delegated on m7's answer; its words are late
+  s.m.onHub({ type: "task_update", task: "t1", status: "done" });
+  s.m.onHub({ type: "task_update", task: "t2", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the email to Hamza. Am I good to send?" });
+  s.v.user("yes");
+  s.v.decide(dg, "confirm_yes");
+  assert.equal(s.of("confirm_reply").length, 0);
+  assert.equal(s.of("request").length, 0);
+});
+
+test("a later delegation doesn't take late words from a turn already routed", async () => {
+  const s = await live({ settledMs: 20 });
   s.v.user("Open");
   const d1 = s.v.delegate(s.v.t + 400);
   s.v.decide(d1, "new_task");
-  await sleep(60); // past holdMs
+  await sleep(80); // settled: routes with what was heard
   s.v.t += 400;
   s.v.user("set a timer");
   const d2 = s.v.delegate();
@@ -413,12 +480,12 @@ test("a later delegation doesn't take late words from a turn already routed", as
   assert.deepEqual(s.of("request").map((f) => f.text), ["Open", "set a timer"]);
 });
 
-test("late words for a turn already routed after holdMs are dropped, not glued onto the next turn", async () => {
-  const s = await live();
+test("late words for a turn already routed are dropped, not glued onto the next turn", async () => {
+  const s = await live({ settledMs: 20 });
   s.v.user("Open");
   const dg = s.v.delegate(s.v.t + 400); // the delegation is ahead of the words that arrived
   s.v.decide(dg, "new_task");
-  await sleep(60); // past holdMs: routes with what was heard
+  await sleep(80); // settled: routes with what was heard
   assert.equal(s.of("request")[0].text, "Open");
   s.v.t -= 200;
   s.v.user("Spotify"); // the late fragment of the routed turn
@@ -475,13 +542,16 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   assert.deepEqual(s.of("confirm_reply")[2], { type: "confirm_reply", re: "m9", ok: false, heard: "Nah", dg: d5 });
 });
 
-test("a Mind line carrying its own dg goes to that delegation", async () => {
+test("a Mind line carrying its own dg goes to that delegation; an id from an earlier session goes to none", async () => {
   const s = await live();
-  s.v.turn("Open Spotify", "new_task");
-  s.m.onHub({ type: "progress", task: "t1", text: "Opening Spotify.", priority: "when_idle", dg: "item_x" });
-  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, "item_x");
+  const d1 = s.v.turn("Open Spotify", "new_task");
+  s.v.turn("what's going on", "status");
+  s.m.onHub({ type: "progress", task: "t1", text: "Opening Spotify.", priority: "when_idle", dg: d1 });
+  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, d1);
   s.m.onHub({ type: "progress", task: "t1", text: "Done.", priority: "when_idle" });
-  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, "item_x");
+  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, d1);
+  s.m.onHub({ type: "progress", task: "t2", text: "Timer set.", priority: "when_idle", dg: "item_old" });
+  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, null);
 });
 
 test("a task line we can't place gets no delegation, not another turn's; a new session forgets the old ids", async () => {

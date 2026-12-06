@@ -105,6 +105,13 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     const { pc, dc, tx, open } = await take();
     const tOffer = Date.now();
     let track: any = null;
+    let stream: any = null;
+    /** The mic: stopping the track isn't enough, the native stream and track stay registered. */
+    const release = () => {
+      track?.stop();
+      stream?.release?.(); // releases its tracks too
+      stream = null;
+    };
     const abort = new AbortController();
     let audio = false; // the phone's call audio mode is ours
     let ending = false;
@@ -117,7 +124,7 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
       abort.abort();
       try {
         dc.close();
-        track?.stop();
+        release();
         pc.close();
       } finally {
         if (audio) {
@@ -169,13 +176,16 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
       if (ending || disposed) throw new Error(disposed ? "the Mouth stopped" : "the session ended while starting");
     };
     try {
+      check();
       await AudioSession.configureAudio({ android: { preferredOutputList: ["bluetooth", "headset", "speaker"], audioTypeOptions: AndroidAudioTypePresets.communication } });
+      check();
       await AudioSession.startAudioSession();
       audio = true;
       check();
       const mic: any = await mediaDevices.getUserMedia({ audio: true });
       track = mic.getAudioTracks()[0];
-      if (ending || disposed) track.stop();
+      stream = mic;
+      if (ending || disposed) release();
       check();
       await tx.sender.replaceTrack(track);
       const sdp = pc.localDescription?.sdp ?? "";
