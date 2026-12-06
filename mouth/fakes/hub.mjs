@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pretend hub for the Mouth and the Caller (CONTRACT.md v1, "Connecting").
+// Pretend hub for the Mouth (CONTRACT.md v1, "Connecting").
 //
 //   node fakes/hub.mjs [--port 8765] [--script file] [--timeout 30]
 //
@@ -10,7 +10,6 @@
 //   correct <text>      -> mouth
 //   hush                -> mouth
 //   sleep               -> mouth
-//   call +1415... <goal> -> caller
 //   user <text>         -> mouth   TEST ONLY: {"type":"test_user_turn"}; the Mouth sends it to
 //                                  the agent as a typed user turn, since nobody can speak to the emulator.
 //   wait <seconds>      pause (scripts)
@@ -29,7 +28,7 @@ const port = Number(opt("port", process.env.MOUTH_HUB_PORT || 8765));
 const script = opt("script");
 const defaultTimeout = Number(opt("timeout", 30));
 
-const clients = new Map(); // role -> ws (newest wins for mind/mouth/caller)
+const clients = new Map(); // role -> ws (newest wins for mind/mouth)
 const watchers = new Set();
 const received = []; // every frame received, for `expect`
 let seq = 0;
@@ -37,7 +36,7 @@ const stamp = () => new Date().toISOString().slice(11, 23);
 const print = (line) => console.log(`${stamp()} ${line}`);
 
 function peers() {
-  return { type: "peers", hands: false, mind: true, mouth: clients.has("mouth"), caller: clients.has("caller") };
+  return { type: "peers", hands: false, mind: true, mouth: clients.has("mouth") };
 }
 function sendRaw(ws, msg) {
   if (ws.readyState === 1) ws.send(JSON.stringify(msg));
@@ -121,13 +120,6 @@ async function run(line) {
       return sendTo("mouth", { type: cmd, to: "mouth" });
     case "user":
       return sendTo("mouth", { type: "test_user_turn", to: "mouth", text });
-    case "call": {
-      const [number, ...goal] = rest;
-      return sendTo("caller", {
-        type: "call", to: "caller", id: `m${++seq}`, number, goal: goal.join(" ") || "Say hello.",
-        context: "You are speaking as the phone's owner. They expect this call.",
-      });
-    }
     case "wait":
       return new Promise((r) => setTimeout(r, Number(rest[0] || 1) * 1000));
     case "expect": {

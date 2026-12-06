@@ -325,48 +325,6 @@ const sms: Shortcut = {
   },
 };
 
-const callAi: Shortcut = {
-  id: "call.ai",
-  intent: "Tibby phones a contact himself (AI voice) to say or ask something, then reports back.",
-  slots: [
-    { name: "to", required: true, desc: "contact name" },
-    { name: "goal", required: true, desc: "what to say or ask, from the user's point of view" },
-  ],
-  keywords: ["call", "phone", "ring", "tell", "ask"],
-  match(text, ctx) {
-    const m = /^(?:please\s+)?(?:call|phone|ring)\s+(.+)$/i.exec(text);
-    if (!m) return null;
-    const lead = leadingContact(ctx.contacts, m[1]);
-    if (!lead) return null;
-    const g = /^(?:and|to)\s+(.+)$/i.exec(lead.rest.trim());
-    if (!g) return null; // plain "call X" is phone.dial
-    return { id: "call.ai", slots: { to: lead.contact.name, goal: cap(clean(g[1])) + "." }, confidence: lead.contact.phone ? "high" : "low" };
-  },
-  plan(s, ctx) {
-    const c = findContact(ctx.contacts, s.to ?? "");
-    const name = c?.name ?? cap(clean(s.to ?? ""));
-    if (!c?.phone) return err(`no number for ${name || "them"}`);
-    const goal = (s.goal ?? "").trim() || "Say hello.";
-    return {
-      kind: "call",
-      title: `Call ${name}`,
-      goal,
-      subgoals: [
-        {
-          goal: `Phone ${name} and: ${goal}`,
-          done_when: { describe: "The call ended with a result" },
-          risk: "irreversible",
-          confirm: { impact: "call", to: name },
-        },
-      ],
-      shortcut: "call.ai",
-      slots: { to: name, goal },
-      recipient: { name },
-      call: { name, number: c.phone, goal },
-    };
-  },
-};
-
 const dial: Shortcut = {
   id: "phone.dial",
   intent: "Start a normal phone call from the phone to a contact, for the user to talk (dialer, then tap Call).",
@@ -883,7 +841,7 @@ const settings: Shortcut = {
   },
 };
 
-export const SHORTCUTS: Shortcut[] = [email, sms, callAi, dial, alarm, timer, calendar, directions, navigate, nearest, mapsSearch, search, settings, openApp];
+export const SHORTCUTS: Shortcut[] = [email, sms, dial, alarm, timer, calendar, directions, navigate, nearest, mapsSearch, search, settings, openApp];
 
 // ---------- the index ----------
 

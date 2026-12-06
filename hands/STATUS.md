@@ -1,6 +1,7 @@
 # Hands: status
 
 ## Done
+- **The Caller removed (2026-12-06, at James C's request).** The hub's roles are `mind`, `mouth` and `watch`; a `caller` connection is refused as an unknown role and `peers` no longer has a `caller` field. Entries below that mention the Caller are history.
 - `tibby-hands` Expo module (Kotlin): accessibility service, hub on 127.0.0.1:8765, cursor overlay, notification listener, keep-alive foreground service, JS API (`configure`, `status`, `openSettings`, `moveToBack`, plus `startKeepAlive`/`stopKeepAlive`/`openedFromNotification`).
 - An earlier build of the test app `hands/example` was installed on the S21; hub accepts token `dev`, hello/welcome/peers and `screen` work on the phone.
 - 146 JVM unit tests (protocol, contract examples, node filter, target matching, hub routing, protocol additions, settle, intents, launch ranking) pass.
@@ -32,7 +33,7 @@
 0. **`ANTHROPIC_API_KEY` in the root `.env` is invalid** (the API answers 401). Get a working key from James C, put it in `.env`, then `node app/tools/push-config.mjs`. Until then the Mind can't answer, and a woken session doesn't go back to sleep by itself (force-stop the app, then `hands/tools/grant.sh dev.tibby.app`).
 1. **For the final app to think and talk (stitching day):** the root `.env` on this Mac has only `HANDS_TEST_SENDER`. `app/tools/push-config.mjs` sends that file to the phone, so it needs these lines (by name; get the values from the teammates, never paste them in chat):
    - from James C (Mind): `ANTHROPIC_API_KEY`, `CONTACTS`
-   - from Wajeeh (Mouth): `OPENAI_API_KEY`, and for real calls `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD`, `OWNER_NUMBER`, `CALL_ALLOWLIST` (leave `CALLER_DRY_RUN=1` until you choose to place a real call)
+   - from Wajeeh (Mouth): `OPENAI_API_KEY`
    Then run `node app/tools/push-config.mjs` with the phone plugged in.
 2. Done, for the record: Gmail wasn't on any home screen, so Hands put it on a new home page 2 itself ("Add to Home" + drag). It also moved out of the app drawer's "Google" folder to drawer page 2; drag it back into the folder if you care. Setup checked: phone authorised over USB, screen lock Swipe, Gmail signed in, `HANDS_TEST_SENDER=Hamza Khan` in root `.env`.
 

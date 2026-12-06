@@ -1,10 +1,10 @@
-// npm run story: the whole demo against the fakes (hub + phone at real speed, v2 Mouth, Caller).
+// npm run story: the whole demo against the fakes (hub + phone at real speed, v2 Mouth).
 //   --sim            scripted fake OpenAI with simulated latencies (no key needed). Assumptions:
 //                    router 700 ms, exec 900 ms, check 500 ms, escalate 3000 ms; the user answers a
 //                    confirmation 800 ms after it is asked. The phone glides 400-900 ms (120-250 fast).
 //   (default)        the real OpenAI models from the root .env (OPENAI_API_KEY, MIND_*).
 //   --v1             drive with the v1 Mouth (heard/say) instead of v2 tool calls.
-//   --flaky [--flaky-rate 0.3], --port N, --only digest|email|shortcut|chain|call|ask|stop|recipe
+//   --flaky [--flaky-rate 0.3], --port N, --only digest|email|shortcut|chain|ask|stop|recipe
 // Prints PASS/FAIL per check, a timing table (ms from the user's words) and model calls per role.
 
 import { startMind } from "../src/index";
@@ -12,7 +12,6 @@ import { makeModel, modelOptionsFromEnv } from "../src/model";
 import { InMemoryStore } from "../src/memory";
 import { startFakeHub } from "../fakes/hub";
 import { startFakeMouth } from "../fakes/mouth";
-import { startFakeCaller } from "../fakes/caller";
 import { fakeOpenAI } from "../fakes/openai";
 import { loadEnv, loadHints, openLog, redact } from "./env";
 
@@ -29,7 +28,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const env = loadEnv();
 env.CONTACTS = "Alex=+14155550123,Hamza=+14155550111|hamza@example.com,Mom=+14155550199,Sam Lee=+14155550144,Sam Park=+14155550155";
 const hints = loadHints(env.HINTS_DIR);
-const { file, log } = openLog("story", (l) => /^(mind: (progress|say|task|confirm|ask|queued|local)|USER|TIBBY|phone: (EMAIL|TEXT|CALL|tap|type|launch|opened)|CALL|call )/.test(l));
+const { file, log } = openLog("story", (l) => /^(mind: (progress|say|task|confirm|ask|queued|local)|USER|TIBBY|phone: (EMAIL|TEXT|CALL|tap|type|launch|opened))/.test(l));
 console.log(`story: log ${file}`);
 console.log(`story: ${sim ? "SIMULATED model latencies (fake OpenAI)" : `real OpenAI, key ${redact(env.OPENAI_API_KEY)}`}, ${v2 ? "v2" : "v1"} Mouth, ${hints.length} hint files`);
 if (!sim && !env.OPENAI_API_KEY) {
@@ -49,7 +48,6 @@ const hub = startFakeHub({ port, log: (s) => log(s), flaky: flag("--flaky") ? Nu
 await hub.ready;
 const t0 = Date.now();
 const mind = startMind({ hubUrl: `ws://localhost:${port}`, token: "story", env, hints, log, model, storage: new InMemoryStore() });
-const caller = startFakeCaller({ url: url("caller"), log, stepMs: 1500 });
 await sleep(800);
 hub.notify("com.google.android.gm", "Sarah Chen", "Running late, can we push to 3?");
 hub.notify("com.whatsapp", "Mum", "Call me when you get a chance x");
@@ -143,13 +141,6 @@ if (!only || only === "chain") {
   await sleep(1500);
 }
 
-if (!only || only === "call") {
-  const n = ended().length;
-  const ok = await run("call Alex (AI caller)", "call Alex and tell him I'm running late", () => ended().length > n, 30_000);
-  check("call summary", ok && caller.calls.length > 0, caller.calls[0] ? `to ${caller.calls[0].number}` : "no call");
-  await sleep(1500);
-}
-
 if (!only || only === "ask") {
   const n = ended().length;
   const ok = await run("text Sam (one question, two Sams)", "text Sam I'm running late", () => ended().length > n);
@@ -181,7 +172,6 @@ console.log(`story: ${pass ? "PASS" : "FAIL"} (${results.filter((r) => r.ok).len
 console.log(`story: model calls ${JSON.stringify(counts)}; log ${file}`);
 console.log(`STORY_JSON ${JSON.stringify({ sim, v2, timings, counts })}`);
 mouth.close();
-caller.close();
 mind.stop();
 await hub.close();
 process.exit(pass ? 0 : 1);

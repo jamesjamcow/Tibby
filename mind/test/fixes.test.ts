@@ -68,16 +68,12 @@ test("a true time from a notification is not 'corrected'; an invented one still 
   const t = await setup();
   try {
     t.hub.notify("com.google.android.gm", "Sarah Chen", "Running late, can we push to 3?");
-    t.mouth!.hear("call alex and tell him I'm running late");
-    await answerConfirmV1(t, "yes");
-    await until(() => t.fromMind("say").some((m) => /3:20/.test(m.text)), 4000);
-    await sleep(100);
     t.mouth!.hear("what did Sarah want again?");
     await sleep(150);
     t.mouth!.spoke("Sarah asked if you could push to 3.");
     await sleep(300);
     assert.deepEqual(t.fromMind("correct").map((m) => m.text), [], "3 is true (Sarah's email), so no correction");
-    t.mouth!.hear("and when is Alex expecting me?");
+    t.mouth!.hear("and Alex is expecting me at 3:20, right?");
     await sleep(150);
     t.mouth!.spoke("Alex will see you at 5.");
     assert.ok(await until(() => t.fromMind("correct").some((m) => /3:20, not 5/.test(m.text)), 2000), "5 appears nowhere, so it is corrected");
@@ -100,11 +96,11 @@ test("a sentence that merely contains 'sent' is not a 'done' claim", async () =>
 });
 
 test("naming the wrong person on a call is corrected", async () => {
-  const t = await setup({ contacts: "Alex=+14155550123,Sam=+14155550124", callerStepMs: 400 });
+  const t = await setup({ contacts: "Alex=+14155550123,Sam=+14155550124", timing: { confirmMs: 10_000 } });
   try {
-    t.mouth!.hear("call alex and tell him I'm running late");
-    await answerConfirmV1(t, "yes");
-    await until(() => t.fromMind("call").length > 0, 3000);
+    t.mouth!.hear("call alex");
+    await until(() => t.fromMind("say").some((m) => /Am I good to call Alex\?/.test(m.text)), 6000);
+    await sleep(1600);
     t.mouth!.spoke("Sure, I'm calling Sam for you.");
     assert.ok(await until(() => t.fromMind("correct").some((m) => m.text === "It's Alex, not Sam."), 2000));
   } finally {

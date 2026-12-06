@@ -44,7 +44,7 @@ class HubCoreTest {
 
   @Test fun unknownRoleClosed() {
     val k = HubKit()
-    for (role in listOf("hands", "admin", "")) {
+    for (role in listOf("hands", "admin", "caller", "")) {
       val c = FakeConn()
       assertFalse(k.hub.onOpen(c, "/$role?token=tok"))
       assertEquals(1, c.closes.size)
@@ -66,7 +66,7 @@ class HubCoreTest {
     assertTrue(f[1].getBoolean("mind"))
     assertTrue(f[1].getBoolean("hands"))
     assertFalse(f[1].getBoolean("mouth"))
-    assertFalse(f[1].getBoolean("caller"))
+    assertFalse(f[1].has("caller"))
   }
 
   @Test fun framesBeforeHelloIgnored() {
@@ -112,21 +112,14 @@ class HubCoreTest {
     assertTrue(w.lastPeers().getBoolean("mouth"))
     assertTrue(mouth.ofType("peers").isEmpty()) // peers only go to the mind and watches
 
-    val caller = k.join("caller")
-    assertTrue(m.lastPeers().getBoolean("caller"))
-    assertTrue(w.lastPeers().getBoolean("caller"))
-
     m.clear(); w.clear()
     k.hub.onClose(mouth)
     assertFalse(m.lastPeers().getBoolean("mouth"))
     assertFalse(w.lastPeers().getBoolean("mouth"))
-    assertTrue(w.lastPeers().getBoolean("caller"))
 
     w.clear()
     k.hub.onClose(m)
     assertFalse(w.lastPeers().getBoolean("mind"))
-    k.hub.onClose(caller)
-    assertFalse(w.lastPeers().getBoolean("caller"))
   }
 
   @Test fun closeBeforeHelloDoesNotBroadcast() {
@@ -186,8 +179,8 @@ class HubCoreTest {
     assertEquals(1, k.toHands.size)
   }
 
-  @Test fun secondMouthAndCallerReplaceFirst() {
-    for (role in listOf("mouth", "caller")) {
+  @Test fun secondMouthReplacesFirst() {
+    for (role in listOf("mouth")) {
       val k = HubKit()
       val mind = k.join("mind")
       val a = k.join(role)
@@ -219,17 +212,14 @@ class HubCoreTest {
     assertEquals(listOf(raw), k.toHands)
   }
 
-  @Test fun mindToMouthAndCallerUnchangedWhenConnected() {
+  @Test fun mindToMouthUnchangedWhenConnected() {
     val k = HubKit()
     val m = k.join("mind")
-    val mouth = k.join("mouth"); val caller = k.join("caller")
-    mouth.clear(); caller.clear()
+    val mouth = k.join("mouth")
+    mouth.clear()
     val say = """{"type":"say","to":"mouth","id":"m5","text":"On it.",  "x":1.0}"""
-    val call = """{"type":"call","to":"caller","id":"m9","number":"+14155550123","goal":"g","context":"c"}"""
     k.hub.onMessage(m, say)
-    k.hub.onMessage(m, call)
     assertEquals(listOf(say), mouth.sent)
-    assertEquals(listOf(call), caller.sent)
     assertTrue(k.toHands.isEmpty())
   }
 
@@ -239,7 +229,6 @@ class HubCoreTest {
     val w = k.join("watch")
     w.clear()
     k.hub.onMessage(m, """{"type":"say","to":"mouth","id":"m5","text":"x"}""")
-    k.hub.onMessage(m, """{"type":"call","to":"caller","id":"m9","number":"+1"}""")
     assertTrue(w.ofType("wire").isEmpty())
     // A mouth that later joins doesn't get the dropped frame.
     val mouth = k.join("mouth")
@@ -258,16 +247,14 @@ class HubCoreTest {
     assertTrue(m.closes.isEmpty())
   }
 
-  @Test fun mouthAndCallerGoToMindUnchanged() {
+  @Test fun mouthGoesToMindUnchanged() {
     val k = HubKit()
     val m = k.join("mind")
-    val mouth = k.join("mouth"); val caller = k.join("caller")
+    val mouth = k.join("mouth")
     m.clear()
     val heard = """{"type":"heard","text":"reply to Sarah, tell her 3 works"}"""
-    val status = """{"type":"call_status","re":"m9","status":"dialing"}"""
     k.hub.onMessage(mouth, heard)
-    k.hub.onMessage(caller, status)
-    assertEquals(listOf(heard, status), m.sent)
+    assertEquals(listOf(heard), m.sent)
     // A mouth frame carrying `to` still goes to the mind.
     m.clear()
     val odd = """{"type":"spoke","to":"hands","text":"x"}"""
@@ -298,27 +285,23 @@ class HubCoreTest {
   @Test fun watchGetsWireForEveryDeliveredFrame() {
     val k = HubKit(now = NOW)
     val m = k.join("mind")
-    val mouth = k.join("mouth"); val caller = k.join("caller")
+    val mouth = k.join("mouth")
     val w = k.join("watch")
     w.clear()
 
     val toHands = """{"type":"screen","to":"hands","id":"m1"}"""
     val toMouth = """{"type":"say","to":"mouth","id":"m5","text":"hi"}"""
-    val toCaller = """{"type":"call","to":"caller","id":"m9","number":"+14155550123"}"""
     val fromMouth = """{"type":"say_done","re":"m5"}"""
-    val fromCaller = """{"type":"call_status","re":"m9","status":"dialing"}"""
     val fromHands = """{"type":"act_result","re":"m2","ok":true}"""
     k.hub.onMessage(m, toHands)
     k.hub.onMessage(m, toMouth)
-    k.hub.onMessage(m, toCaller)
     k.hub.onMessage(mouth, fromMouth)
-    k.hub.onMessage(caller, fromCaller)
     k.hub.fromHands(fromHands)
 
     val wires = w.ofType("wire")
     val expected = listOf(
-      Triple("mind", "hands", toHands), Triple("mind", "mouth", toMouth), Triple("mind", "caller", toCaller),
-      Triple("mouth", "mind", fromMouth), Triple("caller", "mind", fromCaller), Triple("hands", "mind", fromHands),
+      Triple("mind", "hands", toHands), Triple("mind", "mouth", toMouth),
+      Triple("mouth", "mind", fromMouth), Triple("hands", "mind", fromHands),
     )
     assertEquals(expected.size, wires.size)
     for ((i, e) in expected.withIndex()) {

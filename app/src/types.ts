@@ -10,4 +10,4 @@ export type KeyValueStore = { getItem(k: string): Promise<string | null>; setIte
 export type MindConfig = PartConfig & { hints: string[]; storage?: KeyValueStore };
 export type Stoppable = { stop(): void };
 export type MouthHandle = Stoppable & { wake(): void };
-export type Part = 'mind' | 'mouth' | 'caller';
+export type Part = 'mind' | 'mouth';

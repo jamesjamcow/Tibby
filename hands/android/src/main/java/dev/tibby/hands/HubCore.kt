@@ -24,8 +24,8 @@ class HubCore(
   @Volatile var observer: ((String, String, JSONObject) -> Unit)? = null
 
   companion object {
-    val ROLES = setOf("mind", "mouth", "caller", "watch")
-    val SINGLE = setOf("mind", "mouth", "caller")
+    val ROLES = setOf("mind", "mouth", "watch")
+    val SINGLE = setOf("mind", "mouth")
     const val CLOSE_REPLACED = 4001
     const val CLOSE_BAD_TOKEN = 4003
 
@@ -47,7 +47,7 @@ class HubCore(
   }
 
   private val clients = HashMap<HubConn, Client>()
-  private val current = HashMap<String, Client>() // mind/mouth/caller -> newest
+  private val current = HashMap<String, Client>() // mind/mouth -> newest
   private val watches = LinkedHashSet<Client>()
   private var lastTask: JSONObject? = null
   private var lastPlan: JSONObject? = null
@@ -123,7 +123,6 @@ class HubCore(
     put("hands", handsOn)
     put("mind", current.containsKey("mind"))
     put("mouth", current.containsKey("mouth"))
-    put("caller", current.containsKey("caller"))
     put("watch", watches.size)
   }
 
@@ -175,7 +174,7 @@ class HubCore(
         mirror("mind", "hands", o)
         try { toHands(text) } catch (e: Exception) { log("hands handler failed: ${e.message}") }
       }
-      "mouth", "caller" -> {
+      "mouth" -> {
         val target = current[to] ?: return
         send(target, text)
         mirror("mind", to, o)

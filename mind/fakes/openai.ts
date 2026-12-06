@@ -188,13 +188,13 @@ function route(user: string, system = ""): any {
       ],
     };
   }
-  const call = /^(?:call|phone|ring)\s+(\w+)(?:\s+(?:and|to)\s+(.*))?$/.exec(h);
+  const call = /^(?:call|phone|ring)\s+(\w+)$/.exec(h);
   if (call) {
     const name = call[1][0].toUpperCase() + call[1].slice(1);
     return {
       ...NONE,
       route: "tasks",
-      tasks: [{ title: `Call ${name}`, goal: call[2] ?? "Say hello.", done_say: "", shortcut_id: call[2] ? "call.ai" : "phone.dial", slots: [{ name: "to", value: name }, { name: "goal", value: call[2] ? `${call[2]}.` : "" }], app: "", subgoals: [] }],
+      tasks: [{ title: `Call ${name}`, goal: `Start a phone call to ${name}`, done_say: "", shortcut_id: "phone.dial", slots: [{ name: "to", value: name }], app: "", subgoals: [] }],
     };
   }
   const email = /e-?mail\s+(?:to\s+)?(\w+)\s+(?:saying|that)\s+(.+)$/.exec(h);

@@ -91,54 +91,12 @@ test("phone not ready: Tibby says so and no task starts", async () => {
   }
 });
 
-test("call: confirmed, placed through the Caller, status whispered, summary said", async () => {
+test("call: unknown contact gets 'no number', nothing dialed", async () => {
   const t = await setup();
   try {
-    t.mouth!.hear("call alex and tell him I'm running late");
-    assert.ok(await answerConfirmV1(t, "yes"));
-    assert.ok(await until(() => t.fromMind("say").some((m) => /3:20/.test(m.text)), 5000), "summary spoken");
-    const call = t.fromMind("call")[0];
-    assert.equal(call.number, "+14155550123");
-    assert.match(call.goal, /running late/);
-    assert.ok(t.fromMind("whisper").some((m) => /dialing/.test(m.text)), "status whispered");
-    assert.ok(t.tasks().some((m) => m.title === "Call Alex" && m.status === "done"));
-    assert.equal(t.ai.count("route"), 0, "local shortcut");
-  } finally {
-    await t.close();
-  }
-});
-
-test("call: unknown contact gets 'no number', no call placed", async () => {
-  const t = await setup();
-  try {
-    t.mouth!.hear("call zed and tell him hi");
+    t.mouth!.hear("call zed");
     assert.ok(await until(() => t.fromMind("say").some((m) => /don't have a number for Zed/.test(m.text))));
-    assert.equal(t.fromMind("call").length, 0);
-  } finally {
-    await t.close();
-  }
-});
-
-test("call: Caller absent means Tibby says he can't call", async () => {
-  const t = await setup({ caller: false });
-  try {
-    t.mouth!.hear("call alex and tell him hi");
-    assert.ok(await until(() => t.fromMind("say").some((m) => /can't make calls/.test(m.text))));
-  } finally {
-    await t.close();
-  }
-});
-
-test("stop during a call hangs it up", async () => {
-  const t = await setup({ callerStepMs: 400 });
-  try {
-    t.mouth!.hear("call alex and tell him I'm running late");
-    assert.ok(await answerConfirmV1(t, "yes"));
-    assert.ok(await until(() => t.fromMind("call").length === 1, 3000));
-    t.mouth!.hear("stop");
-    assert.ok(await until(() => t.fromMind("hangup").length === 1, 2000), "hangup sent");
-    assert.equal(t.fromMind("hangup")[0].re, t.fromMind("call")[0].id);
-    assert.ok(await until(() => t.tasks().some((m) => m.status === "cancelled"), 2000));
+    assert.ok(!t.fromMind("act").some((m) => /^tel:/.test(String(m.uri ?? ""))));
   } finally {
     await t.close();
   }

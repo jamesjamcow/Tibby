@@ -61,8 +61,7 @@ export type MindConfig = {
 export type Timing = {
   actMs: number;
   sayMs: number;
-  callMs: number;
-  /** Idle time with no user speech and no task/call before `sleep`. */
+  /** Idle time with no user speech and no task before `sleep`. */
   sleepMs: number;
   /** A screen read older than this is read again before tapping a node on it. */
   staleMs: number;
@@ -95,7 +94,6 @@ export type Timing = {
 export const DEFAULT_TIMING: Timing = {
   actMs: 10_000,
   sayMs: 15_000,
-  callMs: 180_000,
   sleepMs: 10_000,
   staleMs: 2_500,
   goodbyeMs: 3_000,
@@ -253,7 +251,7 @@ export type ScriptStep = {
 };
 
 export type TaskPlan = {
-  kind: "phone" | "call";
+  kind: "phone";
   title: string;
   goal: string;
   subgoals: SubgoalSpec[];
@@ -261,7 +259,6 @@ export type TaskPlan = {
   slots?: Record<string, string>;
   /** The contact the Mind resolved for this task, named in its confirmation. */
   recipient?: { name: string };
-  call?: { name: string; number: string; goal: string };
   /** What Tibby says when it is done ("Sent it to Sam."). */
   doneSay?: string;
   /** Set when the task can't run at all (e.g. no number): Tibby says this instead. */

@@ -82,7 +82,7 @@ export async function ensureToken(env: Record<string, string>): Promise<Record<s
 
 export async function loadSwitches(): Promise<Switches> {
   const get = async (p: Part) => (await SecureStore.getItemAsync(switchKey(p))) !== 'off';
-  return { mind: await get('mind'), mouth: await get('mouth'), caller: await get('caller') };
+  return { mind: await get('mind'), mouth: await get('mouth') };
 }
 
 export async function saveSwitch(part: Part, on: boolean): Promise<void> {

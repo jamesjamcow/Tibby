@@ -4,7 +4,6 @@ import { Mouth } from "./mouth";
 import { openAIVoice } from "./openai";
 import { LiveMouth, decideTurn } from "./live";
 import { liveVoice } from "./live-webrtc";
-import { startCallerWith } from "./caller";
 import type { Frame } from "./hub";
 import type { VoiceFactory } from "./voice";
 import { voiceChoice } from "./vendors";
@@ -77,12 +76,6 @@ export function startMouth(config: Config): { wake(): void; stop(): void; status
       return mouth.status === "asleep" ? "idle" : mouth.status;
     },
   };
-}
-
-/** Connects to the hub as `caller`. Every call is a dry run unless env.CALLER_DRY_RUN is exactly "0". */
-export function startCaller(config: Config): { stop(): void } {
-  const { stop } = startCallerWith({ hubUrl: config.hubUrl, token: config.token, log: config.log, env: config.env });
-  return { stop };
 }
 
 export { Mouth } from "./mouth";

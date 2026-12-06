@@ -2,7 +2,7 @@
   "name": "tibby-mouth",
   "version": "0.1.0",
   "private": true,
-  "description": "Tibby's voice (OpenAI Realtime) and the Caller (GPT-Live over SIP), for the Tibby Expo app.",
+  "description": "Tibby's voice (OpenAI Realtime), for the Tibby Expo app.",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {

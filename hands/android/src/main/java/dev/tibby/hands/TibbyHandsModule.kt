@@ -85,7 +85,6 @@ class TibbyHandsModule : Module() {
           "hands" to (HandsService.instance != null),
           "mind" to (peers?.optBoolean("mind") ?: false),
           "mouth" to (peers?.optBoolean("mouth") ?: false),
-          "caller" to (peers?.optBoolean("caller") ?: false),
           "watch" to (peers?.optInt("watch") ?: 0),
         ),
       )

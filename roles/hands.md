@@ -62,13 +62,13 @@ Start this as soon as Job 1's "Done when" is met. Don't wait for the other parts
 2. **Stand-ins.** Until `mind/` or `mouth/` exists in the repo with the entry points the contract names, use a tiny stand-in for it inside `app/`, so the app always builds. After each `git pull`, swap in whichever real package has arrived, follow its `MERGE.md`, and rebuild. Treat every build failure from a newly arrived package as yours to solve. If the fix belongs in their folder, write exactly what they should change in `app/MERGE-ISSUES.md`, and work around it in `app/` meanwhile.
 3. **What the app does when it starts:**
    - It loads the stored settings, generates a random `HUB_TOKEN` if there isn't one, and calls `configure`.
-   - It starts the Mind, the Mouth and the Caller with the contract's `config`: the hub URL `ws://127.0.0.1:8765`, the token, the stored `env`, and a `log` function. The Mind also gets the hint files as `hints`.
+   - It starts the Mind and the Mouth with the contract's `config`: the hub URL `ws://127.0.0.1:8765`, the token, the stored `env`, and a `log` function. The Mind also gets the hint files as `hints`.
    - **Opening the app starts Tibby.** Each time the app comes to the front and its settings are complete, it calls the Mouth's `wake()`, then `moveToBack()`. This is what the phone's side button triggers.
    - Opening the app from its notification shows the settings screen instead, and doesn't wake Tibby.
 4. **Staying alive.** The app must keep working while Gmail or any other app is on screen. Run a foreground service with a notification from the moment Tibby wakes, with the microphone type the Mouth's `MERGE.md` asks for. Confirm with a long task that the JavaScript side keeps running in the back, and that it still works with the screen having been off. If it doesn't hold, find out why and fix it, because the demo depends on it.
 5. **Settings screen:**
    - The permission checklist from your test app, plus microphone.
-   - Switches to turn the Mind, the Mouth and the Caller on and off one at a time, so each can be tested alone.
+   - Switches to turn the Mind and the Mouth on and off one at a time, so each can be tested alone.
    - Status lights from `peers`.
    - The hub token, shown so a laptop tool can use it.
    - The last 200 log lines.

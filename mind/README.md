@@ -23,14 +23,14 @@ const mind = startMind({ hubUrl: "ws://127.0.0.1:8765", token, env, log, hints, 
 8. **Confirmation** only before critical steps (contacting anyone, known contacts too; posting; sharing files; paying, buying, ordering, booking; deleting for good), with one templated question ("Here's the email to Hamza. Am I good to send?", `src/confirm.ts`) that never reads the draft. `confirm_request` → `confirm_reply` ok (from a GPT Live Mouth with Decisions, `ok` alone; otherwise `ok` **and** an affirmative raw transcript). "No, change X" edits the draft and asks again; no or silence deletes the draft. `MIND_CONFIRM=always|never`.
 9. **Taught skills** (`src/teach.ts`, `src/script.ts`): "I'm going to show you how to add a project" → Hands reports what the user does → the demo becomes a skill with slots, matched locally or through the router like any shortcut, replayed step by step in code with a check after each, and finished by the executor (with the demo as its guide) when the screen no longer matches. See `TEACHING.md`.
 10. **Questions** (`src/ask.ts`), only when a guess would matter. Three places can ask, through one `ask_request` → `ask_reply` round trip: code (a shortcut is about to act on a first name two contacts share: "Which Sam?"), the router (route `ask`, before anything starts) and the executor or escalation (status `ask`, a choice the screen shows). A question is one spoken line with up to four options, the Mind's own pick first. The answer is read in code from the user's own words (a label, "the second one", "option B", "you pick", "never mind"); a picked option costs no model call. Anything else ("oh, you know what you should do...") goes to the router: as the answer to its question, or as a change to the running task. Limits: `MIND_ASK_MAX` questions (default 1) per request before it starts and per task while it runs; a picked option is remembered and not asked again; no answer in 30 s means the first option; irreversible steps still get their confirmation.
-11. **Calls** go through the Caller (`call`, `hangup`). Notifications digest on wake, corrections, sleeping: as in v1.
+11. Notifications digest on wake, corrections, sleeping: as in v1. Tibby never talks on a phone call himself: "call Mom" opens the dialer for the user (`phone.dial`).
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/index.ts` | `startMind(config)`. |
-| `src/brain.ts` | Orchestrator: input, routing, the queue, sub-goals, confirmations, barge-in, calls, corrections, sleeping. |
+| `src/brain.ts` | Orchestrator: input, routing, the queue, sub-goals, confirmations, barge-in, corrections, sleeping. |
 | `src/exec.ts` | Direct acts, the grounded multi-action executor, expect checks, escalation. |
 | `src/ask.ts` | Questions to the user: the spoken form, and reading the answer (option, free speech, never mind). |
 | `src/shortcuts.ts` | The shortcut index (intents, slots, local matcher, router catalogue). |
@@ -44,7 +44,7 @@ const mind = startMind({ hubUrl: "ws://127.0.0.1:8765", token, env, log, hints, 
 | `src/prompts.ts` | Instructions and JSON schemas for router, executor, escalation, check. |
 | `src/screen.ts` | Screen descriptions, fingerprints, code checks, stable targets. |
 | `src/hub.ts` | WebSocket client with the contract's reconnect and close-code rules. |
-| `fakes/` | Pretend hub + phone (Hands v2 additions, `legacy` mode), pretend Mouth (v1/v2), pretend Caller, scripted fake OpenAI. |
+| `fakes/` | Pretend hub + phone (Hands v2 additions, `legacy` mode), pretend Mouth (v1/v2), scripted fake OpenAI. |
 | `scripts/` | Laptop runner and `npm run story`. |
 | `test/` | `npm test`, no API key: everything against the fakes. |
 | `PROTOCOL-V2.md` | The new messages, for the contract. |
@@ -57,14 +57,14 @@ cd mind && npm ci
 npm run story:sim                # the demo against the fakes with simulated model latencies; timing table
 npm run story                    # same with the real models (needs OPENAI_API_KEY)
 npm run story -- --sim --v1      # with a v1 Mouth (heard/say)
-npm run story -- --sim --only email   # one part: digest | email | recipe | shortcut | chain | call | ask | stop
+npm run story -- --sim --only email   # one part: digest | email | recipe | shortcut | chain | ask | stop
 npm run apps                     # a phone on USB: its installed apps -> MIND_APPS in the root .env (read-only on the phone)
 npm run route:eval               # the REAL router model on 23 requests x phones with different apps; a few cents (needs OPENAI_API_KEY)
 npm run teach:bench              # teaching: pixels vs script vs guided vs hybrid on the pretend phone (table in TEACHING.md)
 npm run teach:phone              # teaching on a real phone/emulator over adb: a lesson in Google Contacts, then "add a contact called ..."
 ```
 
-By hand, in four terminals: `npm run hub`, `npm run mind`, `npm run caller`, `npm run mouth` (type what the user says). Hub commands: `notify <app> | <title> | <text>`, `hands on|off`, `where`, `sent`, `reset`, `popup`. Against the real phone hub: `adb forward tcp:8765 tcp:8765`, then `npm run mind`.
+By hand, in three terminals: `npm run hub`, `npm run mind`, `npm run mouth` (type what the user says). Hub commands: `notify <app> | <title> | <text>`, `hands on|off`, `where`, `sent`, `reset`, `popup`. Against the real phone hub: `adb forward tcp:8765 tcp:8765`, then `npm run mind`.
 
 ## Settings
 

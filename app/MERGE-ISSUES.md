@@ -42,4 +42,3 @@ What happened on wake:
 
 Issue for Mind (James C): when every model call fails, the Mind never sends `sleep`, so the Mouth session (and the microphone, streaming the room to the voice vendor) stayed live until the app was force-stopped. Suggested fix: the 20 s idle → `sleep` timer should run regardless of model errors (an error turn counts as "no task in progress"). The Mouth's own 5-minute backstop is the only other end.
 
-Not in `.env` yet (only needed for real calls, `CALLER_DRY_RUN=1` meanwhile): `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD` (`mouth/README.md`, "Caller on OpenAI").

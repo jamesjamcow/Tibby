@@ -1,11 +1,11 @@
 # Merging tibby-mouth into the final app
 
-## 0. OpenAI Realtime voice and the OpenAI caller
+## 0. OpenAI Realtime voice
 
 - **React Native libraries:** `src/openai.ts` uses `@livekit/react-native-webrtc` (RTCPeerConnection, microphone, data channel) and `@livekit/react-native` (AudioSession: Bluetooth, then headset, then speaker). Permissions, plugins and the foreground service are below.
 - **App tsconfig:** bare imports from `../mouth/src` resolve through `paths`; `app/tsconfig.json` now maps `@livekit/react-native` and `@livekit/react-native-webrtc` to `app/node_modules` (done).
-- **Env** (all through `config.env`): `OPENAI_API_KEY` (the Mouth mints a short-lived Realtime client secret from it on the phone, for now; the key never leaves the phone except to api.openai.com), optional `MOUTH_VOICE_MODEL` (default `gpt-realtime-2.1-mini`), `MOUTH_VOICE` (default `marin`), `MOUTH_TRANSCRIBE_MODEL` (default `gpt-live-transcribe`). Caller: `CALLER_MODEL`, `CALLER_VOICE`, `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD`, `CALLER_SUMMARY_MODEL`, `CALLER_OWNER_NAME`, `OWNER_NUMBER` (caller number on the SIP trunk), `CALL_ALLOWLIST`, `CALLER_DRY_RUN` (default 1).
-- **Network:** HTTPS and WebRTC (UDP) to api.openai.com; WSS to api.openai.com for the caller's sideband.
+- **Env** (all through `config.env`): `OPENAI_API_KEY` (the Mouth mints a short-lived Realtime client secret from it on the phone, for now; the key never leaves the phone except to api.openai.com), optional `MOUTH_VOICE_MODEL` (default `gpt-realtime-2.1-mini`), `MOUTH_VOICE` (default `marin`), `MOUTH_TRANSCRIBE_MODEL` (default `gpt-live-transcribe`).
+- **Network:** HTTPS and WebRTC (UDP) to api.openai.com.
 - Keep `@livekit/react-native-expo-plugin`: it configures WebRTC.
 - **Check on the phone:** Tibby plays through the earbuds; `say`/`progress` start within ~1 s; the mic closes after a command and reopens for a confirmation question and for a question with options (again once Tibby has finished reading it out).
 
@@ -69,21 +69,16 @@ module.exports = config;
 ## 4. Wiring
 
 ```ts
-import { startMouth, startCaller } from "tibby-mouth";
+import { startMouth } from "tibby-mouth";
 
 const config = { hubUrl: "ws://127.0.0.1:8765", token: env.HUB_TOKEN, env, log };
 const mouth = startMouth(config);   // connects as `mouth`
-const caller = startCaller(config); // connects as `caller`; dry run unless env.CALLER_DRY_RUN === "0"
 // Request RECORD_AUDIO before the first wake().
 mouth.wake();                       // each time the app is opened (side button)
-// on shutdown: mouth.stop(); caller.stop();
+// on shutdown: mouth.stop();
 ```
 
-`env` must contain `OPENAI_API_KEY` (Mouth and Caller). The Caller also reads the `CALLER_*` settings, `OWNER_NUMBER`, `CALL_ALLOWLIST` and `CALLER_DRY_RUN` from `env` (section 0).
-
-- The Caller uses only `fetch`, `WebSocket` and timers (no Node libraries), talking to `https://api.openai.com` (HTTPS, and WSS for the sideband): no extra permissions or config plugins beyond `INTERNET`.
-- **`CALLER_DRY_RUN` defaults to 1.** Every call is faked unless `env.CALLER_DRY_RUN` is exactly `"0"`. Leave it at 1 until the human chooses to place a real call.
-- The phone carries no call audio: GPT-Live and the SIP trunk do. The app only follows the call over the sideband WebSocket, which the keep-alive service (section 5) keeps running in the back.
+`env` must contain `OPENAI_API_KEY` (section 0).
 
 ## 5. Working from the back (tested)
 

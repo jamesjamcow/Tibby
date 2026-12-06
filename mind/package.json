@@ -12,7 +12,6 @@
   "scripts": {
     "hub": "tsx fakes/hub.ts",
     "mouth": "tsx fakes/mouth.ts",
-    "caller": "tsx fakes/caller.ts",
     "mind": "tsx scripts/run.ts",
     "story": "tsx scripts/story.ts",
     "story:sim": "tsx scripts/story.ts --sim",

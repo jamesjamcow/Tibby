@@ -2,8 +2,8 @@
 // code-checked `done_when`s, and runs them one at a time: shortcut intents first, saved recipes
 // next, grounded multi-action batches from the exec model last, escalating to the vision model
 // when stuck. Irreversible steps wait for a confirmation, and a choice only the user can make
-// becomes one spoken question with options (src/ask.ts). Also: notifications, calls through the
-// Caller, corrections, sleeping, and the v1 Mouth messages for compatibility.
+// becomes one spoken question with options (src/ask.ts). Also: notifications, corrections,
+// sleeping, and the v1 Mouth messages for compatibility.
 
 import type { Confirm, HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
 import { confirmLine, namesPerson } from "./confirm";
@@ -108,7 +108,6 @@ type Task = {
   missingApps?: string[];
   cancelSignal: Promise<void>;
   fireCancel: () => void;
-  callId?: string;
 };
 
 const CANCEL_RE = /\b(stop|cancel|never ?mind|abort|forget it|don'?t do (it|that))\b/i;
@@ -143,7 +142,7 @@ export function isAffirmative(heard: string): boolean {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Brain {
-  peers = { hands: false, mouth: false, caller: false };
+  peers = { hands: false, mouth: false };
   /** The Mouth speaks protocol v2 (request/confirm/progress). Learned from `voice_caps` or a v2 message. */
   mouthV2 = false;
   awake = false;
@@ -404,7 +403,7 @@ export class Brain {
     switch (m.type) {
       case "peers": {
         const handsWas = this.peers.hands;
-        this.peers = { hands: !!m.hands, mouth: !!m.mouth, caller: !!m.caller };
+        this.peers = { hands: !!m.hands, mouth: !!m.mouth };
         if (!m.mouth) {
           this.awake = false;
           this.mouthV2 = false;
@@ -418,7 +417,6 @@ export class Brain {
         if (!m.hands) for (const id of [...this.handsWaits]) this.o.hub.cancelWait(id);
         if (!m.hands && this.teaching?.phase === "watching") void this.endTeach(this.teaching.actions > 0);
         if (!handsWas && m.hands) void this.askCaps().then(() => Promise.all([this.askApps(), this.askContacts()]));
-        if (!m.caller && this.current?.callId) this.o.hub.cancelWait(this.current.callId);
         break;
       }
       case "voice_caps":
@@ -499,12 +497,6 @@ export class Brain {
         break;
       case "spoke":
         if (typeof m.text === "string") this.onSpoke(m.text);
-        break;
-      case "call_status":
-        if (this.current?.callId && m.re === this.current.callId && typeof m.status === "string") {
-          const name = this.current.plan.call?.name ?? "them";
-          this.progress(this.current, `Call to ${name}: ${m.status}.`, "silent");
-        }
         break;
       default:
         break;
@@ -925,7 +917,7 @@ export class Brain {
       // router didn't choose has its own line too.
       if (!("error" in p)) return { ...p, said, ...(t.done_say && !rerouted && id !== "alarm.set" ? { doneSay: String(t.done_say) } : {}) } as TaskPlan;
       this.o.log(`mind: shortcut ${id} rejected its slots (${p.error}); using the router's sub-goals`);
-      if (id === "call.ai" || id === "phone.dial" || id === "sms.send") {
+      if (id === "phone.dial" || id === "sms.send") {
         // No number: say so instead of driving the screen.
         const who = /^no number for (.+)$/.exec(p.error)?.[1];
         return { kind: "phone", title: String(t.title || "Task"), goal: String(t.goal || ""), subgoals: [], failSay: who ? `I don't have a number for ${who}.` : cap(p.error) + "." } as TaskPlan;
@@ -1107,7 +1099,6 @@ export class Brain {
   private async runTask(task: Task): Promise<void> {
     const plan = task.plan;
     if ((plan as any).failSay) return this.finishTask(task, "failed", (plan as any).failSay);
-    if (plan.kind === "call") return this.runCall(task);
     if (!this.peers.hands) {
       this.addFact(`Couldn't start "${plan.title}": the phone wasn't ready.`);
       return this.finishTask(task, "failed", "The phone isn't ready yet, so I can't do that right now.", false);
@@ -1836,10 +1827,6 @@ export class Brain {
     if (t) {
       t.cancelled = true;
       t.quiet = quiet;
-      if (t.callId) {
-        this.o.log(`mind: hanging up ${t.callId}`);
-        this.send({ type: "hangup", to: "caller", re: t.callId });
-      }
       if (!quiet && !this.mouthV2) this.send({ type: "hush", to: "mouth" });
       if (this.pendingConfirm?.task === t) this.pendingConfirm.resolve({ ok: false, heard: "" });
       t.fireCancel();
@@ -1860,46 +1847,6 @@ export class Brain {
     return [this.current, ...this.queue].filter(Boolean).map((t) => ({ task: t!.id, title: t!.plan.title, status: t!.status }));
   }
 
-  // ---------- calls ----------
-
-  private async runCall(task: Task): Promise<void> {
-    const c = task.plan.call!;
-    if (!this.peers.caller) {
-      this.addFact(`Couldn't call ${c.name}: the calling part wasn't connected.`);
-      return this.finishTask(task, "failed", `I can't make calls right now, so I couldn't ring ${c.name}.`, false);
-    }
-    this.watch({ type: "task", task: task.id, title: task.plan.title, status: "started" });
-    this.publishPlan(task);
-    this.taskUpdate(task, "running");
-    this.setStep(task, 1, "running");
-    const ok = await this.confirmGate(task, task.plan.subgoals[0]?.confirm ?? { impact: "call", to: c.name });
-    if (!ok && task.editing !== undefined && !task.cancelled && !this.stopped) return (await this.applyEdit(task)) ? this.runTask(task) : this.finishCancelled(task);
-    if (!ok || task.cancelled) return this.finishCancelled(task);
-    const id = this.o.hub.nextId();
-    task.callId = id;
-    const result = this.o.hub.waitFor(id, this.o.timing.callMs);
-    this.send({ type: "call", to: "caller", id, number: c.number, goal: c.goal, context: `You are calling on behalf of the phone's owner. ${c.name} is someone they know.` });
-    this.o.log(`mind: calling ${c.name}: ${c.goal}`);
-    this.narrate(`I'm calling ${c.name} now.`);
-    const r = await Promise.race([result, task.cancelSignal.then(() => CANCELLED)]);
-    if (r === CANCELLED || task.cancelled) {
-      this.o.hub.cancelWait(id);
-      return this.finishCancelled(task);
-    }
-    const res = r as Msg | null;
-    let line: string;
-    let good = false;
-    if (!res) line = `The call to ${c.name} didn't finish in time, so I don't know how it went.`;
-    else if (res.ok) {
-      good = true;
-      const summary = String(res.summary ?? "").trim();
-      const first = c.name.split(/\s+/)[0].toLowerCase();
-      line = !summary ? `I spoke to ${c.name} and the call went fine.` : summary.toLowerCase().includes(first) ? summary : `I spoke to ${c.name}: ${summary}`;
-    } else line = `I couldn't get through to ${c.name}: ${callError(String(res.error ?? "failed"))}.`;
-    this.setStep(task, 1, good ? "done" : "failed");
-    return this.finishTask(task, good ? "done" : "failed", line);
-  }
-
   // ---------- corrections (cheap, rule-based) ----------
 
   private onSpoke(text: string) {
@@ -1918,11 +1865,6 @@ export class Brain {
     if (t && !t.correctedOnce && t.plan.kind === "phone" && DONE_RE.test(text) && !/\b(not|n't|almost|until|once|when|soon)\b/i.test(text)) {
       t.correctedOnce = true;
       this.correct(`That isn't finished yet; I'm still working on: ${t.plan.title}.`);
-      return;
-    }
-    if (t?.plan.kind === "call" && !t.correctedOnce && /\b(said|says|told me|agreed|picked up|answered)\b/i.test(text)) {
-      t.correctedOnce = true;
-      this.correct(`The call to ${t.plan.call!.name} is still going; I don't know what they said yet.`);
       return;
     }
     const wrong = this.wrongName(text);
@@ -1951,7 +1893,7 @@ export class Brain {
   private wrongName(text: string): { right: string; said: string } | null {
     const t = this.current;
     if (!t || t.correctedName) return null;
-    const about = t.plan.kind === "call" ? t.plan.call!.name : `${t.plan.title} ${t.plan.goal}`;
+    const about = `${t.plan.title} ${t.plan.goal}`;
     const people = new Set<string>();
     for (const c of this.ownContacts()) people.add(c.name.split(/\s+/)[0]);
     for (const n of this.notifications) {
@@ -2073,19 +2015,6 @@ function ago(at: number): string {
   if (s < 90) return "just now";
   const m = Math.round(s / 60);
   return m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
-}
-
-function callError(e: string): string {
-  switch (e) {
-    case "no_answer":
-      return "nobody answered";
-    case "busy":
-      return "the line was busy";
-    case "not_allowed":
-      return "that number isn't on the allowed list";
-    default:
-      return "the call failed";
-  }
 }
 
 function words(s: string): string[] {

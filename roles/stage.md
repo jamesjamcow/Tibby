@@ -17,14 +17,13 @@ You're building everything that makes Tibby look good and easy to follow: a live
 
 1. **`stage/dashboard/replay.mjs`**, a Node script that pretends to be the hub on port 8765 so you can build with nothing else running:
    - It accepts connections on `/watch` with any token and plays back `stage/dashboard/story.jsonl` on a loop with realistic timing.
-   - Write `story.jsonl` yourself, one `watch` message per line, covering the whole demo: the parts connecting (`peers`), Tibby starting up (`wake`), a notification digest, the email reply with its plan and steps, then the phone call and its summary. Use the contract for the exact message shapes.
+   - Write `story.jsonl` yourself, one `watch` message per line, covering the whole demo: the parts connecting (`peers`), Tibby starting up (`wake`), a notification digest, and the email reply with its plan and steps. Use the contract for the exact message shapes.
 2. **`stage/dashboard/index.html`**, a single page that connects to the hub's `/watch` path and shows what Tibby is doing, live. It is opened straight from disk on a laptop, with no web server. On demo day the hub is on the phone, and the laptop reaches it over USB after `adb forward tcp:8765 tcp:8765`. It will be on a projector and in the demo video, so it has to read from across a room.
    - **Conversation:** what the user said (`heard`) and what Tibby said (`spoke`), as a running transcript.
    - **Current task:** its title and status.
    - **Plan:** each step with what it does and why, ticking off as `step` messages arrive. This is the centrepiece.
    - **Phone feed:** each action sent to the phone, in plain words, such as "Tap Reply" or "Swipe left".
-   - **Call:** the status while a call is live, then the summary.
-   - **Connection lights** for Hands, Mind, Mouth and Caller, from the `peers` message.
+   - **Connection lights** for Hands, Mind and Mouth, from the `peers` message.
    - The hub address and token come from the page's URL, like `index.html?hub=ws://localhost:8765&token=...`. Reconnect automatically.
    - Check the layout yourself: if Chrome is installed, take headless screenshots while the replay runs and look at them.
 3. **`stage/hints/`**: one short Markdown file per app, named after the app, for Gmail, Messages, WhatsApp, Chrome, Maps, Spotify and Settings, plus `home.md` for the Samsung home screen itself: swiping between pages, folders, the app drawer, and what an app icon's label looks like. Each file explains in a few plain lines how to get common things done by reading on-screen labels: what the buttons are called, where they sit, and what tends to go wrong. The brain reads these files as they are, so write them as instructions to an assistant that can only see text labels and tap them. Put the labels you're least sure of in `stage/hints/TO-CHECK.md`, one per line, as "App: the label you expect, and where". The Hands part checks that list against the real phone and writes back to its own folder, in `hands/HINTS-CHECK.md`. After each `git pull`, if that file exists, fix your hints from it.

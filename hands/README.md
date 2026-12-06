@@ -4,7 +4,7 @@ Tibby's hands on the phone. An Expo native module (Kotlin) that gives the app:
 
 - an **accessibility service** (`HandsService`) that reads the screen and taps, swipes, types,
   presses keys and launches apps;
-- the **hub**, a WebSocket server on `ws://127.0.0.1:8765` that the Mind, Mouth, Caller and watch
+- the **hub**, a WebSocket server on `ws://127.0.0.1:8765` that the Mind, Mouth and watch
   clients connect to (CONTRACT.md "Connecting", "Routing"). It runs inside the accessibility service;
 - a **cursor overlay** that glides to each target before acting;
 - a **notification listener** that forwards notifications to the Mind;
@@ -172,7 +172,7 @@ else `dev`. For the test app use `HUB_TOKEN=dev` if your `.env` holds the final 
 | `node tools/drive.mjs demo --dry` (at the prompt: `demo --dry`) | Scenic route to Gmail, reply to the newest email from `HANDS_TEST_SENDER`; `--dry` discards instead of sending |
 | `node tools/fakehub.mjs [--port 8765] [--token dev]` | A laptop fake of the phone hub with a fake Samsung home screen and Gmail |
 | `node tools/hub-test.mjs --fake` | Routing test against a fakehub it starts itself |
-| `node tools/hub-test.mjs --url ws://127.0.0.1:8765` | Same test against the phone (after `adb forward tcp:8765 tcp:8765`). It takes over the mind/mouth/caller slots, so restart any real Mind/Mouth afterwards |
+| `node tools/hub-test.mjs --url ws://127.0.0.1:8765` | Same test against the phone (after `adb forward tcp:8765 tcp:8765`). It takes over the mind/mouth slots, so restart any real Mind/Mouth afterwards |
 | `tools/grant.sh <app id>` | Grants every permission adb can, verifies, lists what needs the human |
 
 ### Without a phone

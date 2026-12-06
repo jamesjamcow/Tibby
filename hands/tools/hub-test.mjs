@@ -6,7 +6,7 @@
 //   node hands/tools/hub-test.mjs --url ws://127.0.0.1:8765
 //
 // URL: --url, else HUB_URL, else ws://127.0.0.1:8765. Token: HUB_TOKEN env, root .env, else "dev".
-// Against the phone this connects its own mind/mouth/caller, which replaces (4001) any real
+// Against the phone this connects its own mind/mouth, which replaces (4001) any real
 // Mind or Mouth that is connected: they will not reconnect until restarted.
 // The hands checks (screen, bad act) only read the screen; nothing is tapped.
 import { after, before, test } from 'node:test';
@@ -136,7 +136,7 @@ test('hello gets welcome v1, and mind gets peers straight after', async () => {
   const p = await m.next(is('peers'), 3000, 'peers');
   assert.equal(p.mind, true);
   assert.equal(typeof p.hands, 'boolean');
-  for (const k of ['mouth', 'caller']) assert.equal(typeof p[k], 'boolean', `peers.${k}`);
+  assert.equal(typeof p.mouth, 'boolean', 'peers.mouth');
   m.close(); await m.closed();
 });
 
@@ -199,21 +199,6 @@ test('mind -> mouth delivered unchanged; mouth -> mind delivered; watch gets wir
   await Promise.all([watch.closed(), mind.closed()]);
 });
 
-test('caller frames route both ways too', async () => {
-  const mind = await joined('mind');
-  const caller = await joined('caller');
-  const id = `c${uid()}`;
-  const call = { type: 'call', to: 'caller', id, number: '+14155550123', goal: 'test only, do not dial', context: 'hub-test' };
-  // A real Caller would dial: only send this to our own test caller socket, which just echoes.
-  mind.send(call);
-  assert.deepEqual(strip(await caller.next(is('call', { id }), 3000, 'call')), call);
-  caller.send({ type: 'call_result', re: id, ok: false, error: 'not_allowed' });
-  const r = await mind.next(is('call_result', { re: id }), 3000, 'call_result');
-  assert.equal(r.error, 'not_allowed');
-  caller.close(); mind.close();
-  await Promise.all([caller.closed(), mind.closed()]);
-});
-
 test('frames to watch go to every watch, not mirrored; a new watch gets the remembered task and plan', async () => {
   const mind = await joined('mind');
   const w1 = await joined('watch');
@@ -251,16 +236,16 @@ test('frames to a part that is not connected are dropped (no wire copy, no late 
   const mind = await joined('mind');
   await mind.next(is('peers'), 3000, 'peers');
   const peers = await (async () => { await sleep(200); return [...mind.frames].reverse().find(is('peers')); })();
-  if (peers.caller) {
-    // A real Caller is connected; it would receive this. Skip rather than message it.
-    console.log('# caller is connected on this hub: skipping the dropped-frame check for caller');
+  if (peers.mouth) {
+    // A real Mouth is connected; it would receive this. Skip rather than message it.
+    console.log('# mouth is connected on this hub: skipping the dropped-frame check for mouth');
   } else {
     const id = `d${uid()}`;
-    mind.send({ type: 'call', to: 'caller', id, number: '+10000000000', goal: 'must be dropped' });
+    mind.send({ type: 'whisper', to: 'mouth', id, text: 'must be dropped' });
     await watch.none((f) => f.type === 'wire' && f.msg?.id === id, 500, 'wire copy of a dropped frame');
-    const caller = await joined('caller');
-    await caller.none((f) => f.type === 'call' && f.id === id, 500, 'late delivery of a dropped frame');
-    caller.close(); await caller.closed();
+    const late = await joined('mouth');
+    await late.none((f) => f.type === 'whisper' && f.id === id, 500, 'late delivery of a dropped frame');
+    late.close(); await late.closed();
   }
   // From a part to a missing mind: dropped too.
   mind.close(); await mind.closed();

@@ -43,7 +43,7 @@ export default function App() {
   const line = st
     ? `hub ${st.hubRunning ? 'up' : 'down'} · hands ${p?.hands ? '●' : '○'} mind ${p?.mind ? '●' : '○'} mouth ${
         p?.mouth ? '●' : '○'
-      } caller ${p?.caller ? '●' : '○'} · watch ${p?.watch ?? 0}`
+      } · watch ${p?.watch ?? 0}`
     : 'reading status…';
 
   return (

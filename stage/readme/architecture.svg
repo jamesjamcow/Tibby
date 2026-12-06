@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="780" viewBox="0 0 1000 780" role="img" aria-labelledby="t d">
   <title id="t">Tibby architecture</title>
-  <desc id="d">One Expo app on an Android phone. The Mind, the Mouth and the Caller are WebSocket clients of a hub at ws://127.0.0.1:8765 inside the Hands package. Hands holds the accessibility service, the cursor overlay and the notification listener. The Mind calls the Anthropic API, the Mouth streams audio with OpenAI Realtime, the Caller places calls through GPT-Live, and a laptop dashboard watches the hub through adb forward.</desc>
+  <desc id="d">One Expo app on an Android phone. The Mind and the Mouth are WebSocket clients of a hub at ws://127.0.0.1:8765 inside the Hands package. Hands holds the accessibility service, the cursor overlay and the notification listener. The Mind calls the Anthropic API, the Mouth streams audio with OpenAI Realtime, and a laptop dashboard watches the hub through adb forward.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
@@ -37,7 +37,7 @@
   <text x="144" y="156" class="small" text-anchor="middle">Claude Opus 5.5</text>
   <rect x="274" y="112" width="394" height="58" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
   <text x="471" y="136" class="name" text-anchor="middle">OpenAI</text>
-  <text x="471" y="156" class="small" text-anchor="middle">Realtime voice · GPT-Live calls over SIP</text>
+  <text x="471" y="156" class="small" text-anchor="middle">Realtime voice</text>
 
   <!-- Phone -->
   <rect x="32" y="212" width="660" height="548" rx="28" fill="#eef2ff" stroke="#818cf8" stroke-width="2"/>
@@ -56,19 +56,11 @@
   <text x="290" y="301" class="small">Tibby's voice in your</text>
   <text x="290" y="319" class="small">earbuds. He only talks.</text>
 
-  <rect x="492" y="236" width="176" height="100" rx="12" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
-  <text x="508" y="262" class="name" style="fill:#c2410c">Caller</text>
-  <text x="508" y="283" class="small">TypeScript · tibby-mouth</text>
-  <text x="508" y="301" class="small">phones a friend as an AI</text>
-  <text x="508" y="319" class="small">assistant (dry run)</text>
-
   <!-- Client to cloud -->
   <line x1="144" y1="234" x2="144" y2="172" class="net" marker-end="url(#ahg)" marker-start="url(#ahg)"/>
   <text x="152" y="202" class="msgg">HTTPS</text>
   <line x1="362" y1="234" x2="362" y2="172" class="net" marker-end="url(#ahg)" marker-start="url(#ahg)"/>
   <text x="370" y="202" class="msgg">audio (WebRTC)</text>
-  <line x1="580" y1="234" x2="580" y2="172" class="net plan" marker-end="url(#ahg)" marker-start="url(#ahg)"/>
-  <text x="588" y="202" class="msgg">call (SIP)</text>
 
   <!-- Hands package -->
   <rect x="56" y="488" width="612" height="236" rx="16" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
@@ -95,8 +87,8 @@
   <!-- Clients to hub -->
   <line x1="84" y1="338" x2="84" y2="520" class="flow" marker-start="url(#ah)" marker-end="url(#ah)"/>
   <text x="98" y="384" class="msg">↓ every request, with</text>
-  <text x="112" y="400" class="msg">to: hands, mouth,</text>
-  <text x="112" y="416" class="msg">caller or watch</text>
+  <text x="112" y="400" class="msg">to: hands, mouth</text>
+  <text x="112" y="416" class="msg">or watch</text>
   <text x="98" y="444" class="msg">↑ every reply, heard</text>
   <text x="112" y="460" class="msg">and notification</text>
 
@@ -106,11 +98,6 @@
   <text x="316" y="428" class="msg">↑ wake · heard · spoke</text>
   <text x="330" y="444" class="msg">say_started · say_done</text>
   <text x="330" y="460" class="msg">asleep</text>
-
-  <line x1="520" y1="338" x2="520" y2="520" class="flow" marker-start="url(#ah)" marker-end="url(#ah)"/>
-  <text x="534" y="384" class="msg">↓ call</text>
-  <text x="534" y="412" class="msg">↑ call_status</text>
-  <text x="548" y="428" class="msg">call_result</text>
 
   <!-- Hub to native pieces -->
   <line x1="104" y1="580" x2="104" y2="638" class="flow" marker-start="url(#ah)" marker-end="url(#ah)"/>
@@ -131,7 +118,7 @@
   <text x="796" y="160" class="small">internet</text>
   <line x1="742" y1="182" x2="786" y2="182" class="net plan" marker-end="url(#ahg)"/>
   <text x="796" y="186" class="small">planned, not built yet</text>
-  <text x="742" y="216" class="small">Mind, Mouth and Caller each open</text>
+  <text x="742" y="216" class="small">The Mind and the Mouth each open</text>
   <text x="742" y="233" class="small">their own socket to the hub, so</text>
   <text x="742" y="250" class="small">each part can be tested alone.</text>
   <text x="742" y="276" class="small">Only the Mind starts or cancels</text>

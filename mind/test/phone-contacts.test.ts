@@ -75,7 +75,6 @@ test("every send and call is confirmed, naming the contact the Mind resolved, ne
   assert.equal(asks("sms.send", { to: "Priya", body: "hi" }), "Here's the text to Priya Shah. Am I good to send?");
   assert.equal(asks("email.send", { to: "Priya", body: "hi" }), "Here's the email to Priya Shah. Am I good to send?");
   assert.equal(asks("phone.dial", { to: "Tom" }), "Am I good to call Tom Okafor?");
-  assert.equal(asks("call.ai", { to: "Grandma", goal: "Say hi." }), "Am I good to call Grandma?");
 });
 
 const USED = /4165550101|priya@example\.com/;

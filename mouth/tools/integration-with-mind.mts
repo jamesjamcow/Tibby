@@ -1,5 +1,5 @@
 // End-to-end on the laptop: the real Mind (scripted fake OpenAI behind its real model door, no
-// API key) + the Mind's fake hub and phone + the REAL Mouth and Caller code, with the voice
+// API key) + the Mind's fake hub and phone + the REAL Mouth code, with the voice
 // session simulated two ways: an OpenAI Realtime session with Tibby's tools (request/confirm/answer)
 // and progress lines from the Mind (protocol v2), and a GPT Live session with built-in Decisions
 // (scripted transcript deltas, delegations and decisions; LiveMouth in src/live.ts).
@@ -14,7 +14,6 @@ const { fakeOpenAI } = await import(`${R}/mind/fakes/openai.ts`);
 const { connectHub } = await import(`${R}/mouth/src/hub.ts`);
 const { Mouth } = await import(`${R}/mouth/src/mouth.ts`);
 const { LiveMouth } = await import(`${R}/mouth/src/live.ts`);
-const { startCallerWith } = await import(`${R}/mouth/src/caller.ts`);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const lines: string[] = [];
@@ -29,7 +28,7 @@ async function pass(port: number) {
   await hub.ready;
   const url = `ws://localhost:${port}`;
   const ai = fakeOpenAI();
-  const mind = startMind({ hubUrl: url, token: "t", env: { CONTACTS: "Alex=+14155550123,Hamza=+14155550111|hamza@example.com,Sam Lee=+14155550144,Sam Park=+14155550155" }, log: log("mind"), hints: [], model: makeModel({ apiKey: "fake", log: log("model"), fetch: ai.fetch }) });
+  const mind = startMind({ hubUrl: url, token: "t", env: { CONTACTS: "Hamza=+14155550111|hamza@example.com,Sam Lee=+14155550144,Sam Park=+14155550155" }, log: log("mind"), hints: [], model: makeModel({ apiKey: "fake", log: log("model"), fetch: ai.fetch }) });
   const spoken: string[] = [];
   const context: string[] = [];
   let cb: any;
@@ -52,7 +51,6 @@ async function pass(port: number) {
   let mouth: any;
   const mouthHub = connectHub({ hubUrl: url, token: "t", role: "mouth", log: log("mouth"), onMessage: (m: any) => mouth.onHub(m) });
   mouth = new Mouth({ send: (m: any) => mouthHub.send(m), voice, log: log("mouth"), listenSettleMs: 50 });
-  const caller = startCallerWith({ hubUrl: url, token: "t", log: log("caller"), env: { CALL_ALLOWLIST: "+14155550123" }, stepMs: 50 });
   const wire = () => hub.wire.map((w: any) => `${w.from}->${w.to} ${w.msg.type}`);
   const tag = "v2";
 
@@ -77,18 +75,6 @@ async function pass(port: number) {
     check(`${tag}: the outcome comes from the Mind as progress and is spoken`, await until(() => spoken.some((s) => /Sent it to Hamza/.test(s)), 5000));
   }
 
-  await mouth.wake();
-  {
-    cb.onUserTranscript("Call Alex and tell him I'm running late");
-    cb.onToolCall("request", { text: "Call Alex and tell him I'm running late" }, "call_3");
-    await until(() => context.filter((c) => /CONFIRM id=/.test(c)).length >= 2, 5000);
-    const id = /CONFIRM id=(\S+):/.exec(context.filter((c) => /CONFIRM id=/.test(c))[1] ?? "")?.[1];
-    cb.onUserTranscript("yes");
-    cb.onToolCall("confirm", { id, answer: "yes" }, "call_4");
-  }
-  check(`${tag}: Mind sends call to the Caller`, await until(() => wire().includes("mind->caller call")));
-  check(`${tag}: Caller answers with call_status and call_result`, await until(() => wire().includes("caller->mind call_result")));
-
   // A question back to the user: two contacts are called Sam, so the Mind asks which, with options.
   const asked = () => spoken.some((s) => /Which Sam\? Option one: Sam Lee\. Option two: Sam Park\./.test(s));
   const confirms = () => context.filter((c) => /CONFIRM id=/.test(c)).length;
@@ -110,7 +96,7 @@ async function pass(port: number) {
   check(`${tag}: the text goes to the Sam the user picked`, await until(() => hub.phone.texts.some((x: any) => x.to === "+14155550155"), 8000) && !hub.phone.texts.some((x: any) => x.to === "+14155550144"));
 
   console.log(`Tibby said ${spoken.length} lines, e.g.: ${spoken.slice(0, 4).join(" | ")}`);
-  mind.stop(); mouthHub.stop(); caller.stop(); await mouth.stop();
+  mind.stop(); mouthHub.stop(); await mouth.stop();
   await hub.close();
 }
 

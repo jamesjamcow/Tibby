@@ -102,17 +102,6 @@ body.no-phone main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minm
 .act.note { font-size: 16px; color: var(--muted); }
 .act.note .res { color: var(--warn); }
 
-/* Call */
-#call-panel { border-color: var(--accent); }
-#call .status { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-#call .status.live::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--bad); animation: blink 1s infinite; }
-#call .number { color: var(--muted); font-size: 15px; margin-top: 2px; }
-#call .summary { font-size: 22px; margin-top: 10px; padding: 10px 12px; background: var(--ok-soft); border-radius: 10px; }
-#call .summary.failed { background: var(--bad-soft); }
-#call .tx { margin-top: 10px; font-size: 15px; color: var(--muted); display: grid; gap: 4px; max-height: 9em; overflow-y: auto; }
-#call .tx b { color: var(--ink); }
-@keyframes blink { 50% { opacity: .25; } }
-
 #rec { font: inherit; font-size: 14px; font-weight: 700; padding: 4px 12px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
 #rec.on { color: #fff; background: var(--bad); border-color: var(--bad); }
@@ -195,7 +184,6 @@ body.no-phone #phone-panel { display: none; }
     <div class="cursor" id="phone-cursor"><img src="../cursor/ring/ring.svg" alt=""></div>
   </div></section>
   <div id="side">
-    <section class="panel" id="call-panel" hidden><h2>Phone call</h2><div id="call"></div></section>
     <section class="panel" id="feed-panel"><h2>Phone</h2><div class="scroll" id="feed"><p class="empty">No actions yet</p></div></section>
     <section class="panel" id="sync-panel" hidden><h2>Voice ↔ cursor</h2>
       <p class="sync-legend"><b class="v">■</b> voice &nbsp;<b class="c">■</b> cursor &nbsp;· seconds from voice start to tap done (green ≤ 1.5 s)</p>
@@ -336,7 +324,7 @@ wire.wake = () => addLine("sys", "", "Tibby is listening");
 wire.asleep = () => addLine("sys", "", "Tibby went to sleep");
 
 // ---------- peers ----------
-const PEERS = [["hands", "Hands"], ["mind", "Mind"], ["mouth", "Mouth"], ["caller", "Caller"]];
+const PEERS = [["hands", "Hands"], ["mind", "Mind"], ["mouth", "Mouth"]];
 handlers.peers = (m) => {
   const box = $("peers");
   box.textContent = "";
@@ -400,43 +388,6 @@ wire.act_result = (m) => {
 };
 wire.screen = () => addFeed(feedRow("note", "◎", "Reading the screen"));
 wire.notification = (m) => addFeed(feedRow("note", "🔔", (m.title ? m.title + ": " : "") + (m.text || "")));
-
-// ---------- call ----------
-const CALL_WORDS = { dialing: "Dialing…", answered: "On the call", ended: "Call ended", failed: "Call failed" };
-let callNumber = "";
-function callPanel() { $("call-panel").hidden = false; return $("call"); }
-wire.call = (m) => {
-  callNumber = m.number || "";
-  const box = callPanel();
-  box.textContent = "";
-  box.append(el("div", "status", "Starting call…"), el("div", "number", callNumber));
-  if (m.goal) box.append(el("div", "number", "Goal: " + m.goal));
-};
-wire.call_status = (m) => {
-  const box = callPanel();
-  let s = box.querySelector(".status");
-  if (!s) { s = el("div", "status"); box.prepend(s); }
-  s.textContent = CALL_WORDS[m.status] || m.status;
-  s.className = "status" + (m.status === "dialing" || m.status === "answered" ? " live" : "");
-};
-wire.call_result = (m) => {
-  const box = callPanel();
-  box.querySelector(".summary")?.remove();
-  box.querySelector(".tx")?.remove();
-  const s = box.querySelector(".status") || box.appendChild(el("div", "status"));
-  s.className = "status";
-  s.textContent = m.ok ? "Call ended" : "Call failed";
-  box.append(el("div", "summary" + (m.ok ? "" : " failed"), m.ok ? m.summary : "Didn't get through: " + (m.error || "failed")));
-  if (Array.isArray(m.transcript) && m.transcript.length) {
-    const tx = el("div", "tx");
-    for (const t of m.transcript) {
-      const line = el("div");
-      line.append(el("b", null, t.who === "me" ? "Tibby: " : "Them: "), document.createTextNode(t.text));
-      tx.append(line);
-    }
-    box.append(tx);
-  }
-};
 
 // ---------- voice-cursor sync strip (experiment) ----------
 // The Mind sends each step's `say` and `act` at the same instant. For each pair this shows when

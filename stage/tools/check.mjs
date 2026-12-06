@@ -9,8 +9,8 @@ const ok = (m) => console.log("ok   " + m);
 const WATCH = new Set(["wire", "task", "plan", "step", "peers"]);
 const WIRE = new Set(["screen", "screen_result", "act", "act_result", "cursor", "notification",
   "wake", "heard", "spoke", "say_started", "say_done", "asleep",
-  "whisper", "say", "correct", "hush", "sleep", "call", "call_status", "call_result"]);
-const PARTS = new Set(["mind", "hands", "mouth", "caller"]);
+  "whisper", "say", "correct", "hush", "sleep"]);
+const PARTS = new Set(["mind", "hands", "mouth"]);
 const lines = readFileSync("dashboard/story.jsonl", "utf8").split("\n");
 let count = 0;
 lines.forEach((line, i) => {
@@ -21,7 +21,7 @@ lines.forEach((line, i) => {
   count++;
   if (!WATCH.has(m.type)) return fail(`${where} unknown type ${m.type}`);
   if (m.type === "wire") {
-    if (!PARTS.has(m.from) || !PARTS.has(m.to)) fail(`${where} wire from/to must be mind|hands|mouth|caller`);
+    if (!PARTS.has(m.from) || !PARTS.has(m.to)) fail(`${where} wire from/to must be mind|hands|mouth`);
     if (!m.msg || !WIRE.has(m.msg.type)) fail(`${where} unknown wire msg type ${m.msg?.type}`);
     if (m.from === "mind" && m.msg?.to !== m.to) fail(`${where} Mind frame must carry to=${m.to}`);
     if (m.msg?.type === "act" && m.msg.on && Object.keys(m.msg.on).sort().join() !== "text"

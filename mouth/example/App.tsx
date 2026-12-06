@@ -1,4 +1,4 @@
-// Test app for tibby-mouth. Opening it starts the Mouth and the Caller and calls wake(),
+// Test app for tibby-mouth. Opening it starts the Mouth and calls wake(),
 // like the final app does. Config comes from example/.env:
 //   EXPO_PUBLIC_HUB_URL=ws://10.0.2.2:8765
 //   EXPO_PUBLIC_OPENAI_API_KEY=...
@@ -7,11 +7,10 @@ import { useEffect, useRef, useState } from "react";
 import { Button, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import BackgroundService from "react-native-background-actions";
-import { startCaller, startMouth } from "tibby-mouth";
+import { startMouth } from "tibby-mouth";
 
 const env = {
   OPENAI_API_KEY: process.env.EXPO_PUBLIC_OPENAI_API_KEY,
-  CALL_ALLOWLIST: process.env.EXPO_PUBLIC_CALL_ALLOWLIST,
 };
 const hubUrl = process.env.EXPO_PUBLIC_HUB_URL || "ws://10.0.2.2:8765";
 const token = process.env.EXPO_PUBLIC_HUB_TOKEN || "dev";
@@ -61,7 +60,6 @@ export default function App() {
       setLines((prev) => [...prev.slice(-30), l]);
     };
     const m = startMouth({ hubUrl, token, env, log });
-    const c = startCaller({ hubUrl, token, env, log });
     mouth.current = m;
     micGranted().then(async (g) => {
       setMic(g);
@@ -72,7 +70,6 @@ export default function App() {
     return () => {
       clearInterval(t);
       m.stop();
-      c.stop();
       void BackgroundService.stop();
     };
   }, []);

@@ -156,7 +156,6 @@ export default function App() {
     { label: 'hands', on: status.peers.hands },
     { label: 'mind', on: status.peers.mind },
     { label: 'mouth', on: status.peers.mouth },
-    { label: 'caller', on: status.peers.caller },
     { label: `watch ${status.peers.watch}`, on: status.peers.watch > 0 },
     { label: 'keep-alive', on: !!status.keepAlive },
   ];
@@ -207,7 +206,7 @@ export default function App() {
         ))}
 
         <Text style={styles.h}>Parts</Text>
-        {(['mind', 'mouth', 'caller'] as Part[]).map((p) => (
+        {(['mind', 'mouth'] as Part[]).map((p) => (
           <View key={p} style={styles.row}>
             <Text style={styles.label}>
               {p[0].toUpperCase() + p.slice(1)} {st.running[p] ? '(running)' : ''}

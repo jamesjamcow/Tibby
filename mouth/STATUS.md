@@ -22,6 +22,7 @@
 - M9 done: `VOICE-VENDORS.md` compares gpt-realtime-2.1-mini / gpt-realtime-2.1 / gpt-live-1.1 with ElevenLabs (since removed) and Gemini Live (latency claims, barge-in, tool behaviour while work runs, price per minute, session limits, React Native support, doc URLs) and records the decision (mini default, GPT-Live client delegation next). `tools/voice-bench.mjs` measures time to first audio and the tool-call round trip on a fixed script per target over WebSocket and writes JSON to `logs/`; only `--dry-run` has run (no key), and that is in `check.sh`.
 
 ## Done
+- **The Caller removed (2026-12-06, at James C's request).** Tibby never answers or talks on phone calls. Gone: `src/caller.ts`, `src/caller-live.ts`, `tools/caller.mjs`, `tools/dry-call.script`, their tests, `startCaller`, the `caller` hub role, the `call` command in `fakes/hub.mjs`, the dry-run call in `check.sh`, and every `CALLER_*`, `CALL_ALLOWLIST` and `OWNER_NUMBER` setting. The entries below that mention the Caller are history.
 - **ElevenLabs and voice cloning removed (2026-11-26, at James C's request).** Gone: `src/elevenlabs.ts`, `agent/` (`setup.mjs`, `tibby-prompt.md`, `caller-prompt.md`), the ElevenLabs/Twilio-REST caller in `src/caller.ts`, `tests/setup.test.ts`, the `@elevenlabs/*` packages in `app/` and `example/`, and the `MOUTH_VOICE_VENDOR`/`CALLER_VENDOR` switches. The Mouth is OpenAI Realtime and protocol v2 only: it always sends `voice_caps` before `wake` and speaks every line with the session's `speak()` (no `[SAY]`/`[CORRECT]` tagged messages). Real calls always go through `src/caller-live.ts` (GPT-Live, stock voice, AI disclosure). The Mind's own v1 fallback is unchanged.
 - (Hamza, at his request, 2026-11-22, from the real phone's logcat) **No stale narration, push-to-talk.**
   - `say`s piled up (started 70–139 s late). Now only the newest waits: a new `say` drops every queued, not-yet-sent `say` (`say_done spoken:false`), and any `say` not started within 4 s of arriving (`sayStaleMs`) is dropped the same way. A `say` on an idle Tibby is spoken at once.
@@ -44,34 +45,29 @@ Core (Wajeeh's AI): all done.
 
 Extras (open to the backup, Hamza's AI; claim with `(claimed: <name>)`):
 1. ~~Working from the back~~: done (Wajeeh), see Done and `MERGE.md` §5.
-2. ~~The real Caller~~: done (`src/caller-live.ts`), against stubs. A real call is Extra 6.
+2. ~~The real Caller~~: removed on 2026-12-06.
 3. Measuring the `say`/`progress` delay with the OpenAI voice, on the real phone.
 4. The 5 minute backstop and earbud routing (`src/openai.ts` asks for Bluetooth first; untested on earbuds).
-5. A real call to the team's own Twilio number through the SIP trunk: `CALLER_DRY_RUN=0 node mouth/tools/caller.mjs --hub ws://localhost:8766`, then type `call <bought number> Say hello` in the hub.
-6. ~~The remaining tests~~: done (Hamza).
+5. ~~The remaining tests~~: done (Hamza).
 
 ## Needs the human
 - **Voice bench:** with `OPENAI_API_KEY` in the root `.env`, run `node mouth/tools/voice-bench.mjs --runs 3` and paste the table into `VOICE-VENDORS.md` (costs a few cents).
-- **Calls:** set up a Twilio Elastic SIP Trunk with secure trunking (README "Caller on OpenAI") and put `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD` and `OWNER_NUMBER` in the root `.env`; optional `CALLER_OWNER_NAME` for the disclosure. Put a teammate who agreed to one test call in `CALL_ALLOWLIST`.
 - **Voice:** add `OPENAI_API_KEY` to the root `.env` and push it to the phone (`npm run push-config` in `app/`). Then do the listen test below.
 - Privacy: with the emulator's host mic on, Tibby hears the room around the Mac and sends it to OpenAI. Keep it off (`adb emu avd hostmicoff`) unless you are doing the listen test.
 
 ## Try it yourself
 - **Listen test** (with `OPENAI_API_KEY` set for the test app, see README): start the emulator with the host mic (`emulator -avd tibby -allow-host-audio`, then `adb emu avd hostmicon`), run `node mouth/fakes/hub.mjs --port 8766`, open the test app (`cd mouth/example && npx expo start --dev-client`, then `npx expo run:android`). Say out loud "Hi Tibby, how are you?": you should hear a short friendly answer, and the hub prints `heard` then `spoke`. Then type `say I'm looking for the word Reply to answer Sarah` in the hub: Tibby should say it within about a second, in his own words. Type it again and then `hush` straight away: he should stop mid-sentence.
-- **One call to a person** (after the SIP trunk is set up; the test contact's number in `CALL_ALLOWLIST`): run `node mouth/fakes/hub.mjs --port 8766`, then `CALLER_DRY_RUN=0 node mouth/tools/caller.mjs --hub ws://localhost:8766`, and type `call +1... Say I'm running 20 minutes late and ask if 3pm still works.` in the hub. The contact should see `OWNER_NUMBER`, hear the AI disclosure in a stock voice, then the question, and the call should end politely once they answer. The hub prints `call_status` dialing/answered/ended and one `call_result` with a short summary of what they said.
 
 ## Decisions
-- Caller errors besides the contract's: `not_configured` (keys missing), `cancelled` (Caller stopped or `hangup`; the call is hung up).
 - `check.sh`'s test-count line accepts both Node test reporters (TAP `# pass` on Node 22, `ℹ pass` on newer).
 - `@livekit/react-native-webrtc` pinned to exactly 144.1.2: 144.2.0 renamed its Java package and breaks `@livekit/react-native` 2.12.0. `@livekit/react-native` stays on 2.x and `@livekit/react-native-expo-plugin` on ~1.1 (1.2 needs LiveKit 3).
-- An empty `CALL_ALLOWLIST` allows no numbers.
 - The pretend hub runs on port 8766 on this Mac, because another project holds 8765; the test app's `.env` points at `ws://10.0.2.2:8766`.
 - `startMouth()` also returns `status()` (an extra, for test screens).
 - Test-only hub message `test_user_turn` {text}: the Mouth sends it to the voice model as a typed user turn and reports it as `heard`. The real Mind never sends it.
 - Laptop tools (fake hub, tests) are Node `.mjs`/TypeScript run with `tsx`; the package itself is plain TS with no build step.
 
 ## For Hamza (final app)
-- `app/MERGE-ISSUES.md`'s Mouth items are resolved: `mouth/src/index.ts` exports `startMouth`/`startCaller`, `MERGE.md` lists installs, plugins, permissions and the foreground-service rule, and no React provider is needed (MERGE.md §6). `app/src/packages.ts` can switch from `../standins/mouth` to `tibby-mouth`.
+- `app/MERGE-ISSUES.md`'s Mouth items are resolved: `mouth/src/index.ts` exports `startMouth`, `MERGE.md` lists installs, plugins, permissions and the foreground-service rule, and no React provider is needed (MERGE.md §6). `app/src/packages.ts` can switch from `../standins/mouth` to `tibby-mouth`.
 
 ## Contract questions
 - None yet.
