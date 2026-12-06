@@ -19,8 +19,8 @@ export const DEFAULT_MODELS: Record<"router" | "exec" | "escalate", string> = {
 };
 export const DEFAULT_EFFORTS: Record<ModelRole, string> = {
   router: "none",
-  exec: "low",
-  escalate: "medium",
+  exec: "none",
+  escalate: "low",
   check: "none",
   teach: "low",
 };
@@ -184,10 +184,11 @@ export function parseResponse(raw: string, req: Pick<ModelRequest, "purpose">, m
   }
 }
 
-/** The first complete {...} at the start of `text`, or null. Braces inside strings don't count. */
+/** The first complete {...} inside `text` (handles stray preamble or trailing tokens), or null. */
 export function firstObject(text: string): string | null {
-  const t = text.trimStart();
-  if (!t.startsWith("{")) return null;
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  const t = text.slice(start);
   let depth = 0;
   let inString = false;
   for (let i = 0; i < t.length; i++) {
@@ -197,7 +198,7 @@ export function firstObject(text: string): string | null {
       else if (c === '"') inString = false;
     } else if (c === '"') inString = true;
     else if (c === "{") depth += 1;
-    else if (c === "}" && --depth === 0) return i + 1 < t.length ? t.slice(0, i + 1) : null;
+    else if (c === "}" && --depth === 0) return start > 0 || i + 1 < t.length ? t.slice(0, i + 1) : null;
   }
   return null;
 }

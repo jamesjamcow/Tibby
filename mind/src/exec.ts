@@ -5,7 +5,7 @@
 import type { Check, Confirm, DoneWhen, HandsAct, ModelFn, Msg, Risk, SubgoalSpec, Target } from "./types";
 import { IRREVERSIBLE_LABEL, impactOfLabel, toImpact } from "./confirm";
 import { CHECK_SCHEMA, ESCALATE_SCHEMA, EXEC_SCHEMA } from "./prompts";
-import { checkScreen, describeCompact, doneInCode, findNode, fingerprint, nodeLabel, opensOnly, settling, stableTarget, unreadable, type DoneCtx } from "./screen";
+import { appMatches, checkScreen, describeCompact, doneInCode, findNode, fingerprint, nodeLabel, opensOnly, settling, stableTarget, unreadable, type DoneCtx } from "./screen";
 import { cleanQuestion, type Question } from "./ask";
 
 export type ActResult = { ok: boolean; error?: string; why?: string; app?: string; screen: Msg | null };
@@ -53,6 +53,8 @@ export type SubgoalRun = {
   known?: string[];
   /** Text Tibby itself put on the screen during this task: replacing that loses nothing of the user's. */
   wrote?: string[];
+  /** A fresh screen already read (e.g. from the previous act's `then_screen`), avoiding a duplicate read. */
+  initialScreen?: Msg | null;
 };
 
 export type SubgoalResult =
@@ -62,9 +64,9 @@ export type SubgoalResult =
 const MAX_BATCH = 4;
 /** A screen that is still loading is read again this many times, this far apart, before a done check. */
 const SETTLE_TRIES = 3;
-const SETTLE_MS = 700;
+const SETTLE_MS = 350;
 /** One pause while a direct sub-goal's screen settles (see SubgoalSpec.settleMs). */
-const SETTLE_STEP_MS = 700;
+const SETTLE_STEP_MS = 350;
 /** Words in a task that ask for existing text to be changed, so replacing it is what the user wants. */
 const CHANGE_RE = /\b(change|replace|edit|update|rewrite|overwrite|rename|delete|remove|clear|erase|fix|correct)\b/i;
 
@@ -128,6 +130,8 @@ export class Executor {
     let app: string | undefined;
     for (const [i, a] of (spec.direct ?? []).entries()) {
       if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
+      // Skip a follow-up launch when the previous act already brought that app to the front.
+      if (i > 0 && a.do === "launch" && a.app && app && appMatches(app, a.app)) continue;
       if (i === 0 && spec.say) this.d.narrate(spec.say);
       const res = await this.d.act(a, { fast: i > 0 });
       if (!res.ok) {
@@ -199,10 +203,12 @@ export class Executor {
       }
       return { done: false, screen: seen };
     };
+    let carriedScreen: Msg | null = run.initialScreen ?? null;
     while (steps < run.budget) {
       if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
       const unreadableNow = (s: Msg | null) => !!s && unreadable(s);
-      let screen = await this.d.race(this.d.readScreen());
+      let screen = carriedScreen ?? (await this.d.race(this.d.readScreen()));
+      carriedScreen = null;
       if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
       if (!screen) {
         if (++blind >= 3) return { ok: false, reason: "no screen", say: "I can't see the phone's screen right now, so I've stopped." };
@@ -338,26 +344,49 @@ export class Executor {
         steps += 1;
         const expect = toCheck(a.expect);
         let why: string | null;
+        let staleRefresh = false;
         if (!res.ok && a.do === "launch" && res.error === "not_found") {
           // One more look for another way; after that it is a missing app, not a hard screen.
           if (++launchMisses >= 2) return { ok: false, reason: `${a.app} is not installed`, say: "", missingApp: String(a.app) };
           why = `failed: there is no app called "${a.app}" on this phone. Use an app that is installed, or give up`;
+        } else if (!res.ok && res.error === "not_found" && res.why === "stale" && res.screen && fingerprint(res.screen) !== fingerprint(current)) {
+          // The screen finished loading/changing while the model was thinking; re-ground on the fresh screen
+          // without treating this as a stuck screen that needs vision escalation.
+          staleRefresh = true;
+          why = "screen changed before tap; act on the new screen";
         } else if (!res.ok) why = `failed: ${res.error ?? "unknown"}${res.why ? ` (${res.why})` : ""}`;
         else {
-          why = checkScreen(expect, res.screen, res.app);
+          // If the screen is still transitioning/sparse right after the action (e.g. a bottom sheet
+          // or editor sliding in), let it settle before checking `expect`, avoiding false mismatches.
+          let checkScr = res.screen;
+          if (checkScr && settling(checkScr)) {
+            checkScr = (await this.settle(checkScr)) ?? checkScr;
+            res.screen = checkScr;
+          }
+          why = checkScreen(expect, checkScr, res.app);
+          // Async app UI updates (e.g. Maps re-sorting or a date picker dialog opening) can land
+          // 200-700 ms after settle; up to 2 brief waits prevent false mismatches and escalations.
+          for (let tries = 0; tries < 2 && why && why !== "unknown" && (a.do === "tap" || a.do === "long_press") && (expect.text_present?.length || expect.text_absent?.length); tries++) {
+            const w = await this.d.act({ do: "wait", ms: SETTLE_MS }, { fast: true });
+            if (!w.screen) break;
+            res.screen = w.screen;
+            why = checkScreen(expect, w.screen, w.app ?? res.app);
+          }
           if (why === "unknown") why = null;
         }
         history.push(`${describe(a, current)} -> ${why ? `MISMATCH: ${why}` : "ok"}`);
         if (res.screen) current = res.screen;
         if (why) {
           batchOk = false;
-          mismatches += 1;
+          if (!staleRefresh) mismatches += 1;
+          else mismatches = Math.min(mismatches, 1);
           break;
         }
         trace.push({ act: built.stable, expect, label });
       }
       if (batchOk) mismatches = 0;
       if (batchOk && current !== screen && (await finished(current)).done) return done();
+      if (current !== screen) carriedScreen = current;
       void escalatedHere;
     }
     return { ok: false, reason: "budget", say: "This is taking too many steps, so I've stopped. Sorry about that." };

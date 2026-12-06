@@ -1167,9 +1167,10 @@ export class Brain {
     const ctx: DoneCtx = { goal: sg.goal, task: task.plan.goal };
     const isDone = (dw: SubgoalSpec["done_when"], s: Msg | null) => this.exec.isDone(dw, s, undefined, ctx);
     const onlyLaunch = !sg.direct || sg.direct.every((a) => a.do === "launch");
+    const freshLast = () => (this.lastScreen && Date.now() - Number(this.lastScreen.readAt ?? 0) <= 350 ? this.lastScreen : null);
     // A taught sub-goal is never "already done": the user asked for it to be done again.
     if (sg.risk === "safe" && onlyLaunch && !sg.script && !sg.guide) {
-      const s = await this.readScreen();
+      const s = freshLast() ?? (await this.readScreen());
       // "Already" needs the same proof as done: the right app in front alone isn't enough.
       const code = s ? doneInCode(sg.done_when, s, undefined, ctx) : "no screen";
       if (s && (code === null || (code === "weak" && (await isDone(sg.done_when, s)) === null))) {
@@ -1204,6 +1205,7 @@ export class Brain {
       }
       if (r.cancelled) return r;
     }
+    run.initialScreen = freshLast();
     const r = await this.exec.runGrounded(run, task.history);
     if (r.ok && r.trace.length && !sg.noRecipe) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore, sg.risk === "irreversible" || run.confirmed);
     return r;

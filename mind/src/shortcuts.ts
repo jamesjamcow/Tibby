@@ -169,7 +169,8 @@ const SETTINGS: Record<string, { action: string; label: string }> = {
   date: { action: "android.settings.DATE_SETTINGS", label: "Date & time" },
 };
 
-const SEND_WORDS = /(?:saying|that says|to say|telling (?:him|her|them)|and (?:say|tell (?:him|her|them))|that|:)\s+/i;
+const SEND_WORDS = /(?:saying|that says|to say|telling (?:him|her|them)|and (?:say|tell (?:him|her|them))|that|:)[,:]?\s+/i;
+const SELF_RE = /^(?:myself|me|my\s+(?:own\s+)?e-?mail)$/i;
 
 function recipient(ctx: ShortcutCtx, name: string): { contact: Contact | null; name: string } {
   const contact = findContact(ctx.contacts, name);
@@ -221,35 +222,50 @@ const email: Shortcut = {
       subject = clean(subj[1]);
       rest = rest.slice(subj[0].length);
     }
-    const b = /^(?:saying|that says|to say|telling (?:him|her|them)|and (?:say|tell (?:him|her|them))(?: that)?|that|:)\s*(.+)$/i.exec(rest.trim());
+    const b = /^(?:saying|that says|to say|telling (?:him|her|them)|and (?:say|tell (?:him|her|them))(?: that)?|that|:)[,:]?\s*(.+)$/i.exec(rest.trim());
     const body = b ? clean(b[1]) : "";
     const slots = { to: clean(to), subject, body };
     const known = findContact(ctx.contacts, slots.to);
-    const high = !!body && (!!known?.email || /@/.test(slots.to));
+    const isSelf = SELF_RE.test(slots.to);
+    const high = !!body && (!!known?.email || /@/.test(slots.to) || isSelf);
     return { id: "email.send", slots, confidence: high ? "high" : "low" };
   },
   plan(s, ctx) {
     const body = (s.body ?? "").trim();
     if (!s.to || !body) return err("missing recipient or message");
-    const r = /@/.test(s.to) ? { contact: null, name: s.to } : recipient(ctx, s.to);
+    const isSelf = SELF_RE.test(s.to.trim());
+    const selfContact = isSelf ? (findContact(ctx.contacts, "me") ?? findContact(ctx.contacts, "myself")) : null;
+    const r = isSelf ? { contact: selfContact, name: selfContact?.name ?? "yourself" } : /@/.test(s.to) ? { contact: null, name: s.to } : recipient(ctx, s.to);
     const address = /@/.test(s.to) ? s.to.trim() : r.contact?.email ?? "";
     const subject = (s.subject ?? "").trim() || subjectFrom(body);
     const uri = `mailto:${address}?subject=${enc(subject)}&body=${enc(body)}`;
+    // When Gmail is installed, target it directly so Android doesn't pop up an app chooser.
+    const gmail = ctx.apps?.find("com.google.android.gm") ?? ctx.apps?.find("Gmail");
+    const openAct: HandsAct = gmail ? { do: "open", uri, pkg: gmail.pkg } : { do: "open", uri };
     const subgoals: SubgoalSpec[] = [
       {
         goal: `Open a new email draft to ${r.name}${reach(r.contact, address)} with subject "${subject}" and body "${body}"`,
         done_when: { text_present: [body], describe: `An email draft is open with the body "${body}"` },
         risk: "safe",
-        direct: [{ do: "open", uri }],
-        say: `Writing to ${r.name}.`,
+        direct: [openAct],
+        settleMs: 1500,
+        say: isSelf ? "Writing an email to you." : `Writing to ${r.name}.`,
       },
     ];
     if (!address) {
-      subgoals.push({
-        goal: `Put ${r.name} in the To field of the open email draft (type the name and pick the suggestion)`,
-        done_when: { text_present: [r.name], describe: `${r.name} is in the To field` },
-        risk: "safe",
-      });
+      subgoals.push(
+        isSelf
+          ? {
+              goal: `Read your own email address from the From field on screen; batch typing it into the To EditText and tapping the suggestion row (n -1, target_text "You") — do not press enter and do not target the email text itself (that hits From)`,
+              done_when: { text_present: ["Recipients:"], describe: "Your own email address from the From field is entered as the recipient in the To field" },
+              risk: "safe",
+            }
+          : {
+              goal: `Put ${r.name} in the To field of the open email draft (type the name and pick the suggestion)`,
+              done_when: { text_present: [r.name], describe: `${r.name} is in the To field` },
+              risk: "safe",
+            },
+      );
     }
     subgoals.push({
       goal: "Tap Send on the email draft",
@@ -261,11 +277,11 @@ const email: Shortcut = {
     });
     return {
       kind: "phone",
-      title: `Email ${r.name}`,
+      title: isSelf ? "Email yourself" : `Email ${r.name}`,
       goal: `Send ${r.name} an email: "${body}"`,
       subgoals,
       shortcut: "email.send",
-      doneSay: `Sent it to ${r.name}.`,
+      doneSay: isSelf ? "Sent it to you." : `Sent it to ${r.name}.`,
       slots: { to: r.name, subject, body },
       recipient: { name: r.name },
     };
@@ -285,7 +301,7 @@ const sms: Shortcut = {
     if (!m) return null;
     const lead = leadingContact(ctx.contacts, m[1]);
     if (!lead) return { id: "sms.send", slots: {}, confidence: "low" };
-    const body = clean(lead.rest.replace(/^(?:saying|that says|to say|that|and say|and tell (?:him|her|them)(?: that)?|:)\s*/i, ""));
+    const body = clean(lead.rest.replace(/^(?:saying|that says|to say|that|and say|and tell (?:him|her|them)(?: that)?|:)[,:]?\s*/i, ""));
     const slots = { to: lead.contact.name, body };
     return { id: "sms.send", slots, confidence: body && lead.contact.phone ? "high" : "low" };
   },
@@ -446,18 +462,27 @@ const alarm: Shortcut = {
     // today needs the alarm's own date changed; that is done on the screen.
     const moveTo = want && want.getTime() > ring.getTime() ? want : null;
     const when = whenWords(ctx.now, moveTo ?? ring);
+    // Samsung Clock handles SET_ALARM silently in the background when that alarm is already on;
+    // a follow-up launch (skipped in 0 ms when SET_ALARM already opened Clock) brings it to front.
+    const samsungClock = ctx.apps?.find("com.sec.android.app.clockpackage");
+    const alarmDirect: HandsAct[] = [
+      { do: "open", action: "android.intent.action.SET_ALARM", extras },
+      ...(samsungClock ? [{ do: "launch" as const, app: samsungClock.pkg, fresh: true }] : []),
+    ];
     const subgoals: SubgoalSpec[] = [
       {
         goal: `Set an alarm for ${s.time}`,
-        done_when: { app: "clock", text_present: shown, describe: `An alarm for ${shown[0]} is on` },
+        // Samsung Clock opens the alarm list scrolled to the top even when the newly created alarm
+        // sits further down: "Add alarm" / "Alarm in" confirms SET_ALARM landed on the Alarm tab.
+        done_when: { app: "clock", text_present: [...shown, "Add alarm", "Alarm in"], describe: `An alarm for ${shown[0]} is on` },
         risk: "safe",
-        direct: [{ do: "open", action: "android.intent.action.SET_ALARM", extras }],
+        direct: alarmDirect,
         say: `Setting an alarm for ${shown[0]}.`,
       },
     ];
     if (moveTo) {
       subgoals.push({
-        goal: `Open the ${shown[0]} alarm in Clock and change its date to ${longDate(moveTo)} ("Set date" in the alarm editor, which shows the day as "Tomorrow-..."), then tap Save`,
+        goal: `Find the ${shown[0]} alarm in Clock (do NOT tap the non-tappable top header "Alarm in ..."; swipe up to scroll down if the tappable ${shown[0]} row with "Double tap to edit" isn't visible), open it, and change its date to ${longDate(moveTo)} (tap "Set date", batch tapping "${longDate(moveTo)}" and "Done"), then tap Save`,
         done_when: { describe: `The ${shown[0]} alarm is saved for ${longDate(moveTo)}, not today` },
         risk: "safe",
         // The intent can only set a time, so the alarm already exists for today by now.
@@ -667,7 +692,8 @@ const nearest: Shortcut = {
       subgoals: [
         {
           goal: `Search Maps for ${place} near me`,
-          done_when: { app: "maps", text_present: [place], describe: `Maps shows search results for ${place}` },
+          // Wait for actual results (or a place page), not just the search bar echoing the query.
+          done_when: { app: "maps", text_present: ["More filters", "Relevance", "Distance", "Directions", "Start"], describe: `Maps shows search results for ${place}` },
           risk: "safe",
           direct: [{ do: "open", uri: `geo:0,0?q=${enc(`${place} near me`)}`, pkg: MAPS }],
           settleMs: MAPS_SETTLE_MS,
@@ -675,8 +701,8 @@ const nearest: Shortcut = {
         },
         {
           goal:
-            `In the results, open the nearest ${place}: sort by distance if Maps offers it (a "Sort by" or "Relevance" chip, then "Distance"), ` +
-            `otherwise compare the distances on the rows; skip results marked "Sponsored" or "Ad" and places that aren't ${place}; then tap that place's name`,
+            `In the results, open the nearest ${place}: if Maps shows a "Relevance" or "Sort by" chip, return BOTH actions in one batch: 1) tap "Relevance" (expect text_present "Sort by"), 2) tap n -1 target_text "Distance" (expect text_present "Distance", text_absent "Sort by"); ` +
+            `once sorted by Distance (or if no sort chip is offered), compare distances on the rows; skip results marked "Sponsored" or "Ad" and places that aren't ${place}; then tap that place's name`,
           // Only the model can tell a place's own page from the results list (both show its name
           // and a Directions button), so this check has no code part.
           done_when: { describe: `The page of one ${place} place is open (its name, address or distance, and Directions), not the results list, and it is the nearest non-sponsored ${place} in the results` },
@@ -717,7 +743,7 @@ const mapsSearch: Shortcut = {
       subgoals: [
         {
           goal: `Search Maps for ${query}`,
-          done_when: { app: "maps", text_present: [shown], describe: `Maps shows search results for ${query}` },
+          done_when: { app: "maps", text_present: ["More filters", "Relevance", "Distance", "Directions", "Start"], describe: `Maps shows search results for ${query}` },
           risk: "safe",
           direct: [{ do: "open", uri: `geo:0,0?q=${enc(query)}`, pkg: MAPS }],
           settleMs: MAPS_SETTLE_MS,

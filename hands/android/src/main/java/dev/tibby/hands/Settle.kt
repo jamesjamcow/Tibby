@@ -15,20 +15,20 @@ import kotlin.concurrent.withLock
  * Events count from a [Mark] taken just before the action, so ones the action fired while the
  * cursor was still pressing are not missed.
  */
-data class SettleTiming(val firstEventMs: Long = 400, val quietMs: Long = 150, val capMs: Long = 2000) {
+data class SettleTiming(val firstEventMs: Long = 200, val quietMs: Long = 80, val capMs: Long = 1200) {
   companion object {
     /** Every act. */
     val ACT = SettleTiming()
     /** `launch` and `open`: window transitions start late, so wait longer for the first event. */
-    val LAUNCH = SettleTiming(firstEventMs = 1000, quietMs = 150, capMs = 2500)
+    val LAUNCH = SettleTiming(firstEventMs = 550, quietMs = 90, capMs = 1800)
     /** The floor after launch/open: never report before this. */
-    const val LAUNCH_FLOOR_MS = 250L
+    const val LAUNCH_FLOOR_MS = 120L
     /** launch/open keep waiting (up to this) until the expected app is in front. */
-    const val LAUNCH_APP_MAX_MS = 3500L
+    const val LAUNCH_APP_MAX_MS = 3000L
     /** launch/open: two reads this far apart must match (slide-in animations send no events). */
-    const val STABLE_GAP_MS = 100L
+    const val STABLE_GAP_MS = 60L
     /** After an act that changed a window: at most this long waiting for the screen to stop moving. */
-    const val STABLE_MAX_MS = 600L
+    const val STABLE_MAX_MS = 400L
   }
 }
 

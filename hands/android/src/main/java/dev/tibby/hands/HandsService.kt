@@ -52,6 +52,8 @@ class HandsService : AccessibilityService() {
   private var fast = false
   /** The package in front after a launch/open (worker thread only). */
   private var frontAfter: String? = null
+  /** Last confirmed stable snapshot from [waitStable] during the current act, reused by `then_screen`. */
+  private var lastStableSnap: Snapshot? = null
   /** What a field held when a `type` was refused as "protected" (worker thread only). */
   private var heldOut: String? = null
   /** True while Hands has hidden the keyboard with the soft-keyboard controller. */
@@ -335,6 +337,7 @@ class HandsService : AccessibilityService() {
     }
     fast = act.fast
     frontAfter = null
+    lastStableSnap = null
     heldOut = null
     var locked = false
     val res = try {
@@ -358,7 +361,15 @@ class HandsService : AccessibilityService() {
     if (act.thenScreen) {
       val s = try {
         if (locked) { val (w, h) = screenSize(); Protocol.lockedScreen(null, w, h) }
-        else readScreen(null, ScreenRequest(compact = act.compact))
+        else {
+          val cached = lastStableSnap
+          if (cached != null && !secureLocked()) {
+            lastNodes = cached.nodes
+            val r = Protocol.screenReply(null, cached.app, cached.width, cached.height, cached.nodes, cached.hash, ScreenRequest(compact = act.compact))
+            if (cached.loading && !r.optBoolean("same")) r.put("loading", true)
+            r
+          } else readScreen(null, ScreenRequest(compact = act.compact))
+        }
       } catch (e: Exception) { null }
       s?.let { res.put("screen", Protocol.embedded(it)) }
     }
@@ -502,14 +513,19 @@ class HandsService : AccessibilityService() {
 
   fun snapshot(): Snapshot {
     val first = snapshotOnce()
-    // A web view that's still loading shows up with no content yet; give it a moment.
-    if (first.second) {
-      Thread.sleep(700)
+    // Only treat an empty WebView as a loading screen when the screen has few native nodes
+    // (avoids false positives on native screens with an embedded WebView like Gmail Compose).
+    val isLoading = first.second && usefulCount(first.first.nodes) < 8
+    if (isLoading) {
+      settler.await(settler.mark(), minMs = 120, t = SettleTiming(firstEventMs = 300, quietMs = 80, capMs = 450))
       val (s, empty) = snapshotOnce()
-      return if (empty) Snapshot(s.app, s.width, s.height, s.nodes, loading = true) else s
+      return if (empty && usefulCount(s.nodes) < 8) Snapshot(s.app, s.width, s.height, s.nodes, loading = true) else s
     }
     return first.first
   }
+
+  private fun usefulCount(nodes: List<ScreenNode>): Int =
+    nodes.count { it.text.isNotEmpty() || it.desc.isNotEmpty() || it.tap || it.edit }
 
   /** The package of the topmost app window: what's "in front". */
   private fun frontApp(): String? {
@@ -579,7 +595,6 @@ class HandsService : AccessibilityService() {
 
   @Suppress("DEPRECATION") // isChecked: the tri-state replacement is API 36 only
   private fun toRaw(n: AccessibilityNodeInfo, depth: Int, pkg: String): RawNode {
-    val r = Rect(); n.getBoundsInScreen(r)
     val kids = ArrayList<RawNode>()
     if (depth < 80) {
       for (i in 0 until n.childCount) {
@@ -587,14 +602,27 @@ class HandsService : AccessibilityService() {
         kids.add(toRaw(c, depth + 1, pkg))
       }
     }
+    val visible = n.isVisibleToUser
+    val cls = n.className?.toString() ?: ""
+    if (!visible) {
+      return RawNode(
+        text = if (NodeFilter.isWebView(cls)) n.text?.toString() ?: "" else "",
+        cls = cls,
+        visible = false,
+        children = kids,
+        pkg = pkg,
+      )
+    }
+    val r = Rect(); n.getBoundsInScreen(r)
+    val password = n.isPassword
     return RawNode(
-      text = if (n.isPassword) "" else n.text?.toString() ?: "",
+      text = if (password) "" else n.text?.toString() ?: "",
       desc = n.contentDescription?.toString() ?: "",
       hint = n.hintText?.toString() ?: "",
       showingHint = n.isShowingHintText,
-      cls = n.className?.toString() ?: "",
+      cls = cls,
       bounds = intArrayOf(r.left, r.top, r.right, r.bottom),
-      visible = n.isVisibleToUser,
+      visible = true,
       clickable = n.isClickable,
       longClickable = n.isLongClickable,
       editable = n.isEditable,
@@ -608,7 +636,7 @@ class HandsService : AccessibilityService() {
       enabled = n.isEnabled,
       focused = n.isFocused,
       selected = n.isSelected,
-      password = n.isPassword,
+      password = password,
       scrollDirs = try { scrollDirs(n) } catch (e: Exception) { emptyList() },
     )
   }
@@ -625,9 +653,9 @@ class HandsService : AccessibilityService() {
     fun hit(n: ScreenNode?, why: String) = n?.let { Resolved(it.centerX, it.centerY, it) } ?: throw NotFound(why)
     return when (t) {
       is Target.Index -> fresh(lastNodes.getOrNull(t.n) ?: throw NotFound("no node ${t.n} in the latest screen_result"))
-      is Target.Text -> hit(TargetMatcher.byText(snapshot().nodes, t.text), "nothing on screen matches '${t.text}'")
-      is Target.Id -> hit(TargetMatcher.byId(snapshot().nodes, t.id), "no view with id '${t.id}' on screen")
-      is Target.Key -> hit(TargetMatcher.byKey(snapshot().nodes, t.key), "no node with key '${t.key}' on screen (it moved, changed or went)")
+      is Target.Text -> hit(TargetMatcher.byText(snapshotOnce().first.nodes, t.text), "nothing on screen matches '${t.text}'")
+      is Target.Id -> hit(TargetMatcher.byId(snapshotOnce().first.nodes, t.id), "no view with id '${t.id}' on screen")
+      is Target.Key -> hit(TargetMatcher.byKey(snapshotOnce().first.nodes, t.key), "no node with key '${t.key}' on screen (it moved, changed or went)")
       is Target.Point -> Resolved(t.x, t.y, null)
     }
   }
@@ -645,7 +673,8 @@ class HandsService : AccessibilityService() {
     return Resolved(moved.centerX, moved.centerY, moved)
   }
 
-  private fun glide(x: Number, y: Number, w: Int, h: Int) = cursor?.glideTo(x.toFloat(), y.toFloat(), w, h, fast)
+  private fun glide(x: Number, y: Number, w: Int, h: Int, leadMs: Long = 0L) =
+    cursor?.glideTo(x.toFloat(), y.toFloat(), w, h, fast, leadMs)
 
   /** Performs one act. Returns null on success, or (error, detail). */
   private fun perform(a: Act): Pair<String, String?>? {
@@ -674,9 +703,9 @@ class HandsService : AccessibilityService() {
             if (a.on is Target.Index && before != null) fresh(before) else resolve(a.on!!)
           } catch (e: NotFound) { return "not_found" to "the target was under the keyboard and is gone now" }
         }
-        glide(t.x, t.y, w, h)
+        glide(t.x, t.y, w, h, leadMs = 25L)
         val long = a.what == "long_press"
-        val hold = if (long) 700L else 60L
+        val hold = if (long) 600L else 25L
         cursor?.press(hold)
         val mark = settler.mark()
         val p = Path().apply { moveTo(t.x.toFloat(), t.y.toFloat()) }
@@ -697,12 +726,12 @@ class HandsService : AccessibilityService() {
           "up" -> listOf(cx, box[1] + bh * 0.72f, cx, box[1] + bh * 0.28f)
           else -> listOf(cx, box[1] + bh * 0.28f, cx, box[1] + bh * 0.72f)
         }
-        glide(sx, sy, w, h)
+        glide(sx, sy, w, h, leadMs = 15L)
         cursor?.press(0)
         val mark = settler.mark()
         val p = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
-        val ok = gesture(p, 280)
-        glide(ex, ey, w, h)
+        cursor?.glideAsync(ex, ey, 220L)
+        val ok = gesture(p, 220)
         if (!ok) return "timeout" to "gesture was cancelled"
         settle(mark)
         return null
@@ -789,9 +818,9 @@ class HandsService : AccessibilityService() {
         node = ref
       } else {
         // Not a text field itself (or a web view): tap it, then type into whatever got focus.
-        cursor?.press(60)
+        cursor?.press(25)
         val mark = settler.mark()
-        gesture(Path().apply { moveTo(target.x.toFloat(), target.y.toFloat()) }, 60)
+        gesture(Path().apply { moveTo(target.x.toFloat(), target.y.toFloat()) }, 25)
         settler.await(mark)
         node = focusedInput()
         if (node == null && append) return "not_editable" to "can't append: the field is hidden from the tree"
@@ -851,7 +880,7 @@ class HandsService : AccessibilityService() {
     if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
       // Some fields only accept text once they've been clicked.
       node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-      Thread.sleep(150)
+      Thread.sleep(80)
       if (!stillHolds()) return changed
       if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
         // These insert at the caret: for append, put it after what the field holds first.
@@ -1043,10 +1072,13 @@ class HandsService : AccessibilityService() {
     val start = SystemClock.uptimeMillis()
     settler.await(mark, minMs = SettleTiming.LAUNCH_FLOOR_MS, t = SettleTiming.LAUNCH)
     var front = frontApp()
-    val more = SettleTiming(firstEventMs = 300, quietMs = 150, capMs = 1000)
+    val more = SettleTiming(firstEventMs = 180, quietMs = 80, capMs = 600)
     while (expected != null && front != expected && SystemClock.uptimeMillis() - start < SettleTiming.LAUNCH_APP_MAX_MS) {
-      settler.await(settler.mark(), t = more)
+      val s = settler.await(settler.mark(), t = more)
       front = frontApp()
+      // If the screen went completely quiet and the expected app still didn't appear (e.g. a
+      // background trampoline intent like Samsung Clock SET_ALARM for an existing alarm), stop waiting.
+      if (s.events == 0L && front != expected) break
     }
     // A cold start goes quiet between the splash and the first real frame, and slide-in
     // animations send no events: wait (same budget) for readable content that holds still.
@@ -1068,13 +1100,16 @@ class HandsService : AccessibilityService() {
    */
   private fun waitStable(budgetMs: Long, pkg: String?) {
     val start = SystemClock.uptimeMillis()
-    val glance = SettleTiming(firstEventMs = SettleTiming.STABLE_GAP_MS, quietMs = SettleTiming.STABLE_GAP_MS, capMs = 500)
-    val more = SettleTiming(firstEventMs = 300, quietMs = 150, capMs = 1000)
+    val glance = SettleTiming(firstEventMs = SettleTiming.STABLE_GAP_MS, quietMs = SettleTiming.STABLE_GAP_MS, capMs = 300)
+    val more = SettleTiming(firstEventMs = 180, quietMs = 80, capMs = 600)
     var prev: String? = null
     while (SystemClock.uptimeMillis() - start < budgetMs) {
-      val snap = try { snapshotOnce().first } catch (e: Exception) { return }
+      val (snap, emptyWebView) = try { snapshotOnce() } catch (e: Exception) { return }
       if (pkg == null || LaunchRanker.contentReady(snap.nodes, pkg)) {
-        if (snap.hash == prev) return
+        if (snap.hash == prev) {
+          if (!emptyWebView || usefulCount(snap.nodes) >= 8) lastStableSnap = snap
+          return
+        }
         prev = snap.hash
         settler.await(settler.mark(), t = glance)
       } else {

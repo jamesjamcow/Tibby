@@ -6,7 +6,7 @@ Labels checked on the S21 (One UI, Android 15).
 - **Email rows:** each row is one tappable node whose text is "Sender, Subject, preview…" (such as "Sarah Chen, Running late, can we push to 3?"). Inside it are separate, non-tappable text nodes for the sender, subject and preview. The newest email is at the top. Tap the row by the sender's name, such as `{"text":"Sarah Chen"}`.
 - **Open email:** the sender is near the top, with a small "Reply" icon beside it. Before replying, check that the sender is the person the user named. At the bottom of the message are "Reply" and "Forward". "Reply all" is not there: it's under "More options". On a long email you may need to `swipe up`. Top right are "Archive", "Delete", "Mark unread" and "More options".
 - **Reply:** open the email → tap "Reply" → the message body gets the focus by itself → `type` the text with **no `on`** → tap "Send" (top right, description "Send"). The subject shows "Re: <subject>". The body has no label, so never target it by text.
-- **New email:** tap "Compose" → in the "To" field, type a name or address, then tap the suggested contact → tap "Subject" and type → tap below the subject to focus the body and type → tap "Send".
+- **New email:** tap "Compose" → in the "To" field, type a name or address, then tap the suggested contact row (don't press Enter; once picked it appears as "Recipients: …") → tap "Subject" and type → tap below the subject to focus the body and type → tap "Send".
 - **Search:** tap "Search in mail" → type the search → `key enter` → the results list.
 
 ## What goes wrong

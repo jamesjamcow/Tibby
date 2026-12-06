@@ -64,6 +64,39 @@ object NodeFilter {
   }
 
   /**
+   * True when a clickable container wraps a 2D grid of virtual plain cells (e.g. a calendar month
+   * view like Samsung's SeslSimpleMonthView): 6+ visible labelled children with at least 3
+   * horizontally non-overlapping cells sharing a row. Folding those would collapse distinct cells
+   * into one box and make individual dates impossible to tap.
+   */
+  private fun isVirtualGrid(node: RawNode, width: Int, height: Int): Boolean {
+    val cells = node.children.filter { c ->
+      if (!c.visible || c.clickable || c.longClickable || c.editable || c.scrollable) return@filter false
+      val hasLabel = c.text.isNotBlank() || c.desc.isNotBlank()
+      if (!hasLabel) return@filter false
+      val l = c.bounds[0].coerceIn(0, width); val t = c.bounds[1].coerceIn(0, height)
+      val r = c.bounds[2].coerceIn(0, width); val b = c.bounds[3].coerceIn(0, height)
+      r > l && b > t
+    }
+    if (cells.size < 6) return false
+    // Check if any row has >= 3 cells laid out side-by-side horizontally.
+    for (anchor in cells) {
+      val ay0 = anchor.bounds[1]; val ay1 = anchor.bounds[3]
+      val sameRow = cells.filter { it.bounds[1] < ay1 && it.bounds[3] > ay0 }.sortedBy { it.bounds[0] }
+      var cols = 0
+      var lastRight = 0
+      for (c in sameRow) {
+        if (cols == 0 || c.bounds[0] >= lastRight - 4) {
+          cols++
+          lastRight = c.bounds[2]
+          if (cols >= 3) return true
+        }
+      }
+    }
+    return false
+  }
+
+  /**
    * Flattens trees (topmost window first) into the contract's node list:
    * only nodes visible on screen right now that have text, a description, or one of
    * the three flags set. Bounds are clipped to the screen; nodes with no area are dropped.
@@ -77,10 +110,11 @@ object NodeFilter {
     val out = ArrayList<ScreenNode>()
     val folds = HashMap<Int, Fold>()
     val screenArea = width.toLong() * height
-    fun visit(node: RawNode, depth: Int, parent: ScreenNode?, foldInto: Fold?) {
+    fun visit(node: RawNode, depth: Int, parent: ScreenNode?, foldInto: Fold?, inheritTap: Boolean = false) {
       if (depth > 80) return
       var emitted: ScreenNode? = null
       var nextFold = foldInto
+      var childInheritTap = false
       if (node.visible) {
         val l = node.bounds[0].coerceIn(0, width)
         val t = node.bounds[1].coerceIn(0, height)
@@ -97,7 +131,7 @@ object NodeFilter {
           // An editor keeps a hint equal to its text: the Mind then knows that text is the placeholder.
           if (hint == text && !node.editable) hint = ""
           val desc = clean(node.desc)
-          val tap = node.clickable || node.longClickable
+          val tap = node.clickable || node.longClickable || (inheritTap && (text.isNotEmpty() || desc.isNotEmpty()))
           val plain = !tap && !node.editable && !node.scrollable
           val box = intArrayOf(l, t, r, b)
           // A plain label that only repeats its parent's label over the same box (common in
@@ -128,7 +162,13 @@ object NodeFilter {
               }
             }
           }
-          if (!duplicate && !folded && (text.isNotEmpty() || desc.isNotEmpty() || tap || node.editable || node.scrollable)) {
+          val grid = tap && !inheritTap && text.isEmpty() && desc.isEmpty() && !node.editable && !node.scrollable && isVirtualGrid(node, width, height)
+          if (grid) {
+            // Virtual cell grid (e.g. calendar month): don't fold or emit a blank container that
+            // swallows taps; let each cell be its own tappable node with exact bounds.
+            nextFold = null
+            childInheritTap = true
+          } else if (!duplicate && !folded && (text.isNotEmpty() || desc.isNotEmpty() || tap || node.editable || node.scrollable)) {
             emitted = ScreenNode(
               n = out.size,
               text = text,
@@ -163,9 +203,9 @@ object NodeFilter {
           }
         }
       }
-      for (c in node.children) visit(c, depth + 1, emitted ?: parent, nextFold)
+      for (c in node.children) visit(c, depth + 1, emitted ?: parent, nextFold, childInheritTap)
     }
-    roots.forEach { visit(it, 0, null, null) }
+    roots.forEach { visit(it, 0, null, null, false) }
     for ((i, f) in folds) {
       if (f.parts.isEmpty() && f.checked == null) continue
       val n = out[i]
@@ -303,14 +343,14 @@ object TargetMatcher {
       .minByOrNull { (it.bounds[2] - it.bounds[0]).toLong() * (it.bounds[3] - it.bounds[1]) }
 
   /**
-   * Glide duration for the cursor: 400 ms to 900 ms depending on distance,
-   * or 120 ms to 250 ms when [fast].
+   * Glide duration for the cursor: 80 ms to 170 ms depending on distance,
+   * or 45 ms to 95 ms when [fast].
    */
   fun glideMs(fromX: Float, fromY: Float, toX: Float, toY: Float, width: Int, height: Int, fast: Boolean = false): Long {
     val d = Math.hypot((toX - fromX).toDouble(), (toY - fromY).toDouble())
     val diag = Math.hypot(width.toDouble(), height.toDouble()).coerceAtLeast(1.0)
     val f = (d / diag * 1.6).coerceIn(0.0, 1.0)
-    return if (fast) (120 + 130 * f).toLong() else (400 + 500 * f).toLong()
+    return if (fast) (45 + 50 * f).toLong() else (80 + 90 * f).toLong()
   }
 }
 

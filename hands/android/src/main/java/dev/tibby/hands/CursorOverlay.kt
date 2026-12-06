@@ -15,6 +15,7 @@ import android.view.animation.PathInterpolator
 import dev.tibby.hands.lib.R
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 
 /**
@@ -75,37 +76,45 @@ class CursorOverlay(private val service: AccessibilityService) {
       val v = view
       if (v == null) { done.countDown(); return@post }
       v.visibility = View.INVISIBLE
-      // Two frames: one to draw the hidden overlay, one for the compositor to pick it up.
-      v.postOnAnimation { v.postOnAnimation { done.countDown() } }
+      v.postOnAnimation { done.countDown() }
     }
-    done.await(300, TimeUnit.MILLISECONDS)
+    done.await(120, TimeUnit.MILLISECONDS)
   }
 
   fun endCapture() = main.post { view?.visibility = View.VISIBLE }
 
-  /** Glides the hotspot to screen point ([tx], [ty]) and blocks until it arrives. [fast]: 120-250 ms. */
-  fun glideTo(tx: Float, ty: Float, screenW: Int, screenH: Int, fast: Boolean = false) {
+  /**
+   * Glides the hotspot to screen point ([tx], [ty]) and blocks until it arrives (minus [leadMs],
+   * so a tap gesture can be dispatched to land the instant the cursor touches the target).
+   */
+  fun glideTo(tx: Float, ty: Float, screenW: Int, screenH: Int, fast: Boolean = false, leadMs: Long = 0L) {
     val done = CountDownLatch(1)
-    var ms = 0L
+    val released = AtomicBoolean(false)
+    fun release() { if (released.compareAndSet(false, true)) done.countDown() }
     main.post {
       val v = view
-      if (v == null) { done.countDown(); return@post }
+      if (v == null) { release(); return@post }
       main.removeCallbacks(fade)
       v.animator?.cancel()
       val wasHidden = v.cursorAlpha < 0.05f || curX < 0
       if (curX < 0) { curX = screenW / 2f; curY = screenH * 0.62f }
       val fx = curX; val fy = curY
-      ms = TargetMatcher.glideMs(fx, fy, tx, ty, screenW, screenH, fast)
-      if (wasHidden) { v.cursorAlpha = 1f; v.invalidate() } else v.cursorAlpha = 1f
-      // A gentle arc: the control point sits off the straight line, so the motion feels natural.
       val dx = tx - fx; val dy = ty - fy
       val dist = hypot(dx, dy)
-      val bend = (dist * 0.12f).coerceAtMost(90f)
+      v.cursorAlpha = 1f
+      // Already right on target: no need to burn an animation cycle before clicking.
+      if (!wasHidden && dist < 8f) {
+        curX = tx; curY = ty; v.invalidate(); release(); return@post
+      }
+      val ms = TargetMatcher.glideMs(fx, fy, tx, ty, screenW, screenH, fast)
+      if (wasHidden) v.invalidate()
+      // A gentle arc: the control point sits off the straight line, so the motion feels natural.
+      val bend = (dist * 0.10f).coerceAtMost(70f)
       val cx = (fx + tx) / 2 - dy / (dist.coerceAtLeast(1f)) * bend
       val cy = (fy + ty) / 2 + dx / (dist.coerceAtLeast(1f)) * bend
       val a = ValueAnimator.ofFloat(0f, 1f)
       a.duration = ms
-      a.interpolator = PathInterpolator(0.42f, 0f, 0.22f, 1.1f) // eases in, overshoots ~3%, settles
+      a.interpolator = PathInterpolator(0.2f, 0f, 0f, 1f) // snappy start, clean landing, no sluggish hover
       a.addUpdateListener {
         val t = it.animatedValue as Float
         val u = 1 - t
@@ -113,16 +122,47 @@ class CursorOverlay(private val service: AccessibilityService) {
         curY = u * u * fy + 2 * u * t * cy + t * t * ty
         v.invalidate()
       }
+      val lead = if (leadMs > 0 && ms > leadMs + 20) Runnable { release() } else null
       a.addListener(object : android.animation.AnimatorListenerAdapter() {
         override fun onAnimationEnd(animation: android.animation.Animator) {
-          curX = tx; curY = ty; v.invalidate(); done.countDown()
+          lead?.let { main.removeCallbacks(it) }
+          curX = tx; curY = ty; v.invalidate(); release()
         }
-        override fun onAnimationCancel(animation: android.animation.Animator) { done.countDown() }
+        override fun onAnimationCancel(animation: android.animation.Animator) {
+          lead?.let { main.removeCallbacks(it) }
+          release()
+        }
       })
       v.animator = a
       a.start()
+      if (lead != null) main.postDelayed(lead, ms - leadMs)
     }
-    done.await(2, TimeUnit.SECONDS)
+    done.await(1, TimeUnit.SECONDS)
+  }
+
+  /** Non-blocking linear glide (used to move the cursor alongside a swipe gesture). */
+  fun glideAsync(tx: Float, ty: Float, durationMs: Long) = main.post {
+    val v = view ?: return@post
+    main.removeCallbacks(fade)
+    v.animator?.cancel()
+    val fx = curX; val fy = curY
+    v.cursorAlpha = 1f
+    val a = ValueAnimator.ofFloat(0f, 1f)
+    a.duration = durationMs.coerceAtLeast(1)
+    a.interpolator = PathInterpolator(0.2f, 0f, 0.2f, 1f)
+    a.addUpdateListener {
+      val t = it.animatedValue as Float
+      curX = fx + (tx - fx) * t
+      curY = fy + (ty - fy) * t
+      v.invalidate()
+    }
+    a.addListener(object : android.animation.AnimatorListenerAdapter() {
+      override fun onAnimationEnd(animation: android.animation.Animator) {
+        curX = tx; curY = ty; v.invalidate()
+      }
+    })
+    v.animator = a
+    a.start()
   }
 
   /** Press animation and ripple at the current position. [holdMs] keeps it pressed. */
@@ -248,8 +288,8 @@ class CursorOverlay(private val service: AccessibilityService) {
 
       // Ripple: an expanding ring after a tap.
       val rt = now - rippleStart
-      if (rippleStart > 0 && rt in 0..450) {
-        val p = rt / 450f
+      if (rippleStart > 0 && rt in 0..300) {
+        val p = rt / 300f
         val r = (10 + 34 * p) * density
         ripple.alpha = ((1 - p) * 220).toInt()
         rippleFill.alpha = ((1 - p) * 70).toInt()
@@ -264,11 +304,11 @@ class CursorOverlay(private val service: AccessibilityService) {
       // Press: shrink slightly while pressed, then spring back.
       var scale = 1f
       val pt = now - pressStart
-      if (pressStart > 0 && pt in 0..(pressHold + 260)) {
+      if (pressStart > 0 && pt in 0..(pressHold + 160)) {
         scale = when {
-          pt < 90 -> 1f - 0.18f * (pt / 90f)
-          pt < 90 + pressHold -> 0.82f
-          else -> 0.82f + 0.18f * ((pt - 90 - pressHold) / 170f).coerceIn(0f, 1f)
+          pt < 50 -> 1f - 0.18f * (pt / 50f)
+          pt < 50 + pressHold -> 0.82f
+          else -> 0.82f + 0.18f * ((pt - 50 - pressHold) / 110f).coerceIn(0f, 1f)
         }
         again = true
       }

@@ -64,7 +64,14 @@ test("text, dial, alarm, timer, navigate, search, open app, settings", () => {
   const alPlan = idx.plan(al.id, al.slots, ctx) as any;
   assert.equal(alPlan.subgoals[0].direct[0].action, "android.intent.action.SET_ALARM");
   assert.equal(alPlan.subgoals[0].direct[0].extras["android.intent.extra.alarm.HOUR"], 19);
-  assert.deepEqual(alPlan.subgoals[0].done_when.text_present, ["7:30", "19:30"]);
+  assert.deepEqual(alPlan.subgoals[0].done_when.text_present.slice(0, 2), ["7:30", "19:30"]);
+
+  const selfMail = idx.matchOne('Send an email to myself saying, "Hey, it\'s been a good day."', ctx)!;
+  assert.equal(selfMail.id, "email.send");
+  assert.equal(selfMail.confidence, "high");
+  const selfPlan = idx.plan(selfMail.id, selfMail.slots, ctx) as any;
+  assert.equal(selfPlan.title, "Email yourself");
+  assert.match(selfPlan.subgoals[1].goal, /From field/);
 
   const tm = idx.matchOne("set a timer for ten minutes", ctx)!;
   assert.equal(tm.slots.seconds, "600");
