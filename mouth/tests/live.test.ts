@@ -526,6 +526,30 @@ test("a new request said while a confirmation is out still goes ahead; a stale s
   assert.equal(s.of("request").length, 1);
 });
 
+test("a yes whose words arrive before Bobby's transcript of the question still answers it (audio time decides)", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Am I good to send?" });
+  const askAt = s.v.t;
+  s.v.t += 1000;
+  s.v.user("yes"); // said after the question, but its event comes first
+  const dg = s.v.delegate();
+  const end = s.v.t;
+  s.v.t = askAt;
+  s.v.bobby("Am I good to send?");
+  s.v.t = end;
+  s.v.decide(dg, "confirm_yes");
+  assert.deepEqual(s.of("confirm_reply")[0], { type: "confirm_reply", re: "m7", ok: true, heard: "yes", dg });
+});
+
+test("an explicit cancel goes through even while an unasked confirmation is out", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Am I good to send?" });
+  const dg = s.v.turn("No stop everything", "cancel");
+  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "all", dg }]);
+});
+
 test("an incomplete turn's words don't reach the Mind as final heard", async () => {
   const s = await live({ settledMs: 10_000 });
   s.v.user("Set a timer for five");
