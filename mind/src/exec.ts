@@ -144,7 +144,9 @@ export class Executor {
     const json = { step: dw.describe, ...(dw.app ? { app: dw.app } : {}), ...(dw.text_present?.length ? { text_present: dw.text_present } : {}), ...(dw.text_absent?.filter(Boolean).length ? { text_absent: dw.text_absent } : {}), ...(dw.field ? { field: dw.field } : {}) };
     const ask = async (s: Msg, image?: string): Promise<number | undefined | "cancelled"> => {
       this.d.counters.decide = (this.d.counters.decide ?? 0) + 1;
-      const r = await this.d.race(decide({ purpose: "done", questions: [DONE_QUESTION], text: `${lines.join("\n")}\n\nCurrent screen:\n${describeCompact(s)}`, json, ...(image ? { image } : {}) }));
+      // The simple check's finding was about `screen`; a newer read goes without it.
+      const said = s === screen ? lines : lines.filter((l) => !l.startsWith("What a simple check found"));
+      const r = await this.d.race(decide({ purpose: "done", questions: [DONE_QUESTION], text: `${said.join("\n")}\n\nCurrent screen:\n${describeCompact(s)}`, json, ...(image ? { image } : {}) }));
       if (!r) return "cancelled";
       return r.answers.subgoal_done?.probability;
     };

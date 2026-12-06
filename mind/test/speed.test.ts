@@ -399,6 +399,23 @@ test("a change made while the task is being graded runs the new plan instead of 
   }
 });
 
+test("a change to a call made during the grade goes to the Caller, not the screen", async () => {
+  const t = await setup({ v2: true, decisions: true, latency: { "decide:grade": 400 } });
+  try {
+    t.ai.override("route", (u) =>
+      /Change the running task/.test(u)
+        ? { question: "", options: [], whisper: "", teach: "", say: "Okay.", cancel_scope: "", route: "amend", tasks: [{ title: "Call Mom", goal: "Tell Mom I'm late.", done_say: "", shortcut_id: "call.ai", slots: [{ name: "to", value: "Mom" }, { name: "goal", value: "Tell Mom I'm late." }], app: "", subgoals: [] }] }
+        : null,
+    );
+    t.mouth!.request("reply to Sarah and tell her 3 works");
+    assert.ok(await until(() => t.ai.decisions.some((d) => d.purpose === "grade"), 8000), "being graded");
+    t.mouth!.amend("actually just call Mom and tell her I'm late");
+    assert.ok(await until(() => t.hub.wire.some((w) => w.from === "mind" && w.msg.type === "call"), 10_000), "the Caller got the call");
+  } finally {
+    await t.close();
+  }
+});
+
 test("a shortcut's weak done check goes to Decisions instead of the check model, and the task isn't graded", async () => {
   const t = await setup({ v2: true, decisions: true });
   try {

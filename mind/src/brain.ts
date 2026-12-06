@@ -1214,6 +1214,9 @@ export class Brain {
     for (task.idx = 0; ; task.idx++) {
       if (task.cancelled || this.stopped) return this.finishCancelled(task);
       if (!this.peers.hands) return this.finishTask(task, "failed", "I've lost touch with the phone, so I had to stop.");
+      // A change can swap in a plan that can't run (no number) or is a call: those go their own way.
+      if (task.plan.failSay) return this.finishTask(task, "failed", task.plan.failSay);
+      if (task.plan.kind === "call") return this.runCall(task);
       if (this.applyAmend(task)) continue;
       if (task.idx >= task.plan.subgoals.length) {
         // Every step checked out; one look at the whole before saying so.
