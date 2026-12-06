@@ -392,6 +392,8 @@ test("a change made while the task is being graded runs the new plan instead of 
     assert.equal(ended(t).length, 1, "one terminal status, for the new plan");
     assert.equal(ended(t)[0].status, "done");
     assert.equal(t.hub.phone.sent?.text, "4 works for me.");
+    assert.ok(t.lines.some((l) => /not saving \d+ recipes? \(.*plan was replaced\)/.test(l)), "the old plan's recipes are dropped");
+    assert.equal(t.lines.filter((l) => /task t1 spend since it started/.test(l)).length, 1, "one task, one start, one cost line");
   } finally {
     await t.close();
   }

@@ -1148,7 +1148,7 @@ export class Brain {
   private settleRecipes(task: Task, keep: boolean) {
     const saves = task.pendingRecipes.splice(0);
     if (keep) for (const save of saves) save();
-    else if (saves.length) this.o.log(`mind: task ${task.id}: not saving ${saves.length} recipe${saves.length > 1 ? "s" : ""} (the task didn't grade as done)`);
+    else if (saves.length) this.o.log(`mind: task ${task.id}: not saving ${saves.length} recipe${saves.length > 1 ? "s" : ""} (the task didn't grade as done, or its plan was replaced)`);
   }
 
   /**
@@ -1211,10 +1211,28 @@ export class Brain {
     this.publishPlan(task);
     this.taskUpdate(task, "running");
     if (!this.mouthV2) this.whisper(`Task started: ${plan.title}. You will be given lines to say as it goes.`);
-    for (task.idx = 0; task.idx < task.plan.subgoals.length; task.idx++) {
+    for (task.idx = 0; ; task.idx++) {
       if (task.cancelled || this.stopped) return this.finishCancelled(task);
       if (!this.peers.hands) return this.finishTask(task, "failed", "I've lost touch with the phone, so I had to stop.");
       if (this.applyAmend(task)) continue;
+      if (task.idx >= task.plan.subgoals.length) {
+        // Every step checked out; one look at the whole before saying so.
+        const grade = await this.gradeTask(task);
+        if (grade === "cancelled" || task.cancelled || this.stopped) return this.finishCancelled(task);
+        // The user changed the task while it was being graded: that grade was for the old plan,
+        // and so are its recipes. The new plan runs from its first unfinished step.
+        if (task.amended) {
+          this.o.log(`mind: task ${task.id} was changed during its grade; running the new plan`);
+          this.settleRecipes(task, false);
+          this.applyAmend(task);
+          continue;
+        }
+        if (grade?.verdict === "no") {
+          this.settleRecipes(task, false);
+          return this.finishTask(task, "failed", notDoneLine(task.plan.title, grade));
+        }
+        return this.finishTask(task, "done", task.plan.doneSay || `Done: ${task.plan.title}.`);
+      }
       const n = task.idx + 1;
       const sg = task.plan.subgoals[task.idx];
       this.setStep(task, n, "running");
@@ -1250,20 +1268,6 @@ export class Brain {
       }
       this.setStep(task, n, "done");
     }
-    // Every step checked out; one look at the whole before saying so.
-    const grade = await this.gradeTask(task);
-    if (grade === "cancelled" || task.cancelled || this.stopped) return this.finishCancelled(task);
-    // The user changed the task while it was being graded: that grade was for the old plan.
-    if (task.amended) {
-      this.o.log(`mind: task ${task.id} was changed during its grade; running the new plan`);
-      this.applyAmend(task);
-      return this.runTask(task);
-    }
-    if (grade?.verdict === "no") {
-      this.settleRecipes(task, false);
-      return this.finishTask(task, "failed", notDoneLine(task.plan.title, grade));
-    }
-    return this.finishTask(task, "done", task.plan.doneSay || `Done: ${task.plan.title}.`);
   }
 
   /** Swaps in an amended plan at a step boundary; the loop restarts at the first unfinished step. */

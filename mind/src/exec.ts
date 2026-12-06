@@ -111,8 +111,13 @@ export class Executor {
       const v = await this.decideDone(dw, screen, lines);
       if (v === "cancelled") return "cancelled";
       if (v !== "none") return "done" in v ? null : v.why;
-      // Decisions failed, or stayed unsure: the check model decides, on the newest screen read.
-      screen = this.lastSettled ?? screen;
+      // Decisions failed, or stayed unsure: the check model decides, on the newest screen read. The
+      // simple check's finding was about the earlier screen, so it doesn't go with a newer one.
+      if (this.lastSettled && this.lastSettled !== screen) {
+        screen = this.lastSettled;
+        const i = lines.findIndex((l) => l.startsWith("What a simple check found"));
+        if (i >= 0) lines.splice(i, 1);
+      }
     }
     this.d.counters.check += 1;
     const r = await this.d.race(this.d.model({
