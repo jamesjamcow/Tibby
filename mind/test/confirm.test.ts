@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { IRREVERSIBLE_LABEL, confirmLine, impactOfLabel } from "../src/confirm";
 import { Executor, subgoalFromModel, type ExecDeps } from "../src/exec";
 import type { Confirm, HandsAct, Msg } from "../src/types";
-import { setup, sleep, until, type T } from "./helpers";
+import { CONTACTS, setup, sleep, until, type T } from "./helpers";
 
 const EMAIL = "send an email to Hamza saying I'm late";
 const ASK_HAMZA = "Here's the email to Hamza. Am I good to send?";
@@ -35,7 +35,7 @@ test("risk classes: a model's impact decides; saving, drafting, archiving and un
   const send = subgoalFromModel({ goal: "Send it", done_when: dw, impact: "email" });
   assert.equal(send.risk, "irreversible");
   assert.deepEqual(send.confirm, { impact: "email" });
-  for (const l of ["Send", "Send SMS", "Post", "Publish", "Pay now", "Buy now", "Place order", "Book now", "Delete forever", "Empty trash", "Call"]) assert.ok(IRREVERSIBLE_LABEL.test(l), l);
+  for (const l of ["Send", "Send SMS", "Send details", "Call Mom", "Post", "Publish", "Pay now", "Buy now", "Place order", "Book now", "Delete forever", "Empty trash", "Call"]) assert.ok(IRREVERSIBLE_LABEL.test(l), l);
   for (const l of ["Save", "Done", "Create", "New note", "Archive", "Delete", "Remove", "Undo", "Submit", "Share", "Order history", "Purchase history", "Call settings", "Call log", "Bookmarks", "Settings"]) assert.ok(!IRREVERSIBLE_LABEL.test(l), l);
   assert.equal(impactOfLabel("Send SMS"), "message");
   assert.equal(impactOfLabel("Delete forever"), "delete");
@@ -217,27 +217,31 @@ test("Realtime Mouth unchanged: its yes still needs an affirmative transcript, a
   }
 });
 
-test("a safe sub-goal whose run had to ask is not replayed from a recipe without asking", async () => {
-  // The router (wrongly) marks the Send sub-goal safe; the executor's own flag catches the tap.
-  const t = await setup({
-    v2: true,
-    model: (_hub, inner) => async (req) => {
-      const r = await inner(req);
-      if (req.purpose === "route") for (const task of r.json?.tasks ?? []) for (const s of task.subgoals ?? []) s.impact = "none";
-      return r;
-    },
-  });
-  try {
-    t.mouth!.request("reply to Sarah and tell her 3 works");
-    assert.ok(await until(() => ended(t).length === 1, 8000));
-    assert.equal(t.fromMind("confirm_request").length, 1, "the executor asked before Send");
-    t.hub.phone.reset();
-    t.mouth!.request("reply to Sarah and tell her 3 works");
-    assert.ok(await until(() => ended(t).length === 2, 8000));
-    assert.equal(t.hub.phone.sent?.text, "3 works for me.");
-    assert.equal(t.fromMind("confirm_request").length, 2, "asked again the second time");
-  } finally {
-    await t.close();
+test("a recipe recorded where Bobby had to ask never replays unasked in a sub-goal marked safe", async () => {
+  // Each run, the router (wrongly) marks the Send sub-goal safe or not; the executor's own flag catches the tap.
+  for (const first of [true, false]) {
+    let safe = first;
+    const t = await setup({
+      v2: true,
+      model: (_hub, inner) => async (req) => {
+        const r = await inner(req);
+        if (req.purpose === "route" && safe) for (const task of r.json?.tasks ?? []) for (const s of task.subgoals ?? []) s.impact = "none";
+        return r;
+      },
+    });
+    try {
+      t.mouth!.request("reply to Sarah and tell her 3 works");
+      assert.ok(await until(() => ended(t).length === 1, 8000));
+      assert.equal(t.fromMind("confirm_request").length, 1, "asked before Send");
+      t.hub.phone.reset();
+      safe = true;
+      t.mouth!.request("reply to Sarah and tell her 3 works");
+      assert.ok(await until(() => ended(t).length === 2, 8000));
+      assert.equal(t.hub.phone.sent?.text, "3 works for me.");
+      assert.equal(t.fromMind("confirm_request").length, 2, `asked again the second time (first run ${first ? "safe" : "critical"})`);
+    } finally {
+      await t.close();
+    }
   }
 });
 
@@ -245,19 +249,20 @@ test("a grounded message names the person the router says it goes to, not one me
   const t = await setup({
     v2: true,
     autoConfirm: null,
+    contacts: `${CONTACTS},Jordan Smith=+14155550177`,
     model: (_hub, inner) => async (req) => {
       if (req.purpose !== "route") return inner(req);
       const send = { goal: "Send the message", done_when: { app: "", text_present: "", text_absent: "", describe: "Sent" }, impact: "message" };
       const task = { title: "Message Jordan", goal: "Message Jordan on WhatsApp: Hamza is late", intent: "", where: "", cannot: "", done_say: "", shortcut_id: "", slots: [], app: "WhatsApp", subgoals: [send] };
       const none = { route: "tasks", question: "", options: [], whisper: "", teach: "", say: "", cancel_scope: "" };
       const r = await inner(req);
-      return { ...r, json: { ...none, tasks: [{ ...task, to: "Jordan" }] } };
+      return { ...r, json: { ...none, tasks: [{ ...task, to: "Jordan Lee" }] } };
     },
   });
   try {
-    t.mouth!.request("message Jordan on WhatsApp to say Hamza is late");
+    t.mouth!.request("on WhatsApp, tell Jordan Lee that Hamza is late");
     assert.ok(await until(() => !!t.mouth!.pendingConfirm, 6000));
-    assert.equal(t.mouth!.pendingConfirm.summary, "Here's the message. Am I good to send?", "Jordan isn't a contact; Hamza is only in the message");
+    assert.equal(t.mouth!.pendingConfirm.summary, "Here's the message. Am I good to send?", "Jordan Lee isn't a contact (Jordan Smith is); Hamza is only in the message");
   } finally {
     await t.close();
   }

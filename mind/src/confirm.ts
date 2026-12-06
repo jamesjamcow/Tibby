@@ -24,7 +24,7 @@ export function toImpact(v: unknown): Impact | undefined {
  * from, or Bobby undoing its own work.
  */
 export const IRREVERSIBLE_LABEL =
-  /^\s*(send|post|publish|pay|buy|purchase|place order|order now|confirm (purchase|order|booking|payment)|book now|reserve|delete (forever|permanently)|permanently delete|empty (trash|bin)|call)\b(?!\s+(settings|history|log|logs|details|options|forwarding|blocking|waiting|preferences)\b)/i;
+  /^\s*(send|post|publish|pay|buy|purchase(?!\s+history\b)|place order|order now|confirm (purchase|order|booking|payment)|book now|reserve|delete (forever|permanently)|permanently delete|empty (trash|bin)|call(?!\s+(settings|logs?|history|details|forwarding|blocking|waiting)\b))\b/i;
 
 /** The kind of step a critical control's label names, for the question's wording. */
 export function impactOfLabel(label: string): Impact | undefined {

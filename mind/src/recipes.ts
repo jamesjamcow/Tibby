@@ -20,6 +20,8 @@ export type Recipe = {
   fails: number;
   stale: boolean;
   savedAt: number;
+  /** The run took a critical step (it asked first). Missing on recipes saved before this was kept. */
+  critical?: boolean;
 };
 
 export type ReplayDeps = {
@@ -94,7 +96,7 @@ export class RecipeBook {
     return this.index.get(RecipeBook.key(app, version, intent)) ?? null;
   }
 
-  save(app: string, sg: SubgoalSpec, plan: TaskPlan, trace: TraceStep[], version: unknown = "") {
+  save(app: string, sg: SubgoalSpec, plan: TaskPlan, trace: TraceStep[], version: unknown = "", critical = false) {
     if (!app || trace.length === 0) return;
     if (trace.some((t) => t.act.on && typeof t.act.on.n === "number")) {
       this.log("recipes: not saved (a step can only be named by its node number)");
@@ -104,7 +106,7 @@ export class RecipeBook {
     const intent = normalizeIntent(sg.goal, slots, plan.shortcut);
     const key = RecipeBook.key(app, String(version ?? ""), intent);
     const steps = trace.map((t) => mapStrings(t, (s) => param(s, slots)));
-    const r: Recipe = { key, app, appVersion: String(version ?? ""), intent, steps, ok: 0, fails: 0, stale: false, savedAt: Date.now() };
+    const r: Recipe = { key, app, appVersion: String(version ?? ""), intent, steps, ok: 0, fails: 0, stale: false, savedAt: Date.now(), critical };
     this.index.set(key, r);
     this.log(`recipes: saved "${intent}" on ${app} (${steps.length} steps)`);
     this.persist();
