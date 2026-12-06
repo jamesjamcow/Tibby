@@ -205,7 +205,8 @@ export class Mouth {
         const summary = String(msg.summary ?? "");
         this.pendingConfirm = { id: msg.id, summary, task: String(msg.task ?? "") };
         this.session!.sendContextualUpdate(`CONFIRM id=${msg.id}: ${summary}. Ask the user if you should go ahead, then call confirm with id "${msg.id}" and their answer.`);
-        this.queue.unshift({ kind: "line", text: `${summary.replace(/[.!?\s]+$/, "")}. Should I go ahead?` });
+        // A Mind with the templated question ("Am I good to send?") sends it whole; an older one sends a summary.
+        this.queue.unshift({ kind: "line", text: /\?\s*$/.test(summary) ? summary : `${summary.replace(/[.!?\s]+$/, "")}. Should I go ahead?` });
         this.openMic(); // the user has to be able to answer
         this.pump();
         return;

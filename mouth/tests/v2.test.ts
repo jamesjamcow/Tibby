@@ -88,6 +88,12 @@ test("amend, cancel(scope) and status tools", async () => {
   assert.match(res.output.status, /step 2 of 4/);
 });
 
+test("confirm_request: the Mind's templated question is spoken as it is", async () => {
+  const s = await live();
+  s.m.onHub({ type: "confirm_request", to: "mouth", id: "m7", task: "t1", summary: "Here's the email to Hamza. Am I good to send?", risk: "irreversible" });
+  assert.equal(s.v.spoken[0], "Here's the email to Hamza. Am I good to send?");
+});
+
 test("confirm_request: asked aloud, mic opened, confirm tool -> confirm_reply with ok and the raw transcript", async () => {
   const s = await live();
   s.m.onHub({ type: "confirm_request", to: "mouth", id: "m7", task: "t1", summary: 'Email to Hamza: "I\'m late"', risk: "irreversible" });

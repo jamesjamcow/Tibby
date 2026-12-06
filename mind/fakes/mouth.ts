@@ -15,6 +15,8 @@ export type FakeMouthOptions = {
   v2?: boolean;
   /** v2: answer every `confirm_request` automatically with this (after `confirmDelayMs`). */
   autoConfirm?: { ok: boolean; heard: string } | null;
+  /** v2 with GPT Live's Decisions: `voice_caps.decisions` is true, and confirm_reply.ok is trusted. */
+  decisions?: boolean;
   confirmDelayMs?: number;
   /** v2: answer every `ask_request` automatically: what the user said, and the voice model's pick (0 = none). */
   autoAnswer?: { heard: string; option?: number } | null;
@@ -32,6 +34,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
   let lastConfirm: any = null;
   let lastAsk: any = null;
   const tools = ["request", "amend", "cancel", "confirm", "status", "teach", ...(opts.noAnswerTool ? [] : ["answer"])];
+  const caps = () => ({ type: "voice_caps", v: 2, tools, ...(opts.decisions ? { decisions: true } : {}) });
 
   const speakNext = () => {
     if (speaking || queue.length === 0) return;
@@ -111,7 +114,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
           log(`(status) ${m.text}`);
           break;
         case "confirm_request":
-          log(`BOBBY ASKS: ${m.summary}. Should I go ahead?`);
+          log(`BOBBY ASKS: ${m.summary}`);
           lastConfirm = m;
           if (opts.autoConfirm) {
             const a = opts.autoConfirm;
@@ -142,7 +145,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
     },
     log,
     () => {
-      if (opts.v2) conn.send({ type: "voice_caps", v: 2, tools });
+      if (opts.v2) conn.send(caps());
       if (!awake) {
         awake = true;
         conn.send({ type: "wake" });
@@ -151,7 +154,7 @@ export function startFakeMouth(opts: FakeMouthOptions) {
   );
 
   const wake = () => {
-    if (opts.v2) conn.send({ type: "voice_caps", v: 2, tools });
+    if (opts.v2) conn.send(caps());
     if (!awake) {
       awake = true;
       conn.send({ type: "wake" });
@@ -177,16 +180,16 @@ export function startFakeMouth(opts: FakeMouthOptions) {
       conn.send({ type: "heard", text });
     },
     /** v2: the voice model called request(text); `heard` is the raw transcript. */
-    request(text: string, heard = text) {
+    request(text: string, heard = text, extra: { dg?: string; difficulty?: number } = {}) {
       awake = true;
       log(`USER: ${heard}`);
       conn.send({ type: "heard", text: heard });
-      conn.send({ type: "request", text, heard });
+      conn.send({ type: "request", text, heard, ...extra });
     },
-    amend(text: string) {
+    amend(text: string, extra: { dg?: string } = {}) {
       log(`USER (amend): ${text}`);
       conn.send({ type: "heard", text });
-      conn.send({ type: "amend", text });
+      conn.send({ type: "amend", text, ...extra });
     },
     cancel(scope: "current" | "all" = "all") {
       conn.send({ type: "cancel", scope });
@@ -203,12 +206,16 @@ export function startFakeMouth(opts: FakeMouthOptions) {
     bargeIn() {
       conn.send({ type: "barge_in" });
     },
-    /** v2: answer the latest confirm_request (ok from the voice model, heard = raw transcript). */
-    confirm(ok: boolean, heard: string) {
+    /**
+     * v2: answer the latest confirm_request (ok from the voice model, heard = raw transcript).
+     * `edit`: the change asked for ("No, say 4 and ask again"), as GPT Live's confirm_edit sends it.
+     */
+    confirm(ok: boolean, heard: string, extra: { edit?: string; dg?: string } = {}) {
       if (!lastConfirm) return false;
       log(`USER: ${heard}`);
       conn.send({ type: "heard", text: heard });
-      conn.send({ type: "confirm_reply", re: lastConfirm.id, ok, heard });
+      const { edit, dg } = extra;
+      conn.send({ type: "confirm_reply", re: lastConfirm.id, ok, heard, ...(edit !== undefined ? { edit: true, text: edit } : {}), ...(dg ? { dg } : {}) });
       lastConfirm = null;
       return true;
     },

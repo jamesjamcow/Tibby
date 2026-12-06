@@ -30,6 +30,8 @@ export async function setup(
     /** The fake Mouth speaks protocol v2 (request/confirm_reply/...). */
     v2?: boolean;
     autoConfirm?: { ok: boolean; heard: string } | null;
+    /** The fake Mouth is GPT Live with Decisions (`voice_caps.decisions`). */
+    decisions?: boolean;
     autoAnswer?: { heard: string; option?: number } | null;
     noAnswerTool?: boolean;
     caller?: boolean;
@@ -84,7 +86,7 @@ export async function setup(
   const mouth =
     opts.mouth === false
       ? null
-      : startFakeMouth({ url: url("mouth"), log, msPerChar: opts.msPerChar ?? 0, v2: opts.v2, autoConfirm: opts.autoConfirm === undefined ? (opts.v2 ? { ok: true, heard: "yes, send it" } : null) : opts.autoConfirm, autoAnswer: opts.autoAnswer, noAnswerTool: opts.noAnswerTool });
+      : startFakeMouth({ url: url("mouth"), log, msPerChar: opts.msPerChar ?? 0, v2: opts.v2, autoConfirm: opts.autoConfirm === undefined ? (opts.v2 ? { ok: true, heard: "yes, send it" } : null) : opts.autoConfirm, autoAnswer: opts.autoAnswer, noAnswerTool: opts.noAnswerTool, decisions: opts.decisions });
   const caller = opts.caller === false ? null : startFakeCaller({ url: url("caller"), log, stepMs: opts.callerStepMs ?? 30 });
   await until(() => (mouth ? mouth.awake : true), 3000);
   await sleep(150);
@@ -114,9 +116,9 @@ export async function setup(
 
 export type T = Awaited<ReturnType<typeof setup>>;
 
-/** v1 Mouth: answers a "Should I go ahead?" say with a press and a reply. */
+/** v1 Mouth: answers the templated confirmation ("Am I good to send?") with a press and a reply. */
 export async function answerConfirmV1(t: T, reply: string, ms = 6000): Promise<boolean> {
-  const ok = await until(() => t.fromMind("say").some((m) => /Should I go ahead\?/.test(m.text)), ms);
+  const ok = await until(() => t.fromMind("say").some((m) => /Am I good to .*\?$/.test(m.text)), ms);
   if (!ok) return false;
   await sleep(30);
   t.mouth!.hear(reply);

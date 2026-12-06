@@ -24,7 +24,7 @@ test("shortcut: 'send an email to Hamza saying I'm late' -> mailto open, confirm
     assert.equal(t.ai.count("exec"), 0, "no exec call");
     const conf = t.fromMind("confirm_request");
     assert.equal(conf.length, 1);
-    assert.match(conf[0].summary, /Email to Hamza: "I'm late"/);
+    assert.equal(conf[0].summary, "Here's the email to Hamza. Am I good to send?");
     // The Send tap came after the confirmation.
     const sendAt = t.hub.wire.find((w) => w.from === "mind" && w.msg.type === "act" && w.msg.do === "tap")!.at;
     const replyAt = t.hub.wire.find((w) => w.to === "mind" && w.msg.type === "confirm_reply")!.at;
@@ -175,7 +175,7 @@ test("confirm gate: Send waits for confirm_reply ok AND an affirmative transcrip
     assert.equal(ended(t)[0].status, "cancelled");
     assert.equal(t.hub.phone.mails.length, 0, "not sent");
     assert.ok(!t.acts().some((a) => a.do === "tap"), "Send never tapped");
-    assert.ok(t.fromMind("progress").some((m) => /won't/.test(m.text)));
+    assert.ok(await until(() => t.fromMind("progress").some((m) => /won't/.test(m.text)), 2000), "the draft is taken back, then the line");
   } finally {
     await t.close();
   }
@@ -203,8 +203,20 @@ test("confirm gate: Send waits for confirm_reply ok AND an affirmative transcrip
   }
 });
 
-test("confirm policy: MIND_CONFIRM=unknown_contacts skips known contacts", async () => {
+test("confirm policy: known contacts are confirmed too; the old unknown_contacts setting means always", async () => {
   const t = await setup({ v2: true, autoConfirm: null, env: { MIND_CONFIRM: "unknown_contacts" } });
+  try {
+    t.mouth!.request("send an email to Hamza saying I'm late");
+    assert.ok(await until(() => !!t.mouth!.pendingConfirm, 4000), "asked, though Hamza is a known contact");
+    assert.equal(t.hub.phone.mails.length, 0);
+    assert.ok(t.lines.some((l) => /MIND_CONFIRM="unknown_contacts" is not always\|never; using always/.test(l)));
+  } finally {
+    await t.close();
+  }
+});
+
+test("confirm policy: MIND_CONFIRM=never (development) sends without asking", async () => {
+  const t = await setup({ v2: true, autoConfirm: null, env: { MIND_CONFIRM: "never" } });
   try {
     t.mouth!.request("send an email to Hamza saying I'm late");
     assert.ok(await until(() => t.hub.phone.mails.length === 1, 4000), "sent without asking");

@@ -14,7 +14,7 @@ A v2 Mouth puts a voice model with tools in front (OpenAI Realtime by default, `
 | `{"type":"request","text":"Send an email to Hamza saying I'm late","heard":"uh send an email to hamza saying i'm late"}` | The voice model's `request(text)` tool. `heard` is the last raw speech-to-text transcript. Handled at once (no debounce). A short request that is only "stop"/"cancel" cancels everything. |
 | `{"type":"amend","text":"actually make it 4","heard":"..."}` | `amend(text)`: change the running task. The Mind re-plans it and swaps the plan at the next step boundary. With no running task it is treated as a request. |
 | `{"type":"cancel","scope":"current"}` | `cancel(scope)`: `"current"` stops the running task (the queue continues); `"all"` also drops the queue. A running call is hung up. |
-| `{"type":"confirm_reply","re":"m7","ok":true,"heard":"yeah go ahead"}` | `confirm(id, yes\|no)`: the answer to `confirm_request` `m7`. The Mind goes ahead only if `ok` is true **and** `heard` (the raw transcript) is affirmative with no "no/wait/don't/stop"; the voice model's word alone is not trusted. |
+| `{"type":"confirm_reply","re":"m7","ok":true,"heard":"yeah go ahead"}` | `confirm(id, yes\|no)`: the answer to `confirm_request` `m7`. From a Mouth without Decisions, the Mind goes ahead only if `ok` is true **and** `heard` (the raw transcript) is affirmative with no "no/wait/don't/stop"; the voice model's word alone is not trusted. From a Mouth with `voice_caps.decisions`, `ok` alone decides (see "GPT Live" below). `ok:false`, or no reply within 30 s: the draft is deleted (see `confirm_request`). |
 | `{"type":"ask_reply","re":"m8","option":2,"text":"the second one","heard":"uh yeah the second one works"}` | `answer(id, option, text)`: the reply to `ask_request` `m8`. `option` is the voice model's pick, counted from 1 (0 = none of them, e.g. a different idea); `text` is what the user said in the voice model's words; `heard` is the raw transcript since the question was asked (empty if it hasn't arrived yet, never the earlier request). The Mind reads `heard` first, then `text`, and uses `option` only when the words name no option or to break a tie. |
 | `{"type":"barge_in"}` | The user started talking while a task runs. The Mind pauses the task at the next step boundary; any request/amend/cancel/confirm that follows resumes or changes it; with nothing after it the task resumes after 4 s. |
 | `{"type":"status","id":"st1"}` | `status()` tool. Answered with `status_result`. |
@@ -24,13 +24,38 @@ A v2 Mouth puts a voice model with tools in front (OpenAI Realtime by default, `
 | Message | Meaning |
 |---|---|
 | `{"type":"progress","to":"mouth","task":"t1","text":"Writing to Hamza.","priority":"when_idle"}` | A line for Bobby. `priority`: `silent` (context only, not spoken), `when_idle` (spoken when Bobby is free, in order), `interrupt` (stop talking and say this now). Narration and outcomes ("Sent it to Hamza.") both come this way. No `say_started`/`say_done` replies. |
-| `{"type":"confirm_request","to":"mouth","id":"m7","task":"t1","summary":"Email to Hamza: \"I'm late\"","risk":"irreversible"}` | Before an irreversible step (send, call, pay, delete, post). The Mouth asks "<summary>. Should I go ahead?", opens the mic, and the voice model calls `confirm("m7", yes\|no)`. No reply within 30 s counts as no. Policy: env `MIND_CONFIRM` = `always` (default), `unknown_contacts` (only when the recipient isn't a known contact), `never`. |
+| `{"type":"confirm_request","to":"mouth","id":"m7","task":"t1","summary":"Here's the email to Hamza. Am I good to send?","risk":"irreversible"}` | Before a critical step only: contacting someone (email, text, message, call; **known contacts too**), posting publicly, sharing or attaching a file, paying, buying, ordering or booking, and deleting for good. Never for notes, reminders, alarms, timers, drafts, settings, opening apps, searches, maps, archiving, or undoing Bobby's own work. `summary` is the whole question, built from a template in code (`src/confirm.ts`): "Here's the text to Sarah. Am I good to send?", "Am I good to call Mom?", "Am I good to delete it?". It names the contact the Mind resolved and never holds the draft, which stays on screen and is not read aloud. The Mouth speaks it as it is (an older Mind's summary without "?" still gets "Should I go ahead?"), opens the mic, and the voice model calls `confirm("m7", yes\|no)`. No reply within 30 s counts as no. On no (or a cancel) the Mind deletes the draft: it types back the fields holding what Bobby wrote (body and subject) and backs out of the compose screen. Policy: env `MIND_CONFIRM` = `always` (default) or `never` (development only). The old `unknown_contacts` is read as `always`. |
 | `{"type":"ask_request","to":"mouth","id":"m8","task":"t1","question":"Which Alex?","options":["Alex Chen","Alex Kim"],"say":"Which Alex? Option one: Alex Chen. Option two: Alex Kim."}` | The Mind needs one thing from the user. The Mouth speaks `say` (the question with its options numbered; falls back to `question`), opens the mic, and the voice model calls `answer`. `options` has 0 to 4 short labels, the Mind's own pick first; 0 means an open question. `task` is `""` when the question comes before any task starts. No reply within 30 s: the Mind goes with the first option. A Mouth that is asleep answers at once with `{"type":"ask_reply","re":"m8","option":0,"text":"","heard":""}`, so the Mind doesn't wait. A `request` or `amend` that arrives while a question is out is taken as its answer. If the user speaks and no `answer` call follows within 2.5 s, the Mind takes the transcript (`heard`) on its own. At most `MIND_ASK_MAX` (default 1) questions per request before it starts and per task while it runs. |
 | `{"type":"ask_closed","to":"mouth","re":"m8"}` | The Mind stopped waiting for `m8` without an answer (30 s passed, or the task was cancelled). The Mouth drops the question: the user can interrupt again, and the voice model's `answer` for it gets an error, so what the user says next goes out as a `request`. A question that belongs to a task also ends when that task's next `task_update` isn't `waiting_answer`. |
 | `{"type":"task_update","to":"mouth","task":"t1","title":"Email Hamza","status":"waiting_confirm","text":"Email to Hamza: \"I'm late\""}` | `status` is `queued`, `running`, `waiting_confirm`, `waiting_answer`, `paused`, `done`, `failed` or `cancelled`. `text` is the result line or confirm summary when there is one. The Mouth uses it to know a task is running (for `barge_in`). |
 | `{"type":"status_result","to":"mouth","re":"st1","text":"Email Hamza: waiting for your OK.","tasks":[{"task":"t1","title":"Email Hamza","status":"waiting_confirm"}]}` | Answer to `status`. |
 
-**Kept from v1:** `wake`, `heard`, `spoke`, `say_started`, `say_done`, `asleep`, `whisper`, `say`, `correct`, `hush`, `sleep`. A v1 Mouth (no `voice_caps`) gets `say`/`whisper` exactly as before; a confirmation is then a `say` ending in "Should I go ahead?" and the next `heard` (after a press) is the answer, checked with the same affirmative rule. A question is likewise a `say` ("Which Alex? Option one: ...") answered by the next `heard`. A v2 Mouth whose `voice_caps` doesn't list `answer` gets the question as a `progress` line and answers with `request`. With no Mouth connected, irreversible steps are never taken and nothing is asked: the Mind goes with its first option.
+**Kept from v1:** `wake`, `heard`, `spoke`, `say_started`, `say_done`, `asleep`, `whisper`, `say`, `correct`, `hush`, `sleep`. A v1 Mouth (no `voice_caps`) gets `say`/`whisper` exactly as before; a confirmation is then a `say` of the same templated question ("Am I good to send?") and the next `heard` (after a press) is the answer, checked with the same affirmative rule. A question is likewise a `say` ("Which Alex? Option one: ...") answered by the next `heard`. A v2 Mouth whose `voice_caps` doesn't list `answer` gets the question as a `progress` line and answers with `request`. With no Mouth connected, irreversible steps are never taken and nothing is asked: the Mind goes with its first option.
+
+## GPT Live (Decisions)
+
+A Mouth on OpenAI GPT Live sorts each user turn with Live's built-in Decisions delegation (`route`, `difficulty`) and sends the Mind the frame for the route. Every field below is optional and additive: an older Mouth sends none of them and keeps the behaviour above.
+
+**Mouth → Mind**
+
+| Field / frame | Meaning |
+|---|---|
+| `voice_caps` `"decisions":true` | This Mouth sorts the user's answers itself. The Mind trusts `confirm_reply.ok` as sent (no transcript check) and stops reading a short `request` ("yes", "no") as the answer to an open confirmation: with Decisions it is always a new request. Reset when the Mouth disconnects. |
+| `dg` on `request`, `amend`, `cancel`, `status`, `confirm_reply` | The id of the Live delegation the frame came from. |
+| `request` `"difficulty":1.6` | Decisions' 0 to 4 difficulty score. Passed on for PR C's effort mapping; the confirmation policy doesn't use it. |
+| `{"type":"confirm_reply","re":"m7","ok":false,"edit":true,"text":"say I'm 10 minutes late","heard":"no, say I'm ten minutes late and ask again","dg":"d9"}` | Live's `confirm_edit`: "yeah, but change X" or "no, change X and ask again". The Mind applies `text` to that task's draft the way an `amend` does (one router call), takes the old draft back, writes the new one, and sends a fresh `confirm_request` with a new `id`. If the router doesn't take it as a change to the task, the draft is deleted and nothing is sent. An `amend` that arrives while a confirmation is open is treated the same way. |
+| `heard` `"partial":true` | A transcript while the user is still talking (debounced about 150 ms). The Mind never acts on it; it may only be used for read-only prefetch. |
+
+Live's routes map as: `new_task` → `request {text, heard, difficulty, dg}`; `amend` → `amend {text, heard, dg}`; `cancel` → `cancel {scope:"current", dg}`; `status` → `status {id, dg}`; `confirm_yes` → `confirm_reply {re, ok:true, heard, dg}`; `confirm_no` → `confirm_reply {re, ok:false, heard, dg}`; `confirm_edit` → as above; `chat` → nothing (Live answers itself).
+
+**Mind → Mouth**
+
+| Field | Meaning |
+|---|---|
+| `dg` on `progress`, `confirm_request`, `task_update` | The delegation the task answers to: the one whose `request` started it, then the one that last answered a confirmation for it (or amended or cancelled it). So "Sent it to Hamza." goes out on the delegation of the "yes". Missing for lines that belong to no task. |
+| `dg` on `status_result` | The `status` frame's own `dg`. |
+
+The Mouth speaks `confirm_request.summary` with `session.commentary.append` on its `dg`, `progress` `when_idle` the same way, `progress` `interrupt` with `session.instructions.append`, and `progress` `silent` and `task_update` with `session.thinking.append`.
 
 ## Mind → Caller
 
@@ -86,7 +111,7 @@ The people Bobby can text, call and email by name are the ones typed into `CONTA
 | `{"type":"contacts_result","re":"m7","ok":false,"error":"no_permission"}` | The address book is dropped; `CONTACTS` still works. | - |
 | The watch stream | The hub replaces `contacts` with `count` in the copy it sends to watch clients. | - |
 
-Someone found only in the address book is not a "known" contact for `MIND_CONFIRM=unknown_contacts`: a send to them is still confirmed. `CONTACTS` wins over an address-book entry with the same name.
+Every send and call is confirmed, whoever it is for. `CONTACTS` wins over an address-book entry with the same name.
 
 ## Teaching by showing (Mouth, Mind, Hands)
 

@@ -28,7 +28,7 @@ test("'send an email to Hamza saying I'm late' -> mailto open, confirm, Send; hi
   const send = plan.subgoals[1];
   assert.equal(send.risk, "irreversible");
   assert.deepEqual(send.direct, [{ do: "tap", on: { text: "Send" } }]);
-  assert.match(send.confirm!, /Hamza.*I'm late/);
+  assert.deepEqual(send.confirm, { impact: "email", to: "Hamza" });
 });
 
 test("email variants: subject, 'email X that', address, unknown contact is low", () => {
