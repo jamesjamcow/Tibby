@@ -72,15 +72,12 @@ export type LiveOptions = {
   /** delegation.acknowledgement_delay_ms (0-800). Live says its own "on it" this long after a
    *  delegation unless a commentary or thinking line arrives first. */
   ackDelayMs?: number;
-  /** Standby: wake_policy speech + idle_timeout_s (5-60). Off unless true: the server accepts it
-   *  over WebRTC, but in standby Live doesn't speak commentary until the user talks again, so an
-   *  outcome arriving after idle_timeout_s of silence is never heard (emulator, 2026-12-05). */
-  standby?: boolean;
-  idleTimeoutS?: number;
 };
+// No standby (wake_policy speech + idle_timeout_s): the server accepts it over WebRTC, but in
+// standby Live doesn't speak commentary until the user talks again, so an outcome arriving after
+// idle_timeout_s of silence is never heard (emulator, 2026-12-05). A parked session closes instead.
 
 export const DEFAULT_ACK_DELAY_MS = 500;
-export const DEFAULT_IDLE_TIMEOUT_S = 30;
 
 /** The `session` object for POST /v1/live/sessions. No audio.format: WebRTC carries audio as media. */
 export function liveSession(o: LiveOptions = {}) {
@@ -95,17 +92,7 @@ export function liveSession(o: LiveOptions = {}) {
     },
     triggers: [{ type: "decisions", event_type: "session.input_transcript.delta", decisions: { questions: [STOP_Q] } }],
   };
-  if (o.standby === true) {
-    s.wake_policy = { type: "speech" };
-    s.idle_timeout_s = clamp(o.idleTimeoutS ?? DEFAULT_IDLE_TIMEOUT_S, 5, 60);
-  }
   return s;
-}
-
-/** The session without standby, for a server that turns wake_policy/idle_timeout_s down. */
-export function withoutStandby(session: Record<string, unknown>) {
-  const { wake_policy: _w, idle_timeout_s: _i, ...rest } = session;
-  return rest;
 }
 
 /** The body for POST /v1/live/sessions over WebRTC. `dcid`: the pre-negotiated data channel. */
@@ -124,21 +111,11 @@ export async function createLiveSession(apiKey: string, body: object, f: Fetch):
     body: JSON.stringify(body),
   });
   const text = await res.text();
-  if (!res.ok) throw new LiveCreateError(res.status, text.slice(0, 300));
+  if (!res.ok) throw new Error(`live/sessions ${res.status}: ${text.slice(0, 300)}`);
   const j = JSON.parse(text);
   const sdp = j?.transport?.sdp;
   if (typeof sdp !== "string" || !sdp) throw new Error("live/sessions: no answer SDP in the reply");
   return { id: String(j?.session?.id ?? ""), sdp };
-}
-
-export class LiveCreateError extends Error {
-  constructor(readonly status: number, readonly body: string) {
-    super(`live/sessions ${status}: ${body}`);
-  }
-  /** The server turned down standby (wake_policy / idle_timeout_s) for this session. */
-  get standbyRejected(): boolean {
-    return this.status === 400 && /wake_policy|wake policy|idle_timeout/i.test(this.body);
-  }
 }
 
 /** Standalone Decisions (POST /v1/decisions) for a typed turn, which Live never hears. */
@@ -288,7 +265,8 @@ export interface LiveLink {
   close(): Promise<void>;
 }
 
-export type LiveConnector = ((cb: LiveCallbacks) => Promise<LiveLink>) & { prepare?(): void };
+/** prepare(): build the next session's offer ahead. dispose(): drop it for good (the Mouth stopped). */
+export type LiveConnector = ((cb: LiveCallbacks) => Promise<LiveLink>) & { prepare?(): void; dispose?(): void };
 
 // ---------- LiveMouth ----------
 
@@ -318,7 +296,8 @@ export const STOP_AT = 0.9;
  *  is the turn's last. */
 const CAUGHT_UP_MS = 100;
 
-type Delta = { id: string; text: string; start: number; end: number; at: number };
+/** `confirm`: the confirmation that was out when these words arrived; a turn answers only that one. */
+type Delta = { id: string; text: string; start: number; end: number; at: number; confirm?: string };
 type Pending = { dg: string; offset: number; answers?: Answers; hold?: ReturnType<typeof setTimeout> };
 type State = "asleep" | "starting" | "live";
 
@@ -340,8 +319,10 @@ export class LiveMouth {
   private partialTimer: ReturnType<typeof setTimeout> | null = null;
   private chatTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPartial = "";
-  /** A stop_now trigger already cancelled during this turn: the cancel route doesn't send it again. */
+  /** A stop_now trigger already cancelled (scope "current") during this turn. */
   private stopSent = false;
+  /** Audio offset up to which turns have been routed: later-arriving words from before it are dropped. */
+  private routedTo = -Infinity;
   // ---- Bobby's words ----
   private out = "";
   private outTimer: ReturnType<typeof setTimeout> | null = null;
@@ -351,8 +332,8 @@ export class LiveMouth {
   private pendingAsk: { id: string; task: string } | null = null;
   /** task -> the delegation its lines go to. */
   private taskDg = new Map<string, string>();
-  /** Delegations of requests the Mind hasn't named a task for yet, oldest first. */
-  private unclaimed: string[] = [];
+  /** The newest request's delegation, until the Mind names a task for it. */
+  private unclaimed: string | null = null;
   private lastDg: string | null = null;
   private statusCalls = new Map<string, { dg: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
@@ -508,8 +489,9 @@ export class LiveMouth {
       return msg.dg;
     }
     if (task && this.taskDg.has(task)) return this.taskDg.get(task)!;
-    if (task && this.unclaimed.length) {
-      const dg = this.unclaimed.shift()!;
+    if (task && this.unclaimed) {
+      const dg = this.unclaimed;
+      this.unclaimed = null;
       this.taskDg.set(task, dg);
       return dg;
     }
@@ -580,9 +562,12 @@ export class LiveMouth {
     const text = String(e.delta ?? "");
     if (!text) return;
     if (this.state !== "live") return;
+    const start = Number(e.start_ms ?? 0);
+    // Words from a turn already routed (they came after its hold ran out) aren't the next turn's.
+    if (start < this.routedTo && !this.pending.some((x) => x.offset > start)) return void this.d.log(`live: late words for a routed turn dropped: ${text}`);
     this.flushOut();
     const first = !this.deltas.length;
-    this.deltas.push({ id: String(e.event_id ?? ""), text, start: Number(e.start_ms ?? 0), end: Number(e.end_ms ?? 0), at: this.now() });
+    this.deltas.push({ id: String(e.event_id ?? ""), text, start, end: Number(e.end_ms ?? 0), at: this.now(), confirm: this.pendingConfirm?.id });
     this.armBackstop();
     if (first) {
       this.bargeIn(); // the user is talking over a running task: the Mind pauses it
@@ -607,7 +592,8 @@ export class LiveMouth {
     this.partialTimer = setTimeout(() => {
       this.partialTimer = null;
       const t = joinDeltas(this.deltas);
-      if (!t || t === this.lastPartial) return;
+      // Not while the Mind's question is out: the current Mind takes any heard then as the answer.
+      if (!t || t === this.lastPartial || this.pendingAsk) return;
       this.lastPartial = t;
       // Read-only prefetch only (screen, contacts, shortcut matching); the Mind never acts on it.
       this.d.send({ type: "heard", text: t, partial: true });
@@ -661,8 +647,10 @@ export class LiveMouth {
     if (!this.deltas.some((d) => d.id === src)) return;
     if (!this.activeTasks.size && !this.pendingConfirm) return; // nothing to stop
     this.stopSent = true;
+    // Only the task in progress: the rest of the words ("stop the alarm one") aren't in yet. A bare
+    // "stop" also drops the queue once the turn is routed.
     this.d.log(`live: stop_now ${p} -> cancel now`);
-    this.d.send({ type: "cancel", scope: cancelScope(joinDeltas(this.deltas)) });
+    this.d.send({ type: "cancel", scope: "current" });
   }
 
   /** The transcript has reached the delegation's end of speech: a delta reaches its offset, the
@@ -684,7 +672,8 @@ export class LiveMouth {
     const mine = (d: Delta) => d.start >= from && d.start < p.offset;
     const words = this.deltas.filter(mine);
     this.deltas = this.deltas.filter((d) => !mine(d));
-    this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false);
+    this.routedTo = Math.max(this.routedTo, p.offset);
+    this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, words[0]?.confirm);
   }
 
   private finishChatTurn(): void {
@@ -707,7 +696,8 @@ export class LiveMouth {
   }
 
   /** One user turn with its route: the frame to the Mind, and Live's side of it. */
-  private dispatch(dg: string, text: string, a: Answers, typed: boolean): void {
+  /** `confirm`: the confirmation that was out when the turn began; it answers that one only. */
+  private dispatch(dg: string, text: string, a: Answers, typed: boolean, confirm: string | undefined): void {
     const stopSent = this.stopSent;
     this.resetTurn();
     const route: Route = a.route ?? "new_task";
@@ -722,7 +712,9 @@ export class LiveMouth {
     const statusId = `st${++this.statusSeq}`;
     // A delegation with no words of the user's (Live acting on a typed turn's note, or noise) is
     // never a command.
-    const f = text ? routeFrame(route, { text, dg, difficulty: a.difficulty, confirmId: this.pendingConfirm?.id, askId: this.pendingAsk?.id, statusId }) : null;
+    // A late answer never goes to a newer confirmation than the one the user heard.
+    const confirmId = confirm && confirm === this.pendingConfirm?.id ? confirm : undefined;
+    const f = text ? routeFrame(route, { text, dg, difficulty: a.difficulty, confirmId, askId: this.pendingAsk?.id, statusId }) : null;
     this.endCommand();
     if (!f) {
       // Nothing for the Mind: Live answers this itself (chat), or there was nothing to answer.
@@ -737,7 +729,7 @@ export class LiveMouth {
     this.quietUntil = this.now() + (this.d.ackDelayMs ?? DEFAULT_ACK_DELAY_MS) + 300;
     switch (f.type) {
       case "request":
-        this.unclaimed.push(dg);
+        this.unclaimed = dg;
         break;
       case "amend":
         for (const t of this.activeTasks) this.taskDg.set(t, dg);
@@ -752,7 +744,7 @@ export class LiveMouth {
         this.pendingAsk = null;
         break;
       case "cancel":
-        if (stopSent) return void this.d.log("live: cancel already sent by stop_now");
+        if (stopSent && f.scope === "current") return void this.d.log("live: cancel already sent by stop_now");
         break;
       case "status": {
         const timer = setTimeout(() => this.statusCalls.delete(statusId), 2_000);
@@ -769,6 +761,7 @@ export class LiveMouth {
     this.flushOut();
     this.bargeIn();
     const dg = `typed_${++this.typedSeq}`;
+    const confirm = this.pendingConfirm?.id;
     this.link?.send(liveEv.thinking(null, `The user typed this; your backend already has it, so don't delegate it: ${text}`));
     let answers: unknown[] | null = null;
     try {
@@ -779,7 +772,7 @@ export class LiveMouth {
     if (this.state !== "live") return;
     const a = readAnswers(answers);
     if (!a.route) a.route = typedFallback(text, !!this.pendingConfirm);
-    this.dispatch(dg, text, a, true);
+    this.dispatch(dg, text, a, true, confirm);
   }
 
   private remember(line: string): void {
@@ -819,7 +812,7 @@ export class LiveMouth {
   // ---------- sleeping ----------
 
   /** `sleep` from the Mind: Bobby goes idle, but the session stays warm (parked) for parkMs so the
-   *  next press doesn't reconnect. Live itself goes to standby after idle_timeout_s. */
+   *  next press doesn't reconnect. */
   async sleep(): Promise<void> {
     if (this.state === "asleep") return;
     const wasStarting = this.state === "starting";
@@ -839,7 +832,8 @@ export class LiveMouth {
   /** Ends the session now (the Mouth is stopping). */
   async stop(): Promise<void> {
     await this.sleep();
-    await this.closeLink("stopped");
+    await this.closeLink("stopped", false);
+    this.d.connect.dispose?.();
   }
 
   private unpark(): void {
@@ -849,7 +843,7 @@ export class LiveMouth {
     this.link?.park?.(false);
   }
 
-  private async closeLink(why: string): Promise<void> {
+  private async closeLink(why: string, prepareNext = true): Promise<void> {
     if (this.parkTimer) clearTimeout(this.parkTimer);
     this.parkTimer = null;
     const l = this.link;
@@ -863,13 +857,15 @@ export class LiveMouth {
     } catch (e) {
       this.d.log(`live: close failed: ${String(e)}`);
     }
-    this.d.connect.prepare?.(); // the next press starts from a pre-built offer
+    if (prepareNext) this.d.connect.prepare?.(); // the next press starts from a pre-built offer
   }
 
   private onGone(reason: string): void {
-    if (!this.link) return; // our own close
+    const l = this.link;
+    if (!l) return; // our own close
     this.d.log(`live: session ended by the other side: ${reason}`);
     this.link = null;
+    l.close().catch((e) => this.d.log(`live: close failed: ${String(e)}`)); // mic, peer, call audio
     this.parked = false;
     if (this.parkTimer) clearTimeout(this.parkTimer);
     this.parkTimer = null;
@@ -882,6 +878,7 @@ export class LiveMouth {
     this.resetTurn();
     this.deltas = [];
     this.stopSent = false;
+    this.routedTo = -Infinity;
     for (const p of this.pending) if (p.hold) clearTimeout(p.hold);
     this.pending = [];
     this.flushOut();

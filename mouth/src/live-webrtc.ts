@@ -15,20 +15,29 @@
 
 import { RTCPeerConnection, mediaDevices } from "@livekit/react-native-webrtc";
 import { AudioSession, AndroidAudioTypePresets } from "@livekit/react-native";
-import { LIVE_DCID, LiveCreateError, createLiveSession, liveCreateBody, liveSession, withoutStandby, type LiveConnector, type LiveLink, type LiveOptions } from "./live";
+import { LIVE_DCID, createLiveSession, liveCreateBody, liveSession, type LiveConnector, type LiveLink, type LiveOptions } from "./live";
 
 type Prepared = { pc: any; dc: any; tx: any; at: number; open: Promise<void> };
 
 /** A pre-built offer this old is rebuilt instead of used (network may have changed). */
 const PREPARED_MAX_MS = 5 * 60_000;
-/** session.started must arrive this long after the answer is applied. */
+/** Creating the session and its session.started must both come within this long, or the start fails
+ *  (a stalled request would otherwise leave the Mouth "starting" with the mic held). */
 const START_TIMEOUT_MS = 10_000;
+
+const deadline = <T,>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what}: no answer in ${ms} ms`)), ms);
+    p.then(
+      (v) => (clearTimeout(t), resolve(v)),
+      (e) => (clearTimeout(t), reject(e)),
+    );
+  });
 
 export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) => void): LiveConnector {
   let prepared: Prepared | null = null;
   let preparing: Promise<Prepared> | null = null;
-  // Standby turned down once (an older server): don't ask again in this app run.
-  let standby = opts.standby === true;
+  let disposed = false;
 
   const build = async (): Promise<Prepared> => {
     const pc: any = new RTCPeerConnection({});
@@ -49,18 +58,26 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
   };
 
   const prepare = () => {
-    if (preparing || (prepared && Date.now() - prepared.at < PREPARED_MAX_MS)) return;
+    if (disposed || preparing || (prepared && Date.now() - prepared.at < PREPARED_MAX_MS)) return;
     drop(prepared);
     prepared = null;
     const t0 = Date.now();
     preparing = build();
     preparing
       .then((p) => {
+        if (disposed) return drop(p);
         prepared = p;
         log(`live: offer pre-built in ${Date.now() - t0} ms`);
       })
       .catch((e) => log(`live: pre-building the offer failed: ${String(e)}`))
       .finally(() => (preparing = null));
+  };
+
+  /** The Mouth stopped (e.g. a settings change restarts it): no offer is kept or built any more. */
+  const dispose = () => {
+    disposed = true;
+    drop(prepared);
+    prepared = null;
   };
 
   /** A fresh pre-built offer, or one built now. */
@@ -78,13 +95,26 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     const t0 = Date.now();
     const { pc, dc, tx, open } = await take();
     const tOffer = Date.now();
-    await AudioSession.configureAudio({ android: { preferredOutputList: ["bluetooth", "headset", "speaker"], audioTypeOptions: AndroidAudioTypePresets.communication } });
-    await AudioSession.startAudioSession();
-    const mic: any = await mediaDevices.getUserMedia({ audio: true });
-    const track = mic.getAudioTracks()[0];
-    await tx.sender.replaceTrack(track);
-
+    let track: any = null;
+    let audio = false; // the phone's call audio mode is ours
     let ending = false;
+
+    /** One teardown for a failed start, the other side closing, and our own close. */
+    const cleanup = async () => {
+      if (ending) return;
+      ending = true;
+      try {
+        dc.close();
+        track?.stop();
+        pc.close();
+      } finally {
+        if (audio) {
+          audio = false;
+          await AudioSession.stopAudioSession();
+        }
+      }
+    };
+
     let isOpen = false;
     const queue: string[] = [];
     const send = (e: object) => {
@@ -92,7 +122,6 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
       if (isOpen) dc.send(s);
       else queue.push(s);
     };
-    let isStarted = false;
     let started: (ok: boolean, why?: string) => void = () => {};
     const startedP = new Promise<void>((resolve, reject) => {
       started = (ok, why) => (ok ? resolve() : reject(new Error(why ?? "no session.started")));
@@ -105,10 +134,8 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
         return log(`live: bad event: ${String(err)}`);
       }
       if (e?.type === "session.started") started(true);
-      else if (e?.type === "error" && !isStarted) log(`live: error before start: ${JSON.stringify(e.error ?? e).slice(0, 200)}`);
       cb.onEvent(e);
     });
-    void startedP.then(() => (isStarted = true), () => {});
     void open.then(() => {
       isOpen = true;
       for (const s of queue.splice(0)) dc.send(s);
@@ -122,40 +149,28 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
       }
     });
 
-    const cleanup = async () => {
-      ending = true;
-      try {
-        dc.close();
-        track.stop();
-        pc.close();
-      } finally {
-        await AudioSession.stopAudioSession();
-      }
-    };
-
+    let id = "";
+    let tAnswer = 0;
     try {
+      await AudioSession.configureAudio({ android: { preferredOutputList: ["bluetooth", "headset", "speaker"], audioTypeOptions: AndroidAudioTypePresets.communication } });
+      await AudioSession.startAudioSession();
+      audio = true;
+      const mic: any = await mediaDevices.getUserMedia({ audio: true });
+      track = mic.getAudioTracks()[0];
+      await tx.sender.replaceTrack(track);
       const sdp = pc.localDescription?.sdp ?? "";
-      let answer: { id: string; sdp: string };
-      try {
-        answer = await createLiveSession(apiKey, liveCreateBody(liveSession({ ...opts, standby }), sdp), f);
-      } catch (e) {
-        if (!(e instanceof LiveCreateError && e.standbyRejected && standby)) throw e;
-        log(`live: standby (wake_policy/idle_timeout_s) turned down: ${e.body.slice(0, 160)}; going without it`);
-        standby = false;
-        answer = await createLiveSession(apiKey, liveCreateBody(withoutStandby(liveSession({ ...opts, standby: true })), sdp), f);
-      }
-      const tAnswer = Date.now();
+      const answer = await deadline(createLiveSession(apiKey, liveCreateBody(liveSession(opts), sdp), f), START_TIMEOUT_MS, "live/sessions");
+      id = answer.id;
+      tAnswer = Date.now();
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
-      const timer = setTimeout(() => started(false, "no session.started in time"), START_TIMEOUT_MS);
-      await startedP.finally(() => clearTimeout(timer));
-      log(`live: ${opts.model ?? "gpt-live"} session ${answer.id} started in ${Date.now() - t0} ms (offer ${tOffer - t0} ms, create ${tAnswer - tOffer} ms, start ${Date.now() - tAnswer} ms${standby ? ", standby on" : ""})`);
+      await deadline(startedP, START_TIMEOUT_MS, "session.started");
     } catch (e) {
       await cleanup().catch(() => {});
       prepare();
       throw e;
     }
+    log(`live: ${opts.model ?? "gpt-live"} session ${id} started in ${Date.now() - t0} ms (offer ${tOffer - t0} ms, create ${tAnswer - tOffer} ms, start ${Date.now() - tAnswer} ms)`);
 
-    let audio = true;
     return {
       send,
       setMic: (on) => {
@@ -168,7 +183,7 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
         if (parked && audio) {
           audio = false;
           void AudioSession.stopAudioSession();
-        } else if (!parked && !audio) {
+        } else if (!parked && !audio && !ending) {
           audio = true;
           void AudioSession.startAudioSession();
         }
@@ -177,5 +192,5 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     };
   };
 
-  return Object.assign(connect, { prepare });
+  return Object.assign(connect, { prepare, dispose });
 }

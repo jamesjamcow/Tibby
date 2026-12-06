@@ -5,7 +5,6 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import type { Frame } from "../src/hub";
 import {
-  LiveCreateError,
   LiveMouth,
   cancelScope,
   confirmLine,
@@ -16,7 +15,6 @@ import {
   liveSession,
   readAnswers,
   routeFrame,
-  withoutStandby,
   type LiveCallbacks,
   type LiveMouthDeps,
   type Route,
@@ -120,9 +118,10 @@ async function live(opts: Partial<LiveMouthDeps> = {}) {
 
 // ---------- the session ----------
 
-test("session body: Decisions delegation (route + difficulty), the stop trigger, ack delay, standby only when asked", () => {
+test("session body: Decisions delegation (route + difficulty), the stop trigger, ack delay, no standby", () => {
   assert.equal("wake_policy" in liveSession(), false);
-  const s: any = liveSession({ ackDelayMs: 450, standby: true });
+  assert.equal("idle_timeout_s" in liveSession(), false);
+  const s: any = liveSession({ ackDelayMs: 450 });
   assert.equal(s.model, "gpt-live-1.1");
   assert.equal(s.audio.format, undefined); // WebRTC carries audio as media
   assert.equal(s.delegation.type, "decisions");
@@ -132,12 +131,7 @@ test("session body: Decisions delegation (route + difficulty), the stop trigger,
   assert.deepEqual(s.delegation.decisions.questions[0].choices.map((c: any) => c.value), ["new_task", "amend", "cancel", "confirm_yes", "confirm_edit", "confirm_no", "status", "chat"]);
   // stop_now on the user's words only; claims_done was too noisy on Bobby's (see live.ts).
   assert.deepEqual(s.triggers.map((t: any) => [t.event_type, t.decisions.questions[0].name]), [["session.input_transcript.delta", "stop_now"]]);
-  assert.deepEqual(s.wake_policy, { type: "speech" });
-  assert.equal(s.idle_timeout_s, 30);
-  assert.equal(liveSession({ standby: true, idleTimeoutS: 1 }).idle_timeout_s, 5);
   assert.equal((liveSession({ ackDelayMs: 5000 }) as any).delegation.acknowledgement_delay_ms, 800);
-  assert.equal("wake_policy" in liveSession({ standby: false }), false);
-  assert.equal("idle_timeout_s" in withoutStandby(liveSession({ standby: true })), false);
   assert.equal(s.service_tier, undefined); // normal tier only
 });
 
@@ -154,8 +148,8 @@ test("create: the offer goes straight to /v1/live/sessions with the pre-negotiat
   assert.equal(calls[0].init.headers.Authorization, "Bearer sk-test");
   assert.equal(calls[0].init.headers["Content-Type"], "application/json");
   assert.equal(JSON.parse(calls[0].init.body).session.delegation.type, "decisions");
-  const bad = async () => ({ ok: false, status: 400, text: async () => '{"error":{"message":"idle_timeout_s requires a session with wake policy support."}}' });
-  await assert.rejects(createLiveSession("k", body, bad), (e: any) => e instanceof LiveCreateError && e.standbyRejected);
+  const bad = async () => ({ ok: false, status: 401, text: async () => '{"error":{"message":"bad key"}}' });
+  await assert.rejects(createLiveSession("k", body, bad), /live\/sessions 401/);
 });
 
 test("readAnswers and joinDeltas", () => {
@@ -313,21 +307,33 @@ test("partial transcripts go to the Mind debounced, marked partial", async () =>
 
 // ---------- triggers ----------
 
-test("stop trigger mid-task: cancel goes out at once, and the cancel route doesn't send it twice", async () => {
+test("stop trigger mid-task: the current task is cancelled at once; a bare \"Stop\" then clears the queue too", async () => {
   const s = await live();
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
   const [id] = s.v.user("Stop");
   assert.deepEqual(s.of("barge_in"), [{ type: "barge_in" }]);
   s.v.trigger(id, "stop_now", 0.93);
-  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "all" }]);
+  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "current" }]);
   const dg = s.v.delegate();
   s.v.decide(dg, "cancel");
-  assert.equal(s.of("cancel").length, 1);
+  assert.deepEqual(s.of("cancel")[1], { type: "cancel", scope: "all", dg });
   // The next stop is a new turn.
   s.m.onHub({ type: "task_update", task: "t2", status: "running" });
   const [id2] = s.v.user("Stop");
   s.v.trigger(id2, "stop_now", 0.95);
-  assert.equal(s.of("cancel").length, 2);
+  assert.equal(s.of("cancel").length, 3);
+});
+
+test("a stop trigger on \"Stop\" doesn't clear the queue before \"the alarm one\" arrives", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  const [id] = s.v.user("Stop");
+  s.v.trigger(id, "stop_now", 0.92);
+  s.v.user("the alarm one");
+  const dg = s.v.delegate();
+  s.v.decide(dg, "cancel");
+  // The early cancel is "current"; the routed one is also "current" (not a bare stop), and isn't sent twice.
+  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "current" }]);
 });
 
 test("out-of-order trigger results: low and stale scores do nothing; a late score for a routed turn is ignored", async () => {
@@ -347,6 +353,35 @@ test("out-of-order trigger results: low and stale scores do nothing; a late scor
   const [x] = s.v.user("Stop");
   s.v.trigger(x, "stop_now", 0.99);
   assert.equal(s.of("cancel").length, 0);
+});
+
+test("a yes said to one confirmation never approves the next one", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
+  s.v.user("yes");
+  const dg = s.v.delegate(s.v.t + 400); // decided before its words caught up
+  // Meanwhile m7 is answered elsewhere and a different confirmation opens.
+  s.m.onHub({ type: "task_update", task: "t1", status: "done" });
+  s.m.onHub({ type: "task_update", task: "t2", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the email to Hamza. Am I good to send?" });
+  s.v.decide(dg, "confirm_yes");
+  await sleep(60);
+  assert.equal(s.of("confirm_reply").length, 0);
+});
+
+test("late words for a turn already routed after holdMs are dropped, not glued onto the next turn", async () => {
+  const s = await live();
+  s.v.user("Open");
+  const dg = s.v.delegate(s.v.t + 400); // the delegation is ahead of the words that arrived
+  s.v.decide(dg, "new_task");
+  await sleep(60); // past holdMs: routes with what was heard
+  assert.equal(s.of("request")[0].text, "Open");
+  s.v.t -= 200;
+  s.v.user("Spotify"); // the late fragment of the routed turn
+  s.v.t += 400;
+  s.v.turn("set a timer", "new_task");
+  assert.deepEqual(s.of("request").map((f) => f.text), ["Open", "set a timer"]);
 });
 
 // ---------- the confirm flow, with dg ----------

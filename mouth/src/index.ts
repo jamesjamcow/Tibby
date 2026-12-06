@@ -48,7 +48,7 @@ export function startMouth(config: Config): { wake(): void; stop(): void; status
     const ackDelayMs = num(env.MOUTH_LIVE_ACK_MS);
     const connect = liveVoice(
       key,
-      { model: choice.model, voice: env.MOUTH_VOICE || undefined, ackDelayMs, idleTimeoutS: num(env.MOUTH_LIVE_IDLE_S), standby: env.MOUTH_LIVE_STANDBY === "1" },
+      { model: choice.model, voice: env.MOUTH_VOICE || undefined, ackDelayMs },
       config.log,
     );
     const f = (globalThis as any).fetch;
