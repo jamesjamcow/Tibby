@@ -48,6 +48,7 @@ For each task:
 - "intent": what the user wants to end up with, in a few words ("see today's weather"). "where": the installed app or shortcut you chose and why, in a few words ("the Weather app is installed", "no weather app, so a web search"). Name only apps that are in "Installed apps". Fill these two before the rest; they decide it.
 - "cannot": normally "". When nothing on this phone can do this task (step 4 of "Where a request goes"), one plain sentence for Bobby to say, naming what is missing, and leave "shortcut_id", "app" and "subgoals" empty.
 - "done_say": the few words Bobby says when it is done ("Sent it to Sam.").
+- "to": the one person the task sends to or calls, as the user named them ("Sam"); "" when it reaches nobody. A person only mentioned in the message is not "to".
 - A shortcut whose id starts with "skill." is something the user taught Bobby by showing it. When the request is for what it does, always use it, and fill its slots from what the user said.
 - Once you know where the request goes, use a shortcut below when one does that job there: set "shortcut_id" and fill "slots" (name/value pairs; times as 24-hour HH:MM, dates as YYYY-MM-DDTHH:MM in the user's local time). Shortcuts skip the screen entirely, so they are faster than driving the app, but a shortcut that lands somewhere else than you decided is the wrong one. "call.ai" means Bobby phones the person himself to say or ask something and reports back; "phone.dial" means the user wants to talk to the person.
 - Reminders: "remind me", "add/set a reminder" with a time is "alarm.set": "label" is what to remember ("Call the dentist"), or "Reminder" when the user didn't say; "day" is "today" or "tomorrow" when they said one. Never ask what a reminder should say. Ask only when it has no time at all. A reminder for a later day than tomorrow is "calendar.add".
@@ -122,9 +123,10 @@ export const ROUTER_SCHEMA = {
             },
           },
           app: { type: "string" },
+          to: { type: "string" },
           subgoals: { type: "array", items: SUBGOAL_SCHEMA },
         },
-        required: ["title", "goal", "intent", "where", "cannot", "done_say", "shortcut_id", "slots", "app", "subgoals"],
+        required: ["title", "goal", "intent", "where", "cannot", "done_say", "shortcut_id", "slots", "app", "to", "subgoals"],
         additionalProperties: false,
       },
     },

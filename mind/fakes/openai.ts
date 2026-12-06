@@ -71,6 +71,7 @@ export function replyToSarahTask(n: string) {
     shortcut_id: "",
     slots: [{ name: "body", value: body }],
     app: "Gmail",
+    to: "Sarah",
     subgoals: [
       { goal: "Open Sarah Chen's email", done_when: dw({ app: "gmail", text_present: "Hi! Running late", describe: "Sarah's email is open" }), impact: "none" },
       { goal: `Write the reply "${body}"`, done_when: dw({ text_present: body, describe: "The reply text is typed" }), impact: "none" },

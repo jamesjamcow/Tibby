@@ -391,14 +391,11 @@ export class Executor {
 
 // ---------- helpers ----------
 
-/**
- * A sub-goal the router or the escalation model wrote. Its "impact" decides whether it needs the
- * user's OK; a plain "risk":"irreversible" with no impact (an older reply) still asks.
- */
+/** A sub-goal the router or the escalation model wrote. Its "impact" decides whether it needs the user's OK. */
 function toSpec(s: any): SubgoalSpec {
   const dw = s?.done_when ?? {};
   const impact = toImpact(s?.impact);
-  const risk: Risk = impact || s?.risk === "irreversible" ? "irreversible" : "safe";
+  const risk: Risk = impact ? "irreversible" : "safe";
   return {
     goal: String(s?.goal ?? ""),
     risk,

@@ -6,7 +6,7 @@
 // Caller, corrections, sleeping, and the v1 Mouth messages for compatibility.
 
 import type { Confirm, HandsAct, ModelFn, Msg, SubgoalSpec, Target, TaskPlan, Timing } from "./types";
-import { confirmLine, namesPerson } from "./confirm";
+import { IRREVERSIBLE_LABEL, confirmLine, namesPerson } from "./confirm";
 import { ROUTER_SCHEMA, TEACH_SCHEMA, checkSystem, escalateSystem, execSystem, routerSystem, teachSystem } from "./prompts";
 import { appLabel, doneInCode, findNode, fingerprint, stableTarget, type DoneCtx } from "./screen";
 import { Executor, asksToChange, holdsOthersText, subgoalFromModel, type ActResult, type AskOutcome, type SubgoalResult, type SubgoalRun } from "./exec";
@@ -473,7 +473,7 @@ export class Brain {
         }
         this.resumeIfPaused();
         this.epoch += 1;
-        if (this.current && dgOf(m)) this.current.dg = dgOf(m);
+        for (const t of [this.current, ...(m.scope === "current" ? [] : this.queue)]) if (t && dgOf(m)) t.dg = dgOf(m);
         this.cancelTasks(m.scope === "current" ? "current" : "all");
         break;
       case "confirm_reply":
@@ -947,9 +947,8 @@ export class Brain {
     }
     if (!subgoals.length) subgoals.push({ goal: String(t.goal || t.title || ""), done_when: { describe: String(t.goal || "") }, risk: "safe" });
     const goal = String(t.goal || t.title || "");
-    // The contact the confirmation names: the one person in the task's words, else nobody.
-    const named = this.contactsCtx().contacts.filter((c) => new RegExp(`\\b${escapeRe(c.name.split(/\s+/)[0])}\\b`, "i").test(`${t.title} ${goal}`));
-    const who = new Set(named.map((c) => c.name)).size === 1 ? named[0] : undefined;
+    // The contact the confirmation names: who the router says the task reaches, if they are a contact.
+    const who = String(t.to ?? "").trim() ? findContact(this.contactsCtx().contacts, String(t.to)) : null;
     return {
       kind: "phone",
       title: String(t.title || "Task"),
@@ -1199,7 +1198,9 @@ export class Brain {
     } else if (sg.guide) run.mustAct = true;
     const appBefore = this.lastScreen?.app ?? "";
     const verBefore = String(this.lastScreen?.app_version ?? "");
-    const recipe = sg.noRecipe ? null : this.recipes.lookup(appBefore, sg, task.plan, verBefore);
+    // A replay is never gated: a safe sub-goal's recipe that taps something critical isn't used.
+    const found = sg.noRecipe ? null : this.recipes.lookup(appBefore, sg, task.plan, verBefore);
+    const recipe = found && !(sg.risk === "safe" && found.steps.some((x) => IRREVERSIBLE_LABEL.test(x.label))) ? found : null;
     if (recipe) {
       const r = await this.recipes.replay(recipe, run, task.plan, { act: (a, o) => this.act(a, o), narrate: (t) => this.narrate(t), gate: () => this.gate(task), isDone });
       if (r.ok) {
@@ -1209,7 +1210,8 @@ export class Brain {
       if (r.cancelled) return r;
     }
     const r = await this.exec.runGrounded(run, task.history);
-    if (r.ok && r.trace.length && !sg.noRecipe) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore);
+    // Nor is one saved where the run had to ask: the replay would skip the question.
+    if (r.ok && r.trace.length && !sg.noRecipe && !(sg.risk === "safe" && run.confirmed)) this.recipes.save(appBefore, sg, task.plan, r.trace, verBefore);
     return r;
   }
 
@@ -1807,7 +1809,12 @@ export class Brain {
     }
     const old = await this.clearDrafts(task);
     if (task.cancelled || this.stopped) return false;
-    if (old !== "cleared" && old !== "none") this.o.log(`mind: task ${task.id}: the old draft may still be there (${old})`);
+    if (old === "left") {
+      // A second draft next to one that couldn't be taken back: stop instead.
+      this.o.log(`mind: task ${task.id}: the old draft couldn't be cleared; not writing a new one`);
+      task.declined = true;
+      return false;
+    }
     this.applyAmend(task);
     this.o.log(`mind: task ${task.id} changed, asking again: ${task.plan.subgoals.map((x) => x.goal).join(" | ")}`);
     return true;
