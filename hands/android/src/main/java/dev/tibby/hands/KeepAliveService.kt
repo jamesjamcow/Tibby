@@ -13,7 +13,7 @@ import android.os.IBinder
 import android.os.PowerManager
 
 /**
- * A foreground service that keeps the app's JavaScript (Mind, Mouth, Caller) alive while other
+ * A foreground service that keeps the app's JavaScript (Mind, Mouth) alive while other
  * apps are on screen. Started when Tibby wakes. Uses the microphone type when RECORD_AUDIO is
  * granted (the Mouth listens), otherwise dataSync. While it runs it ticks the app's JavaScript
  * timers (see hands/src/timers.ts): with the app in the back, React Native gets no display frames

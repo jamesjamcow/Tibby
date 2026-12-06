@@ -57,14 +57,6 @@ Live's routes map as: `new_task` → `request {text, heard, difficulty, dg}`; `a
 
 The Mouth speaks `confirm_request.summary` with `session.commentary.append` on its `dg`, `progress` `when_idle` the same way, `progress` `interrupt` with `session.instructions.append`, and `progress` `silent` and `task_update` with `session.thinking.append`.
 
-## Mind → Caller
-
-| Message | Meaning |
-|---|---|
-| `{"type":"hangup","to":"caller","re":"m9"}` | End call `m9` now. The Caller hangs up and still sends exactly one `call_result` (`"ok":false,"error":"cancelled"` if nothing useful was said). |
-
-The v1 `call`/`call_status`/`call_result` frames and the allowlist are unchanged. The Caller starts every call with an AI disclosure ("this is an AI assistant calling for ...").
-
 ## Mind → Hands (what the Mind relies on; Hands implements it in parallel)
 
 The Mind uses these Hands v2 additions and degrades when they are missing.

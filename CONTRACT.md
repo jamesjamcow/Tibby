@@ -10,18 +10,18 @@ Everything runs on the phone. There is no server on a laptop. The parts are thre
                  on the phone
 Mind   ──┐
 Mouth  ──┼──▶  hub, inside the Hands package  ──▶  Hands (same process)
-Caller ──┤     ws://127.0.0.1:8765
+         │     ws://127.0.0.1:8765
          │
 Dashboard ─┘   (on a laptop, through `adb forward`)
 ```
 
 - **The hub lives in the Hands package**, in native code. It starts and stops with the Hands accessibility service, and doesn't depend on any screen being open.
-- **The Mind, the Mouth and the Caller are clients.** Each opens its own WebSocket to the hub, even when they all run inside the same app. That is what lets each part be built and tested alone.
+- **The Mind and the Mouth are clients.** Each opens its own WebSocket to the hub, even when both run inside the same app. That is what lets each part be built and tested alone.
 - During the build each part runs in its own small test app against its own pretend hub. At the end they are merged into one app with no change to this contract.
 
 ## Connecting
 
-- URL: `ws://<host>:8765/<role>?token=<HUB_TOKEN>`, where `<role>` is `mind`, `mouth`, `caller` or `watch`.
+- URL: `ws://<host>:8765/<role>?token=<HUB_TOKEN>`, where `<role>` is `mind`, `mouth` or `watch`.
 - `<host>`:
   - On the phone it is `127.0.0.1`. The hub listens only there, never on the network.
   - From a laptop it is `localhost`, after `adb forward tcp:8765 tcp:8765` with the phone on USB.
@@ -30,7 +30,7 @@ Dashboard ─┘   (on a laptop, through `adb forward`)
 - Every frame is one JSON object as UTF-8 text.
 - The client's first frame is `{"type":"hello","role":"mind","v":1}` (with its own role). The hub answers `{"type":"welcome","v":1}`. The hub closes a socket that has a wrong token with close code 4003.
 - Clients reconnect forever: wait 1 s, 2 s, 5 s, then every 5 s. The one exception is close code 4001, below.
-- The hub keeps only the newest connection for `mind`, `mouth` and `caller`, and closes the older one with close code 4001. A client closed with 4001 has been replaced and must not reconnect. Without this rule a fake and the real part would kick each other out forever.
+- The hub keeps only the newest connection for `mind` and `mouth`, and closes the older one with close code 4001. A client closed with 4001 has been replaced and must not reconnect. Without this rule a fake and the real part would kick each other out forever.
 - Any number of `watch` clients may connect.
 - A request carries an `id`, any string unique to its sender. The reply carries `re` with the same value.
 - Ignore message types and fields you don't know. Never crash on them.
@@ -40,10 +40,10 @@ Dashboard ─┘   (on a laptop, through `adb forward`)
 
 The hub doesn't understand messages. It only delivers them.
 
-- **Every frame the Mind sends carries `to`**: `hands`, `mouth`, `caller` or `watch`. The hub delivers the frame, unchanged, to that part. `watch` means every connected watch client.
-- **Every frame from Hands, the Mouth or the Caller goes to the Mind.** They don't set `to`.
+- **Every frame the Mind sends carries `to`**: `hands`, `mouth` or `watch`. The hub delivers the frame, unchanged, to that part. `watch` means every connected watch client.
+- **Every frame from Hands or the Mouth goes to the Mind.** They don't set `to`.
 - A frame for a part that isn't connected is dropped. The Mind knows who is connected from `peers`.
-- **`peers`:** the hub sends `{"type":"peers","hands":true,"mind":true,"mouth":true,"caller":false}` to the Mind and to every watch client, each time something connects or drops, and straight after their `welcome`. `hands` is true while the accessibility service is switched on.
+- **`peers`:** the hub sends `{"type":"peers","hands":true,"mind":true,"mouth":true}` to the Mind and to every watch client, each time something connects or drops, and straight after their `welcome`. `hands` is true while the accessibility service is switched on.
 
 ## Hands
 
@@ -129,37 +129,14 @@ Tibby only talks. He never starts a task, cancels a task, or says a task is done
 | `{"type":"hush","to":"mouth"}` | Stop the audio immediately and drop any queued `say`s. Each dropped `say` still gets its `say_done`. |
 | `{"type":"sleep","to":"mouth"}` | End the session and go idle. |
 
-**Sleeping:** the Mind decides when a session ends, because only the Mind knows whether a task or call is still running.
+**Sleeping:** the Mind decides when a session ends, because only the Mind knows whether a task is still running.
 
-- The Mind sends `sleep` once about 20 s have passed with no user speech and no task or call in progress.
+- The Mind sends `sleep` once about 20 s have passed with no user speech and no task in progress.
 - The Mouth ends a session only on `sleep`. As a backstop it also ends one on its own after 5 minutes with nothing heard and nothing from the hub.
 - While asleep the Mouth says nothing. It ignores `whisper`, `correct` and `hush`, and answers a `say` straight away with `say_done` plus `"spoken":false`.
 - Messages that arrive while a session is still starting are held and handled in order once it is live.
 
 **Keeping the cursor and the voice together:** the Mind sends the `say` to the Mouth and the `act` to Hands at the same instant. Tibby starts speaking within a second and the cursor glide takes under a second, so they land together. The Mind waits for both `act_result` and `say_done` before the next step.
-
-## Caller
-
-**Mind → Caller**
-
-```json
-{"type":"call","to":"caller","id":"m9","number":"+14155550123",
- "goal":"Say I'm running 20 minutes late and ask if 3pm still works.",
- "context":"You are speaking as the phone's owner. Alex is a friend and expects this call."}
-```
-
-**Caller → Mind**
-
-```json
-{"type":"call_status","re":"m9","status":"dialing"}
-{"type":"call_result","re":"m9","ok":true,"summary":"Alex said 3pm works.",
- "transcript":[{"who":"me","text":"Hey Alex..."},{"who":"them","text":"Sure, 3 is fine."}]}
-```
-
-- `status` is `dialing`, `answered`, `ended` or `failed`. Send one `call_status` each time it changes.
-- Exactly one `call_result` ends every call. On failure it is `"ok":false` with an `error` string, for example `not_allowed`, `no_answer`, `busy` or `failed`.
-- The Caller dials only numbers on its own allowlist and answers `not_allowed` for anything else.
-- Numbers are always in E.164 form, like `+14155550123`.
 
 ## Watch
 
@@ -167,11 +144,11 @@ Read-only. After its `hello`, a watch client sends nothing, and the hub ignores 
 
 | Message | Meaning |
 |---|---|
-| `{"type":"wire","from":"mind","to":"hands","at":1790000000000,"msg":{"type":"screen","to":"hands","id":"m1"}}` | The hub's copy of every frame it delivers, in either direction. `from` and `to` are `mind`, `hands`, `mouth` or `caller`. |
+| `{"type":"wire","from":"mind","to":"hands","at":1790000000000,"msg":{"type":"screen","to":"hands","id":"m1"}}` | The hub's copy of every frame it delivers, in either direction. `from` and `to` are `mind`, `hands` or `mouth`. |
 | `{"type":"task","to":"watch","task":"t1","title":"Reply to Sarah","status":"started"}` | From the Mind. `status` is `started`, `done`, `failed` or `cancelled`. |
 | `{"type":"plan","to":"watch","task":"t1","steps":[{"n":1,"do":"Open Gmail","why":"Sarah's message is an email"}]}` | From the Mind. Its plan, sent again in full whenever it changes. |
 | `{"type":"step","to":"watch","task":"t1","n":1,"status":"running"}` | From the Mind. `status` is `running`, `done` or `failed`. |
-| `{"type":"peers","hands":true,"mind":true,"mouth":true,"caller":false}` | From the hub. See "Routing". |
+| `{"type":"peers","hands":true,"mind":true,"mouth":true}` | From the hub. See "Routing". |
 
 - The hub remembers the latest `task` and `plan` and sends them to a watch client that connects while a task is running.
 - The hello/welcome exchange and frames addressed to `watch` are not mirrored as `wire`. Everything else is.
@@ -184,7 +161,7 @@ Each part is a package that the final app installs from its folder. These entry 
 |---|---|---|---|
 | `tibby-hands` | `hands/` | Expo native module, Kotlin | `configure({token})`, `status()`, `openSettings(which)`, `moveToBack()` |
 | `tibby-mind` | `mind/` | TypeScript only | `startMind(config)` returning `{stop()}` |
-| `tibby-mouth` | `mouth/` | TypeScript, with OpenAI Realtime over WebRTC (`@livekit/react-native-webrtc`) | `startMouth(config)` returning `{wake(), stop()}`, and `startCaller(config)` returning `{stop()}` |
+| `tibby-mouth` | `mouth/` | TypeScript, with OpenAI Realtime over WebRTC (`@livekit/react-native-webrtc`) | `startMouth(config)` returning `{wake(), stop()}` |
 
 - **`config`** is always `{hubUrl, token, env, log}`. `env` is a plain object of the variables that part's own instructions list, by the same names. `log` is a function that takes one line of text. `startMind` also takes `hints`, a list of strings.
 - **No package reads files or environment variables at run time on the phone.** Everything arrives through `config`. Only laptop scripts and tests read `.env`.

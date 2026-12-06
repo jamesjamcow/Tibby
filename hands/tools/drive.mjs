@@ -176,7 +176,7 @@ function connect() {
 }
 
 function mask(t) { return t.length <= 4 ? t : `${t.slice(0, 2)}…${t.slice(-1)}`; }
-function fmtPeers(p) { return ['hands', 'mind', 'mouth', 'caller'].map((k) => `${k}:${p[k] ? 'yes' : 'no'}`).join(' ') + (p.watch != null ? ` watch:${p.watch}` : ''); }
+function fmtPeers(p) { return ['hands', 'mind', 'mouth'].map((k) => `${k}:${p[k] ? 'yes' : 'no'}`).join(' ') + (p.watch != null ? ` watch:${p.watch}` : ''); }
 
 /** Sends a frame with a fresh id and waits for its reply. Resolves {reply, ms}. */
 async function waitUp(ms = flags.timeout) {

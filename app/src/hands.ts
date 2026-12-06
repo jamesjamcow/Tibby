@@ -36,7 +36,7 @@ export const emptyStatus: HandsStatus = {
   hubRunning: false,
   tokenSet: false,
   keepAlive: false,
-  peers: { hands: false, mind: false, mouth: false, caller: false, watch: 0 },
+  peers: { hands: false, mind: false, mouth: false, watch: 0 },
 };
 
 export const emptyUnlock: UnlockStatus = {

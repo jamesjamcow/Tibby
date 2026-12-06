@@ -1,5 +1,8 @@
 # Mind: status (James C, 10x)
 
+## The Caller removed (2026-12-06, at James C's request)
+- Tibby never talks on a phone call himself. Gone: the `call.ai` shortcut, `runCall`, `call`/`call_status`/`call_result`/`hangup` handling, the `caller` peer, `Timing.callMs`, `fakes/caller.ts`, `npm run caller` and the story's call scene. "call Mom" still opens the dialer for the user (`phone.dial`); "call Alex and tell him ..." no longer matches a shortcut and goes to the router, which may still pick `phone.dial`. Entries below that mention the Caller are history.
+
 ## App or search (2026-11-28, branch `t3/tibby-app-vs-search`, on `main`, in a pull request)
 Written on 2026-11-27 on top of `t3/tibby-qa-fixes` (the build on the S21, never pushed) and moved onto `main` on 2026-11-28 for the pull request. `main` already had the Maps work (`maps.directions`, `maps.nearest`, `maps.search`), so that part of this change was dropped in its favour; the original two commits are kept locally as `t3/tibby-app-vs-search-on-qa-fixes`.
 James: "it needs to fundamentally understand when to search something up and when to use an app." His examples: "What's the weather like today?" ran a web search though Samsung Weather is installed; "Hey, I want some food" should go to Uber. Evidence: the 13-command phone run of 2026-11-27 (`logs/phone-suite-2026-11-27.md`).
@@ -110,7 +113,7 @@ Milestones from James's brief: M1 model layer, M2 shortcuts, M3 queue+goals, M4 
 - Teaching by voice, in the final app, once it is rebuilt and has a key: double-press, "I'm going to show you how to add a new project, I'll type test test", do it, double-press, "done". Then: "add a project called Apollo". "Forget how to add a project" removes it.
 - `cd mind && npm ci && npm run story:sim` (about 35 s, no key: simulated latencies, prints the timing table). With a key: `npm run story`.
 - `npm run story -- --flaky --flaky-rate 0.35 --only email` to watch it recover from failed taps and pop-ups.
-- By hand: `npm run hub`, `npm run mind`, `npm run caller`, `npm run mouth` in four terminals, then type to the mouth.
+- By hand: `npm run hub`, `npm run mind`, `npm run mouth` in three terminals, then type to the mouth.
 
 ## Tuning notes (what changed, how the numbers moved)
 - Baseline story run: step calls avg 1.9 s (max 2.3 s), decide avg 2.9 s (max 3.7 s), with the 6.1k-token system prompt (instructions + hints) read from cache on every call after the first. Email task: 9 actions, 30 s end to end including speech.
@@ -170,7 +173,6 @@ Milestones from James's brief: M1 model layer, M2 shortcuts, M3 queue+goals, M4 
 - Recipes key on the app in front when the sub-goal starts, plus app version when Hands sends one; slot values become `{{slot}}`.
 - Storage: injected `KeyValueStore`; the app uses SecureStore (already installed) instead of adding AsyncStorage (a new native module and rebuild).
 - The v1 `heard` debounce stays for v1 Mouths only; a v2 Mouth's `heard` is logged and kept as the raw transcript, never routed.
-- Calls are tasks in the queue (`call.ai` shortcut) and are confirmed like sends; `stop` during a call sends the new `hangup`.
 - Structured outputs (`output_config.format`) instead of tools: each call needs exactly one JSON answer, and forced `tool_choice` isn't allowed on this model.
 - Each step call is stateless (cached system prompt + one user turn with task, plan, last 10 actions and the screen), rather than a growing conversation: keeps requests small and latency flat.
 - The plan is written in the same call that decides to start a task, saving one model call per task.
@@ -191,5 +193,4 @@ Milestones from James's brief: M1 model layer, M2 shortcuts, M3 queue+goals, M4 
 - Teaching adds `teach` (Mouth → Mind), `observe` / `observe_result` / `observed` (Mind ↔ Hands) and `fresh` on `launch`; documented in `PROTOCOL-V2.md`, question 5 there.
 - New in `PROTOCOL-V2.md`: `ask_request` (Mind → Mouth), `ask_reply` (Mouth → Mind), the voice tool `answer`, and `task_update` status `waiting_answer`. All additive. Please fold them into the contract with the other v2 messages.
 - Hands sends an extra `hint` field on nodes (an empty field's placeholder). The Mind now reads it. Worth adding to the contract's `screen_result` so the other parts know.
-- Hang-up: now sent as `{"type":"hangup","to":"caller","re":"m9"}` and handled by the v2 Caller. Please add it to the contract.
-- v2 messages (Mouth and Caller) and the Hands additions the Mind relies on are in `mind/PROTOCOL-V2.md`, with four open questions at the end.
+- v2 messages (Mouth) and the Hands additions the Mind relies on are in `mind/PROTOCOL-V2.md`, with four open questions at the end.

@@ -58,7 +58,7 @@ class ContractExamplesTest {
 
   @Test fun everyJsonBlockParses() {
     val blocks = Regex("```json").findAll(contract).count()
-    assertTrue("expected json blocks in CONTRACT.md", blocks >= 6)
+    assertTrue("expected json blocks in CONTRACT.md", blocks >= 5)
     assertTrue(blockExamples.size >= blocks)
     // The act_result block holds two objects on consecutive lines.
     assertEquals(2, blockExamples.count { it.optString("type") == "act_result" })
@@ -150,7 +150,7 @@ class ContractExamplesTest {
   @Test fun peersExampleMatchesHub() {
     for (ex in examples("peers")) {
       val k = HubKit()
-      val roles = listOf("mind", "mouth", "caller").filter { ex.getBoolean(it) }
+      val roles = listOf("mind", "mouth").filter { ex.getBoolean(it) }
       val conns = roles.map { k.join(it) }
       k.hub.handsOn = ex.getBoolean("hands")
       val got = k.hub.peers()
@@ -168,7 +168,7 @@ class ContractExamplesTest {
       val from = ex.getString("from"); val to = ex.getString("to")
       val k = HubKit(now = ex.getLong("at"))
       val m = k.join("mind")
-      val others = listOf("mouth", "caller").associateWith { k.join(it) }
+      val others = listOf("mouth").associateWith { k.join(it) }
       val w = k.join("watch"); w.clear()
       val msg = ex.getJSONObject("msg").toString()
       when (from) {
@@ -203,28 +203,24 @@ class ContractExamplesTest {
     }
   }
 
-  @Test fun mouthAndCallerExamplesRoutedUnchanged() {
+  @Test fun mouthExamplesRoutedUnchanged() {
     val k = HubKit()
     val m = k.join("mind")
-    val mouth = k.join("mouth"); val caller = k.join("caller")
-    m.clear(); mouth.clear(); caller.clear()
+    val mouth = k.join("mouth")
+    m.clear(); mouth.clear()
     var n = 0
     for (ex in all) {
       val type = ex.optString("type")
       val to = ex.optString("to", "")
-      if (to == "mouth" || to == "caller") {
+      if (to == "mouth") {
         k.hub.onMessage(m, ex.toString())
-        val target = if (to == "mouth") mouth else caller
-        assertJsonEq(ex, target.frames().last()); n++
+        assertJsonEq(ex, mouth.frames().last()); n++
       } else if (type in setOf("wake", "heard", "spoke", "say_started", "say_done", "asleep")) {
         k.hub.onMessage(mouth, ex.toString())
         assertJsonEq(ex, m.frames().last()); n++
-      } else if (type in setOf("call_status", "call_result")) {
-        k.hub.onMessage(caller, ex.toString())
-        assertJsonEq(ex, m.frames().last()); n++
       }
     }
-    assertTrue("expected Mouth/Caller examples, routed $n", n >= 10)
+    assertTrue("expected Mouth examples, routed $n", n >= 10)
   }
 
   @Test fun cursorExamplesGoToHands() {

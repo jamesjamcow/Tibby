@@ -1,8 +1,8 @@
-// Tibby's runtime: settings, the three parts, waking, and deep links.
+// Tibby's runtime: settings, the Mind and the Mouth, waking, and deep links.
 import { hints } from '../generated/hints';
 import { hands } from './hands';
 import { log, logFor } from './log';
-import { startCaller, startMind, startMouth } from './packages';
+import { startMind, startMouth } from './packages';
 import {
   decodeBase64Url,
   ensureToken,
@@ -29,10 +29,10 @@ type State = {
 let state: State = {
   ready: false,
   env: {},
-  switches: { mind: true, mouth: true, caller: true },
-  running: { mind: false, mouth: false, caller: false },
+  switches: { mind: true, mouth: true },
+  running: { mind: false, mouth: false },
 };
-const handles: { mind?: Stoppable; mouth?: MouthHandle; caller?: Stoppable } = {};
+const handles: { mind?: Stoppable; mouth?: MouthHandle } = {};
 const listeners = new Set<() => void>();
 
 export const getState = () => state;
@@ -54,7 +54,6 @@ function startPart(part: Part) {
   try {
     if (part === 'mind') handles.mind = startMind({ ...partConfig('mind'), hints, storage: mindStorage });
     if (part === 'mouth') handles.mouth = startMouth(partConfig('mouth'));
-    if (part === 'caller') handles.caller = startCaller(partConfig('caller'));
   } catch (e) {
     log(`${part}: failed to start: ${String(e)}`);
   }
@@ -72,7 +71,7 @@ function stopPart(part: Part) {
   set({ running: { ...state.running, [part]: false } });
 }
 
-const PARTS: Part[] = ['mind', 'mouth', 'caller'];
+const PARTS: Part[] = ['mind', 'mouth'];
 
 function restartParts() {
   PARTS.forEach(stopPart);

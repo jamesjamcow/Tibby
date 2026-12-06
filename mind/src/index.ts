@@ -69,7 +69,7 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
     log,
     // With the hub gone nobody is reachable; the hub sends fresh `peers` after the next welcome.
     (up) => {
-      if (!up) brain?.handle({ type: "peers", hands: false, mouth: false, caller: false });
+      if (!up) brain?.handle({ type: "peers", hands: false, mouth: false });
     },
   );
   brain = new Brain({

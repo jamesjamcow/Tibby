@@ -1,4 +1,4 @@
-// Test plumbing: a fake hub + phone, fake Mouth (v1 or v2) and Caller, and the scripted fake
+// Test plumbing: a fake hub + phone, fake Mouth (v1 or v2), and the scripted fake
 // OpenAI behind the real model door, so the brain is tested end to end with no API key.
 
 import { startMind } from "../src/index";
@@ -6,7 +6,6 @@ import { makeModel } from "../src/model";
 import { InMemoryStore } from "../src/memory";
 import { startFakeHub } from "../fakes/hub";
 import { startFakeMouth } from "../fakes/mouth";
-import { startFakeCaller } from "../fakes/caller";
 import { fakeOpenAI, type FakeOpenAI } from "../fakes/openai";
 import type { ModelFn, Timing } from "../src/types";
 
@@ -23,7 +22,7 @@ export async function until(cond: () => boolean, ms = 8000, step = 20): Promise<
 
 export const CONTACTS = "Alex=+14155550123,Hamza=+14155550111|hamza@example.com,Mom=+14155550199,Sam=sam@example.com";
 
-/** Fake hub + Mind + Mouth + Caller on a fresh port, all fast. */
+/** Fake hub + Mind + Mouth on a fresh port, all fast. */
 export async function setup(
   opts: {
     mouth?: boolean;
@@ -34,7 +33,6 @@ export async function setup(
     decisions?: boolean;
     autoAnswer?: { heard: string; option?: number } | null;
     noAnswerTool?: boolean;
-    caller?: boolean;
     sleepMs?: number;
     contacts?: string;
     env?: Record<string, string>;
@@ -54,7 +52,6 @@ export async function setup(
     model?: (hub: ReturnType<typeof startFakeHub>, inner: ModelFn) => ModelFn;
     timing?: Partial<Timing>;
     msPerChar?: number;
-    callerStepMs?: number;
     storage?: InMemoryStore;
     /** The clock the Mind plans by; the pretend phone's "today" follows it. */
     now?: () => Date;
@@ -80,14 +77,13 @@ export async function setup(
     model: opts.model ? opts.model(hub, door) : door,
     storage,
     ...(opts.now ? { now: opts.now } : {}),
-    timing: { actMs: 2000, sayMs: 2000, callMs: 5000, sleepMs: opts.sleepMs ?? 60_000, commandMs: 40, listenMs: 300, confirmMs: 3000, askMs: 3000, bargeMs: 1500, ...(opts.timing ?? {}) },
+    timing: { actMs: 2000, sayMs: 2000, sleepMs: opts.sleepMs ?? 60_000, commandMs: 40, listenMs: 300, confirmMs: 3000, askMs: 3000, bargeMs: 1500, ...(opts.timing ?? {}) },
   });
   const url = (role: string) => `ws://localhost:${port}/${role}?token=test`;
   const mouth =
     opts.mouth === false
       ? null
       : startFakeMouth({ url: url("mouth"), log, msPerChar: opts.msPerChar ?? 0, v2: opts.v2, autoConfirm: opts.autoConfirm === undefined ? (opts.v2 ? { ok: true, heard: "yes, send it" } : null) : opts.autoConfirm, autoAnswer: opts.autoAnswer, noAnswerTool: opts.noAnswerTool, decisions: opts.decisions });
-  const caller = opts.caller === false ? null : startFakeCaller({ url: url("caller"), log, stepMs: opts.callerStepMs ?? 30 });
   await until(() => (mouth ? mouth.awake : true), 3000);
   await sleep(150);
   return {
@@ -97,7 +93,6 @@ export async function setup(
     mind,
     brain: mind.brain,
     mouth,
-    caller,
     ai,
     storage,
     lines,
@@ -107,7 +102,6 @@ export async function setup(
     acts: () => hub.wire.filter((w) => w.from === "mind" && w.msg.type === "act").map((w) => w.msg),
     async close() {
       mouth?.close();
-      caller?.close();
       mind.stop();
       await hub.close();
     },

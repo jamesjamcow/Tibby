@@ -47,18 +47,13 @@ test("email variants: subject, 'email X that', address, unknown contact is low",
   assert.equal(subjectFrom("running late, sorry. see you soon"), "Running late, sorry");
 });
 
-test("text, AI call vs dial, alarm, timer, navigate, search, open app, settings", () => {
+test("text, dial, alarm, timer, navigate, search, open app, settings", () => {
   const sms = idx.matchOne("text Alex I'm late", ctx)!;
   assert.deepEqual([sms.id, sms.slots.body, sms.confidence], ["sms.send", "I'm late", "high"]);
   const smsPlan = idx.plan(sms.id, sms.slots, ctx) as any;
   assert.equal(smsPlan.subgoals[0].direct[0].uri, "smsto:+14155550123?body=I'm%20late");
 
-  const ai = idx.matchOne("call Alex and tell him I'm running late", ctx)!;
-  assert.equal(ai.id, "call.ai");
-  assert.equal(ai.slots.goal, "Tell him I'm running late.");
-  const aiPlan = idx.plan(ai.id, ai.slots, ctx) as any;
-  assert.equal(aiPlan.kind, "call");
-  assert.equal(aiPlan.call.number, "+14155550123");
+  assert.equal(idx.matchOne("call Alex and tell him I'm running late", ctx), null, "Tibby never talks on a call");
 
   const dial = idx.matchOne("call Mom", ctx)!;
   assert.equal(dial.id, "phone.dial");

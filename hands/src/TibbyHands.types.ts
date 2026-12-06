@@ -10,7 +10,6 @@ export type Peers = {
   hands: boolean;
   mind: boolean;
   mouth: boolean;
-  caller: boolean;
   /** Number of connected watch clients. */
   watch: number;
 };

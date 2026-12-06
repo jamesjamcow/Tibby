@@ -46,8 +46,7 @@ can bind port 8765. Set up permissions, API keys, and the side-button shortcut a
    API key and tap Save. Any other setting can be typed there by name (`CONTACTS`, `MIND_CONFIRM`,
    ...); an empty value removes it. Values are stored in the phone's secure storage and never shown.
    From a laptop: put every key in the repo-root `.env` (copy from `env/*.env`). At least
-   `ANTHROPIC_API_KEY` (Mind) and `OPENAI_API_KEY` (Mouth and Caller), plus `CONTACTS` /
-   `CALL_ALLOWLIST` if used. Then
+   `ANTHROPIC_API_KEY` (Mind) and `OPENAI_API_KEY` (Mouth), plus `CONTACTS` if used. Then
    ```sh
    node tools/push-config.mjs           # or: npm run push-config
    ```
@@ -75,8 +74,8 @@ can bind port 8765. Set up permissions, API keys, and the side-button shortcut a
 ```ts
 export { startMind } from 'tibby-mind';
 // export { startMind } from '../standins/mind';
-export { startMouth, startCaller } from 'tibby-mouth';
-// export { startMouth, startCaller } from '../standins/mouth';
+export { startMouth } from 'tibby-mouth';
+// export { startMouth } from '../standins/mouth';
 ```
 
 To fall back to a stand-in (e.g. to test one part alone, or if a package breaks the build), swap
@@ -84,7 +83,7 @@ which line is commented and `./check.sh --build-only`. If a package fails becaus
 its folder, write the exact fix in `MERGE-ISSUES.md` and work around it here.
 
 Stand-ins (`standins/`, fallback only): the Mind has Tibby say hello on `wake` and echoes `heard`; the Mouth has no
-voice and answers each `say` with `say_done` `spoken:false`; the Caller refuses every call. They speak
+voice and answers each `say` with `say_done` `spoken:false`. They speak
 the real wire protocol, so the status lights and `drive.mjs` behave as they will with real parts.
 
 ## What the app does
@@ -98,7 +97,7 @@ the real wire protocol, so the status lights and `drive.mjs` behave as they will
   permission page the settings screen opened.
 - The keep-alive foreground service stays on once Tibby has woken (so JS keeps running behind Gmail);
   "Stop keep-alive" on the settings screen ends it.
-- Settings screen: permission checklist, Mind/Mouth/Caller switches, status lights from
+- Settings screen: permission checklist, Mind/Mouth switches, status lights from
   `status().peers` (polled every 1 s), hub token, stored setting names, the last 200 log lines.
 
 ## Deep links (all from adb, none wake Tibby)
@@ -106,7 +105,7 @@ the real wire protocol, so the status lights and `drive.mjs` behave as they will
 | Link | Does |
 |---|---|
 | `tibby://config?id=&part=&of=&data=<base64url .env>` | stores the env (what `push-config.mjs` sends) |
-| `tibby://switch?mind=0&mouth=1&caller=1` | turns parts on/off (check.sh turns the Mind off) |
+| `tibby://switch?mind=0&mouth=1` | turns parts on/off (check.sh turns the Mind off) |
 | `tibby://settings` | just shows settings |
 
 e.g. `adb shell "am start -a android.intent.action.VIEW -n dev.tibby.app/.MainActivity -d 'tibby://switch?mind=0'"`
@@ -123,7 +122,7 @@ e.g. `adb shell "am start -a android.intent.action.VIEW -n dev.tibby.app/.MainAc
 ## Tests
 
 `npm test`: the stand-ins against `../hands/tools/fakehub.mjs` (wake reaches the Mind, its `say`
-reaches the Mouth, calls are refused, 4001 replacement), and `.env` parsing / base64url decoding.
+reaches the Mouth, 4001 replacement), and `.env` parsing / base64url decoding.
 
 ## Bundler
 

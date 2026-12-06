@@ -1,6 +1,7 @@
 # Stage: status
 
 ## Done
+- **The Caller removed (2026-12-06, at James C's request).** `story.jsonl` no longer has the call to Alex (part 3 is now sleep and asleep), the dashboard has no call panel, the connection lights are Hands, Mind and Mouth, and `tools/check.mjs` no longer accepts `call` frames or a `caller` part. Entries below that mention the Caller are history.
 - 0.1 STATUS.md.
 - 1.1 `dashboard/replay.mjs`: pretend hub on :8765 for `/watch`, any token, plays `story.jsonl` on a loop (`--speed`, `--once`, `--story`), sends peers/task/plan snapshot to late joiners. Tested with a Node WebSocket client.
 - 1.2 `story.jsonl` part 1: peers connecting, three notifications, wake, digest whisper and spoken greeting.

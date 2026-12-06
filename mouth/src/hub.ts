@@ -7,7 +7,7 @@ export type HubState = "connecting" | "live" | "disconnected" | "replaced" | "st
 export interface HubOptions {
   hubUrl: string; // e.g. ws://127.0.0.1:8765
   token: string;
-  role: "mouth" | "caller";
+  role: "mouth";
   log: (line: string) => void;
   onMessage: (msg: Frame) => void;
   onState?: (s: HubState) => void;

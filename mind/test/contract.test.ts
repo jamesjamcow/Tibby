@@ -44,8 +44,8 @@ const blocks = [...contract.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]
 const inline = [...contract.matchAll(/`(\{"type":[^`]*\})`/g)].map((m) => m[1]);
 const examples: any[] = [...blocks.flatMap(objects), ...inline.flatMap(objects)];
 
-const MIND_SENDS = ["screen", "act", "cursor", "whisper", "say", "correct", "hush", "sleep", "call", "task", "plan", "step"];
-const MIND_GETS = ["welcome", "peers", "screen_result", "act_result", "notification", "wake", "heard", "spoke", "say_started", "say_done", "asleep", "call_status", "call_result"];
+const MIND_SENDS = ["screen", "act", "cursor", "whisper", "say", "correct", "hush", "sleep", "task", "plan", "step"];
+const MIND_GETS = ["welcome", "peers", "screen_result", "act_result", "notification", "wake", "heard", "spoke", "say_started", "say_done", "asleep"];
 
 test("every contract example parses", () => {
   assert.ok(blocks.length >= 5, `found ${blocks.length} json blocks`);
@@ -56,7 +56,7 @@ test("every contract example parses", () => {
 test("every example the Mind sends carries `to` and a known type", () => {
   const sent = examples.filter((e) => MIND_SENDS.includes(e.type));
   assert.ok(sent.length >= 10);
-  for (const e of sent) assert.ok(["hands", "mouth", "caller", "watch"].includes(e.to), `${e.type} has to=${e.to}`);
+  for (const e of sent) assert.ok(["hands", "mouth", "watch"].includes(e.to), `${e.type} has to=${e.to}`);
 });
 
 test("the brain swallows every example it may receive, plus unknown ones, without crashing", async () => {

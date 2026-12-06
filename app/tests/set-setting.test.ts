@@ -20,7 +20,7 @@ test('setSetting: two saves at once both land, and no key means not ready', asyn
     'expo-secure-store': secure,
     'expo-crypto': crypto,
     './hands': { hands: { configure() {}, status: () => ({ accessibility: true, microphone: true }) } },
-    './packages': { startMind: () => ({ stop() {} }), startMouth: () => ({ stop() {}, wake() {} }), startCaller: () => ({ stop() {} }) },
+    './packages': { startMind: () => ({ stop() {} }), startMouth: () => ({ stop() {}, wake() {} }) },
     '../generated/hints': { hints: [] },
   };
   mock.method(Module as never, '_load', (req: string, ...a: unknown[]) => (req in stubs ? stubs[req] : load(req, ...a)));

@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { Phone } from "./phone";
 import { argValue, hasFlag, runCommands } from "./cli";
 
-const SINGLE_ROLES = ["mind", "mouth", "caller"] as const;
+const SINGLE_ROLES = ["mind", "mouth"] as const;
 type Role = (typeof SINGLE_ROLES)[number] | "watch";
 
 export type FakeHubOptions = {
@@ -65,7 +65,6 @@ export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
     hands: phone.on,
     mind: !!conns.mind,
     mouth: !!conns.mouth,
-    caller: !!conns.caller,
   });
 
   const broadcastPeers = () => {
@@ -186,7 +185,7 @@ export function startFakeHub(opts: FakeHubOptions = {}): FakeHub {
       if (role === "watch") return; // read-only
       if (role === "mind") {
         const to = m.to;
-        if (!["hands", "mouth", "caller", "watch"].includes(to)) {
+        if (!["hands", "mouth", "watch"].includes(to)) {
           log(`hub: mind frame without a valid "to" dropped: ${m.type}`);
           return;
         }

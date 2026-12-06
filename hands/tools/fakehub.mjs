@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 
 export const CLOSE_REPLACED = 4001;
 export const CLOSE_BAD_TOKEN = 4003;
-const ROLES = new Set(['mind', 'mouth', 'caller', 'watch']);
+const ROLES = new Set(['mind', 'mouth', 'watch']);
 
 export function parsePath(path) {
   const noFrag = path.split('#')[0];
@@ -44,7 +44,7 @@ export class HubCore {
     this.clock = clock;
     this.log = log;
     this.clients = new Map(); // conn -> {conn, role, helloed}
-    this.current = new Map(); // mind/mouth/caller -> client
+    this.current = new Map(); // mind/mouth -> client
     this.watches = new Set();
     this.lastTask = null;
     this.lastPlan = null;
@@ -111,7 +111,6 @@ export class HubCore {
       hands: this._handsOn,
       mind: this.current.has('mind'),
       mouth: this.current.has('mouth'),
-      caller: this.current.has('caller'),
       watch: this.watches.size,
     };
   }
@@ -162,8 +161,7 @@ export class HubCore {
         try { this.toHands(text); } catch (e) { this.log(`hands handler failed: ${e.message}`); }
         return;
       }
-      case 'mouth':
-      case 'caller': {
+      case 'mouth': {
         const target = this.current.get(to);
         if (!target) return;
         this.send(target, text);

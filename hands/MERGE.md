@@ -95,8 +95,8 @@ from a settings screen, and check `status()`.
 ```ts
 import * as Hands from 'tibby-hands';
 
-Hands.configure({ token: HUB_TOKEN });   // on every start, before starting Mind/Mouth/Caller
-// Mind/Mouth/Caller connect to ws://127.0.0.1:8765/<role>?token=HUB_TOKEN
+Hands.configure({ token: HUB_TOKEN });   // on every start, before starting Mind/Mouth
+// Mind/Mouth connect to ws://127.0.0.1:8765/<role>?token=HUB_TOKEN
 ```
 
 On wake (app comes to the front, settings complete):

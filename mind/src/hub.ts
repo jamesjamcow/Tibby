@@ -122,7 +122,7 @@ export class HubClient {
       if (typeof m.re === "string") {
         const p = this.pending.get(m.re);
         // say_started also carries `re` but isn't the final reply; let the brain see it.
-        if (p && m.type !== "say_started" && m.type !== "call_status") {
+        if (p && m.type !== "say_started") {
           clearTimeout(p.timer);
           this.pending.delete(m.re);
           p.resolve(m);

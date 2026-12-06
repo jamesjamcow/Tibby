@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebSocketServer, WebSocket as NodeWS } from "ws";
 import { connectHub, type Frame } from "../src/hub";
-import { dryRunCall, allowlist, startCallerWith } from "../src/caller";
 
 const WS = NodeWS as unknown as { new (url: string): never };
 
@@ -50,50 +49,6 @@ test("close code 4001 means replaced: never reconnect", async () => {
   await wait(250);
   assert.equal(conns, 1);
   assert.equal(hub.state, "replaced");
-  wss.close();
-});
-
-test("dry-run caller: status sequence then exactly one call_result; not_allowed for others", async () => {
-  const ok = dryRunCall({ type: "call", id: "m9", number: "+14155550123", goal: "Say hi" }, ["+14155550123"]);
-  assert.deepEqual(ok.map((f) => f.type === "call_status" ? f.status : f.type), ["dialing", "answered", "ended", "call_result"]);
-  assert.equal(ok.at(-1)!.ok, true);
-  assert.deepEqual(dryRunCall({ type: "call", id: "m1", number: "+19999999999" }, ["+14155550123"]),
-    [{ type: "call_result", re: "m1", ok: false, error: "not_allowed" }]);
-  assert.equal(dryRunCall({ type: "call", id: "m2", number: "555-1234" }, ["555-1234"]).at(-1)!.error, "not_allowed");
-  assert.equal(dryRunCall({ type: "call", id: "m3", number: "+14155550123" }, []).at(-1)!.error, "not_allowed", "empty allowlist allows nothing");
-  assert.deepEqual(allowlist({ CALL_ALLOWLIST: " +1415555, +1416666 ," }), ["+1415555", "+1416666"]);
-});
-
-test("startCaller connects as caller and answers a call over the hub", async () => {
-  const got: Frame[] = [];
-  const wss = server(8813, (ws, role) => {
-    assert.equal(role, "caller");
-    ws.send(JSON.stringify({ type: "welcome", v: 1 }));
-    ws.on("message", (d) => got.push(JSON.parse(String(d))));
-    ws.send(JSON.stringify({ type: "call", to: "caller", id: "m9", number: "+14155550123", goal: "hi", context: "c" }));
-  });
-  const c = startCallerWith({ hubUrl: "ws://127.0.0.1:8813", token: "t", log: () => {}, env: { CALL_ALLOWLIST: "+14155550123" }, WebSocketImpl: WS, stepMs: 10 });
-  await wait(200);
-  assert.deepEqual(got.map((f) => f.type), ["call_status", "call_status", "call_status", "call_result"]);
-  c.stop();
-  wss.close();
-});
-
-test("hangup {re} ends a dry-run call in progress with exactly one call_result (cancelled)", async () => {
-  const got: Frame[] = [];
-  const wss = server(8814, (ws) => {
-    ws.send(JSON.stringify({ type: "welcome", v: 1 }));
-    ws.on("message", (d) => got.push(JSON.parse(String(d))));
-    ws.send(JSON.stringify({ type: "call", to: "caller", id: "m9", number: "+14155550123", goal: "hi", context: "c" }));
-    setTimeout(() => ws.send(JSON.stringify({ type: "hangup", to: "caller", re: "m9" })), 60);
-  });
-  const c = startCallerWith({ hubUrl: "ws://127.0.0.1:8814", token: "t", log: () => {}, env: { CALL_ALLOWLIST: "+14155550123" }, WebSocketImpl: WS, stepMs: 100 });
-  await wait(500);
-  const results = got.filter((f) => f.type === "call_result");
-  assert.equal(results.length, 1);
-  assert.deepEqual([results[0].ok, results[0].error], [false, "cancelled"]);
-  assert.ok(got.some((f) => f.type === "call_status" && f.status === "ended"));
-  c.stop();
   wss.close();
 });
 

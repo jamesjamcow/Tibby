@@ -13,20 +13,6 @@ echo "== type check (package + test app)"
 (cd example && npx tsc --noEmit -p .) > logs/check-tsc.log 2>&1 || { cat logs/check-tsc.log; exit 1; }
 echo "ok"
 
-echo "== dry-run call through tools/caller.mjs (pretend hub; no call is placed)"
-PORT="${MOUTH_CHECK_PORT:-8797}"
-node fakes/hub.mjs --port "$PORT" --script tools/dry-call.script > logs/check-call-hub.log 2>&1 &
-HUB=$!
-sleep 0.5
-CALLER_DRY_RUN=1 CALL_ALLOWLIST=+15555550100 node tools/caller.mjs --dry-run --hub "ws://localhost:$PORT" > logs/check-call-caller.log 2>&1 &
-CALLER=$!
-HUB_OK=0; wait "$HUB" || HUB_OK=$?
-kill "$CALLER" 2>/dev/null || true
-if [[ $HUB_OK != 0 ]] || ! grep -q '"type":"call_result","re":"m1","ok":true' logs/check-call-hub.log; then
-  tail -20 logs/check-call-hub.log; tail -20 logs/check-call-caller.log; exit 1
-fi
-grep -o '"status":"[a-z]*"' logs/check-call-hub.log | tr '\n' ' '; echo "call_result ok"
-
 echo "== voice bench plumbing (dry run, local fake server)"
 node tools/voice-bench.mjs --dry-run --runs 1 > logs/check-bench.log 2>&1 || { tail -20 logs/check-bench.log; exit 1; }
 echo "ok"
