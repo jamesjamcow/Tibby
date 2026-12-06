@@ -28,7 +28,7 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
   let prepared: Prepared | null = null;
   let preparing: Promise<Prepared> | null = null;
   // Standby turned down once (an older server): don't ask again in this app run.
-  let standby = opts.standby !== false;
+  let standby = opts.standby === true;
 
   const build = async (): Promise<Prepared> => {
     const pc: any = new RTCPeerConnection({});

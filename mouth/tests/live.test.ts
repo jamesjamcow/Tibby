@@ -7,6 +7,7 @@ import type { Frame } from "../src/hub";
 import {
   LiveCreateError,
   LiveMouth,
+  cancelScope,
   confirmLine,
   createLiveSession,
   joinDeltas,
@@ -66,12 +67,12 @@ class FakeLive {
       event: { type: "decision.completed", decision: { model: "gpt-6-luna", answers: [{ type: "choice", name: "route", choice: route, confidence: 0.9 }, { type: "score", name: "difficulty", score: difficulty }] } },
     });
   }
-  trigger(src: string, name: "stop_now" | "claims_done", probability: number) {
+  trigger(src: string, name: "stop_now", probability: number) {
     this.ev({
       type: "decision.event",
       delegation_id: null,
       source_event_id: src,
-      source_event_type: name === "stop_now" ? "session.input_transcript.delta" : "session.output_transcript.delta",
+      source_event_type: "session.input_transcript.delta",
       trigger_id: `trg_${this.n}`,
       event: { type: "decision.completed", decision: { answers: [{ type: "predicate", name, probability }] } },
     });
@@ -119,8 +120,9 @@ async function live(opts: Partial<LiveMouthDeps> = {}) {
 
 // ---------- the session ----------
 
-test("session body: Decisions delegation (route + difficulty), both triggers, ack delay, standby", () => {
-  const s: any = liveSession({ ackDelayMs: 450 });
+test("session body: Decisions delegation (route + difficulty), the stop trigger, ack delay, standby only when asked", () => {
+  assert.equal("wake_policy" in liveSession(), false);
+  const s: any = liveSession({ ackDelayMs: 450, standby: true });
   assert.equal(s.model, "gpt-live-1.1");
   assert.equal(s.audio.format, undefined); // WebRTC carries audio as media
   assert.equal(s.delegation.type, "decisions");
@@ -128,16 +130,14 @@ test("session body: Decisions delegation (route + difficulty), both triggers, ac
   assert.equal(s.delegation.decisions.model, "gpt-6-luna");
   assert.deepEqual(s.delegation.decisions.questions.map((q: any) => q.name), ["route", "difficulty"]);
   assert.deepEqual(s.delegation.decisions.questions[0].choices.map((c: any) => c.value), ["new_task", "amend", "cancel", "confirm_yes", "confirm_edit", "confirm_no", "status", "chat"]);
-  assert.deepEqual(s.triggers.map((t: any) => [t.event_type, t.decisions.questions[0].name]), [
-    ["session.input_transcript.delta", "stop_now"],
-    ["session.output_transcript.delta", "claims_done"],
-  ]);
+  // stop_now on the user's words only; claims_done was too noisy on Bobby's (see live.ts).
+  assert.deepEqual(s.triggers.map((t: any) => [t.event_type, t.decisions.questions[0].name]), [["session.input_transcript.delta", "stop_now"]]);
   assert.deepEqual(s.wake_policy, { type: "speech" });
   assert.equal(s.idle_timeout_s, 30);
-  assert.equal(liveSession({ ackDelayMs: 5000, idleTimeoutS: 1 }).idle_timeout_s, 5);
+  assert.equal(liveSession({ standby: true, idleTimeoutS: 1 }).idle_timeout_s, 5);
   assert.equal((liveSession({ ackDelayMs: 5000 }) as any).delegation.acknowledgement_delay_ms, 800);
   assert.equal("wake_policy" in liveSession({ standby: false }), false);
-  assert.equal("idle_timeout_s" in withoutStandby(liveSession()), false);
+  assert.equal("idle_timeout_s" in withoutStandby(liveSession({ standby: true })), false);
   assert.equal(s.service_tier, undefined); // normal tier only
 });
 
@@ -172,6 +172,10 @@ test("each route -> its frame for the Mind", () => {
   assert.deepEqual(routeFrame("new_task", c), { type: "request", text: "send it", heard: "send it", difficulty: 1.2, dg: "d1" });
   assert.deepEqual(routeFrame("amend", c), { type: "amend", text: "send it", heard: "send it", dg: "d1" });
   assert.deepEqual(routeFrame("cancel", c), { type: "cancel", scope: "current", dg: "d1" });
+  // A bare stop also drops the queued rest of a chained request.
+  assert.deepEqual(routeFrame("cancel", { ...c, text: "Stop." }), { type: "cancel", scope: "all", dg: "d1" });
+  for (const t of ["stop", "Cancel that", "never mind", "okay stop everything", "forget it"]) assert.equal(cancelScope(t), "all", t);
+  for (const t of ["stop the alarm one", "cancel the text to Sarah", "stop playing music"]) assert.equal(cancelScope(t), "current", t);
   assert.deepEqual(routeFrame("status", c), { type: "status", id: "st9", dg: "d1" });
   assert.equal(routeFrame("chat", c), null);
   // Confirmation answers need a confirmation out.
@@ -315,7 +319,7 @@ test("stop trigger mid-task: cancel goes out at once, and the cancel route doesn
   const [id] = s.v.user("Stop");
   assert.deepEqual(s.of("barge_in"), [{ type: "barge_in" }]);
   s.v.trigger(id, "stop_now", 0.93);
-  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "current" }]);
+  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "all" }]);
   const dg = s.v.delegate();
   s.v.decide(dg, "cancel");
   assert.equal(s.of("cancel").length, 1);
@@ -343,24 +347,6 @@ test("out-of-order trigger results: low and stale scores do nothing; a late scor
   const [x] = s.v.user("Stop");
   s.v.trigger(x, "stop_now", 0.99);
   assert.equal(s.of("cancel").length, 0);
-});
-
-test("claims_done: corrected only when high and the Mind reported no outcome; once per utterance", async () => {
-  const s = await live({ claimsQuietMs: 1000 });
-  const steer = () => s.v.of("session.instructions.append").length;
-  let ids = s.v.bobby("Good to send?");
-  s.v.trigger(ids[0], "claims_done", 0.58); // the probe's noisy max
-  assert.equal(steer(), 0);
-  ids = s.v.bobby("Sent it to Hamza.");
-  s.v.trigger(ids[1], "claims_done", 0.91);
-  s.v.trigger(ids[2], "claims_done", 0.92);
-  assert.equal(steer(), 1);
-  await sleep(40);
-  // The Mind did report it: no correction.
-  s.m.onHub({ type: "progress", task: "t1", text: "Sent it to Hamza.", priority: "when_idle" });
-  ids = s.v.bobby("Sent it to Hamza.");
-  s.v.trigger(ids[0], "claims_done", 0.95);
-  assert.equal(steer(), 1);
 });
 
 // ---------- the confirm flow, with dg ----------
@@ -393,6 +379,15 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   const d4 = s.v.turn("Yes", "confirm_yes");
   assert.equal(s.of("confirm_reply").length, 2);
   assert.ok(s.v.of("session.thinking.append").some((e) => e.delegation_id === d4 && e.content === ""));
+  // Live delegating with no words of the user's (it once answered its own question): nothing goes
+  // to the Mind, and Live is told nothing happened.
+  s.m.onHub({ type: "confirm_request", id: "m10", task: "t1", summary: "Am I good to send?" });
+  const dw = s.v.delegate();
+  s.v.decide(dw, "confirm_yes");
+  await sleep(60);
+  assert.equal(s.of("confirm_reply").length, 2);
+  assert.ok(s.v.of("session.thinking.append").some((e) => e.delegation_id === dw && /hasn't said anything/.test(e.content)));
+  s.m.onHub({ type: "task_update", task: "t1", status: "cancelled" });
 
   // No -> ok:false.
   s.v.turn("Text Sarah I'm late", "new_task");
@@ -478,7 +473,12 @@ test("test_user_turn: typed text becomes the turn, routed by standalone Decision
   s.m.onHub({ type: "test_user_turn", text: "Text Hamza I'm late" });
   await sleep(5);
   assert.deepEqual(s.of("request")[0], { type: "request", text: "Text Hamza I'm late", heard: "Text Hamza I'm late", difficulty: 1.1, dg: "typed_1" });
-  assert.ok(s.v.of("session.thinking.append").some((e) => /typed\): Text Hamza/.test(e.content)));
+  assert.ok(s.v.of("session.thinking.append").some((e) => /don't delegate it: Text Hamza/.test(e.content)));
+  // Live delegating on that note by itself: a delegation with no words is never a command.
+  const dg = s.v.delegate();
+  s.v.decide(dg, "new_task");
+  await sleep(60);
+  assert.equal(s.of("request").length, 1);
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Hamza. Am I good to send?" });
   // No Live delegation for a typed turn: its lines go with a null delegation id.

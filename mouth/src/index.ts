@@ -48,11 +48,12 @@ export function startMouth(config: Config): { wake(): void; stop(): void; status
     const ackDelayMs = num(env.MOUTH_LIVE_ACK_MS);
     const connect = liveVoice(
       key,
-      { model: choice.model, voice: env.MOUTH_VOICE || undefined, ackDelayMs, idleTimeoutS: num(env.MOUTH_LIVE_IDLE_S), standby: env.MOUTH_LIVE_STANDBY !== "0" },
+      { model: choice.model, voice: env.MOUTH_VOICE || undefined, ackDelayMs, idleTimeoutS: num(env.MOUTH_LIVE_IDLE_S), standby: env.MOUTH_LIVE_STANDBY === "1" },
       config.log,
     );
     const f = (globalThis as any).fetch;
-    mouth = new LiveMouth({ send, connect, log: config.log, ackDelayMs, decide: (text, context) => decideTurn(key, text, context, f) });
+    const parkS = num(env.MOUTH_LIVE_PARK_S);
+    mouth = new LiveMouth({ send, connect, log: config.log, ackDelayMs, parkMs: parkS === undefined ? undefined : parkS * 1000, decide: (text, context) => decideTurn(key, text, context, f) });
     if (key) connect.prepare?.(); // the first press starts from a pre-built offer
   } else {
     const voice: VoiceFactory = openAIVoice(key, { model: choice.model, voice: env.MOUTH_VOICE || undefined, transcribeModel: env.MOUTH_TRANSCRIBE_MODEL || undefined }, config.log);

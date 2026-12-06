@@ -1,15 +1,17 @@
 # bobby-mouth
 
-Bobby's voice and the Caller, both on OpenAI. The voice is an OpenAI Realtime model over WebRTC with Bobby's tools (`request`, `amend`, `cancel`, `confirm`, `answer`, `status`, `teach`; protocol v2, `mind/PROTOCOL-V2.md`), and the Caller places calls through GPT-Live over a SIP trunk with a stock voice, starting with an AI disclosure. Every call is a dry run unless `CALLER_DRY_RUN=0`. Plain TypeScript with no build step; only `src/openai.ts` needs React Native.
+Bobby's voice and the Caller, both on OpenAI. The voice is GPT Live (`gpt-live-1.1`) over WebRTC with built-in Decisions delegation (`src/live.ts`, the default), or, as the fallback (`MOUTH_ENGINE=realtime`), an OpenAI Realtime model over WebRTC with Bobby's tools (`request`, `amend`, `cancel`, `confirm`, `answer`, `status`, `teach`; protocol v2, `mind/PROTOCOL-V2.md`), and the Caller places calls through GPT-Live over a SIP trunk with a stock voice, starting with an AI disclosure. Every call is a dry run unless `CALLER_DRY_RUN=0`. Plain TypeScript with no build step; only `src/openai.ts` needs React Native.
 
 | Path | What |
 |---|---|
 | `src/hub.ts` | Hub client: hello/welcome, reconnect 1/2/5/5 s, never after 4001. |
-| `src/mouth.ts` | The Mouth's logic: wake, whisper, the `say` queue, correct, hush, sleep, asleep rules, 5 min backstop. |
+| `src/live.ts` | The GPT Live Mouth, plain TS: session body (Decisions route + difficulty, the `stop_now` trigger), route → frame and Mind line → Live event mappings, transcript assembly, push-to-talk, a session kept warm 30 s after `sleep`, typed test turns through standalone Decisions. |
+| `src/live-webrtc.ts` | The only file that talks to GPT Live from the phone: a pre-built offer, the pre-negotiated data channel (`dcid` 4), `POST /v1/live/sessions` with the Settings key, microphone and earbud routing. |
+| `src/mouth.ts` | The Realtime Mouth's logic: wake, whisper, the `say` queue, correct, hush, sleep, asleep rules, 5 min backstop. |
 | `src/openai.ts` | The only file that talks to OpenAI Realtime from the phone (WebRTC, microphone, earbud routing). |
 | `src/realtime.ts` | OpenAI Realtime, plain TS: session config (instructions, tools, VAD, transcription), client secret, SDP, events. |
 | `src/caller-live.ts` | The OpenAI Caller: GPT-Live outbound SIP call, sideband events, AI disclosure, hang-up, summary. |
-| `src/vendors.ts` | `voiceChoice(env)`: the Realtime model and any missing setting. |
+| `src/vendors.ts` | `voiceChoice(env)`: the engine (`MOUTH_ENGINE`), its model and any missing setting. |
 | `src/caller.ts` | The Caller's entry point: allowlist, dry run, `hangup`; real calls go to `caller-live.ts`. Dry run by default. |
 | `src/index.ts` | `startMouth(config)` → `{wake, stop, status}`, `startCaller(config)` → `{stop}`. |
 | `tools/caller.mjs` | Runs the Caller on the laptop against a hub, reading the root `.env`. |
@@ -72,6 +74,6 @@ One-time Twilio setup (from Twilio's Elastic SIP Trunking docs; check the curren
 
 ## Settings
 
-Through `config.env`: `OPENAI_API_KEY` (Mouth and Caller), `MOUTH_VOICE_MODEL` (default `gpt-realtime-2.1-mini`), `MOUTH_VOICE` (default `marin`), `MOUTH_TRANSCRIBE_MODEL` (default `gpt-live-transcribe`); for the Caller `CALL_ALLOWLIST`, `CALLER_DRY_RUN`, `OWNER_NUMBER` (the caller number sent on the SIP trunk), `CALLER_MODEL` (default `gpt-live-1.1`), `CALLER_VOICE` (default `marin`), `CALLER_SUMMARY_MODEL` (default `gpt-6-luna`), `CALLER_OWNER_NAME` (for the disclosure), `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD`.
+Through `config.env`: `OPENAI_API_KEY` (Mouth and Caller), `MOUTH_ENGINE` (`live`, the default, or `realtime`; the app's settings screen has a switch), `MOUTH_LIVE_MODEL` (default `gpt-live-1.1`), `MOUTH_LIVE_ACK_MS` (Live's own "on it" delay, default 500), `MOUTH_LIVE_PARK_S` (how long a session stays warm after `sleep`, default 30; billed as active time), `MOUTH_LIVE_STANDBY` (`1` turns on `wake_policy`/`idle_timeout_s`; off because Live doesn't speak lines while in standby), `MOUTH_LIVE_IDLE_S` (default 30), `MOUTH_VOICE_MODEL` (Realtime, default `gpt-realtime-2.1-mini`), `MOUTH_VOICE` (default `marin`), `MOUTH_TRANSCRIBE_MODEL` (default `gpt-live-transcribe`); for the Caller `CALL_ALLOWLIST`, `CALLER_DRY_RUN`, `OWNER_NUMBER` (the caller number sent on the SIP trunk), `CALLER_MODEL` (default `gpt-live-1.1`), `CALLER_VOICE` (default `marin`), `CALLER_SUMMARY_MODEL` (default `gpt-6-luna`), `CALLER_OWNER_NAME` (for the disclosure), `CALLER_SIP_URL`, `CALLER_SIP_USERNAME`, `CALLER_SIP_PASSWORD`.
 
 Laptop-only, non-secret: `MOUTH_HUB_PORT` (pretend hub default port), `MOUTH_CHECK_PORT` (port for the dry-run call in `check.sh`, default 8797).
