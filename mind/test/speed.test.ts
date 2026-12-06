@@ -225,6 +225,7 @@ test("decisions: request shape (fixed rubric first, cache key, input_json, no im
   assert.equal(r.answers.goal_met.probability, 0.95);
   assert.equal(r.answers.completion.score, 4);
   assert.equal(r.answers.left.choice, "nothing");
+  assert.equal(gradeOf(r.answers, ["Open the email", "Send the reply"])!.left, undefined, "nothing left");
   const body = ai.decisions[0].body;
   assert.equal(body.model, "gpt-6-luna");
   assert.equal(body.input[0].role, "developer");
@@ -316,14 +317,23 @@ test("done check: Decisions decides at the thresholds; unsure adds one screensho
 
 test("grade: goal_met decides; a low grade names what's left and never says done", () => {
   assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.8 }, completion: { type: "score", name: "completion", score: 1 } })!.verdict, "yes");
-  const low = gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.1 }, completion: { type: "score", name: "completion", score: 2.1 }, left: { type: "choice", name: "left", choice: "Send the reply" } })!;
+  const low = gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.1 }, completion: { type: "score", name: "completion", score: 2.1 }, left: { type: "choice", name: "left", choice: "2" } }, ["Open the email", "Send the reply"])!;
   assert.equal(low.verdict, "no");
   assert.equal(low.level, "half");
   const line = notDoneLine("Reply to Sarah", low);
   assert.equal(line, "I got partway with reply to Sarah, but it doesn't look done. Send the reply still needs doing.");
   assert.doesNotMatch(line, /^(Done|Sent)|I did it/);
   // "Nearly" with a clear no is the case the grade is for: a last Send or Save is missing.
-  assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.06 }, completion: { type: "score", name: "completion", score: 3 }, left: { type: "choice", name: "left", choice: "Send the reply" } })!.verdict, "no");
+  assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.06 }, completion: { type: "score", name: "completion", score: 3 }, left: { type: "choice", name: "left", choice: "nothing" } })!.verdict, "no");
+  // The real grade of an unsent reply draft (2026-12-05): not a yes, nearly, and the Send step named.
+  const draft = gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.48 }, completion: { type: "score", name: "completion", score: 2.99 }, left: { type: "choice", name: "left", choice: "3" } }, ["Open Gmail", "Write the reply", "Send the reply"])!;
+  assert.equal(draft.verdict, "no");
+  assert.equal(draft.left, "Send the reply");
+  // The same middling goal_met with nothing named as missing stays unsure (a screenshot decides).
+  assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.48 }, completion: { type: "score", name: "completion", score: 2.99 }, left: { type: "choice", name: "left", choice: "nothing" } }, ["a", "b"])!.verdict, "unsure");
+  // Two steps that read the same still make a valid question (values are step numbers).
+  const same = gradeQuestions(["Tap Next", "Tap Next"]).find((q) => q.name === "left") as any;
+  assert.deepEqual(same.choices.map((c: any) => c.value), ["1", "2", "nothing"]);
   // goal_met low but the screen looks complete: the two disagree, so a screenshot decides.
   assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.2 }, completion: { type: "score", name: "completion", score: 3.8 } })!.verdict, "unsure");
   assert.equal(gradeOf({}), null);
@@ -337,7 +347,7 @@ test("a low end-of-task grade: Bobby says what's left instead of done, and no re
   try {
     t.ai.decide("goal_met", () => 0.1);
     t.ai.decide("completion", () => 2.8);
-    t.ai.decide("left", (_t, q) => q.choices.find((c: any) => /Send/.test(c.value))?.value ?? null);
+    t.ai.decide("left", (_t, q) => q.choices.find((c: any) => /Send/.test(c.description ?? ""))?.value ?? null);
     t.mouth!.request("reply to Sarah and tell her 3 works");
     assert.ok(await until(() => ended(t).length > 0, 8000), "ended");
     const end = ended(t)[0];
@@ -513,7 +523,7 @@ test("a local shortcut wins with zero calls whatever the difficulty", async () =
 
 // ---------- read-only prefetch on partial transcripts ----------
 
-test("a partial transcript prefetches (screen, shortcut match, socket) and never acts", async () => {
+test("a partial transcript prefetches (screen, socket) and never acts", async () => {
   const t = await setup({ v2: true, ws: true });
   try {
     const readsBefore = t.hub.phone.reads.full + t.hub.phone.reads.same;
@@ -526,24 +536,22 @@ test("a partial transcript prefetches (screen, shortcut match, socket) and never
     assert.ok(t.hub.phone.reads.full + t.hub.phone.reads.same > readsBefore, "the screen was read");
     assert.ok(t.ai.ws.opened >= 1, "the fast connection is open");
     assert.ok(t.ai.ws.sent.every((s) => s.body.generate === false), "only warm-ups went out");
-    // The final words: the match made while they were talking is used.
+    // The final words are matched afresh (microseconds) and run as usual.
     t.mouth!.request("set a timer for 5 minutes");
     assert.ok(await until(() => ended(t).length > 0, 8000));
-    assert.ok(t.lines.some((l) => /shortcut match from the prefetch \(a match\)/.test(l)));
     assert.equal(ended(t)[0].status, "done");
   } finally {
     await t.close();
   }
 });
 
-test("a prefetched match is reused only for exactly the same words", async () => {
+test("the final words are what run, not the partial ones", async () => {
   const t = await setup({ v2: true });
   try {
     t.mouth!.raw({ type: "heard", text: "text Alex are you coming", partial: true });
     await sleep(100);
     t.mouth!.request("text Alex are you coming?");
     assert.ok(await until(() => ended(t).length > 0, 8000));
-    assert.ok(!t.lines.some((l) => /from the prefetch/.test(l)), "the final words differ: matched afresh");
     assert.ok(t.acts().some((a) => /are%20you%20coming%3F|are you coming\?/.test(String(a.uri ?? "")) || a.extras?.sms_body === "are you coming?"), "the question mark survives");
   } finally {
     await t.close();

@@ -138,8 +138,6 @@ const ROUTER_SCREEN_MS = 800;
 const PREFETCH_FRESH_MS = 1000;
 /** A hard task's executor leaves the escalation model once the task has spent this much (James's 5-10 cent rule). */
 const TIER_CEILING_USD = 0.05;
-/** A shortcut match made on a partial transcript is reused for the same words this long. */
-const PREMATCH_MS = 5000;
 
 /** v1 export, kept for callers: name -> E.164 number. */
 export const parseContacts = parseContactsV1;
@@ -225,8 +223,6 @@ export class Brain {
   private exec: Executor;
   /** Model calls by role, for the story's numbers. */
   stats = { route: 0, exec: 0, escalate: 0, check: 0, decide: 0, grade: 0, local: 0, recipe: 0, acts: 0, script: 0, teach: 0 };
-  /** The last shortcut match made on a partial transcript (read-only prefetch). */
-  private prematch: { text: string; book: Contact[]; at: number; result: ReturnType<ShortcutIndex["matchUtterance"]> } | null = null;
   private prefetching = false;
   /** The screen object the prefetch read (the router skips its own read while it is current). */
   private prefetched: Msg | null = null;
@@ -238,7 +234,6 @@ export class Brain {
     this.routerSys = this.buildRouterSys();
     // The app list is the last part of the router's instructions: when it changes, the rest stays cached.
     this.apps.onChange = () => {
-      this.prematch = null;
       this.routerSys = this.buildRouterSys();
     };
     this.systems = { exec: execSystem(o.hints), escalate: escalateSystem(o.hints), check: checkSystem() };
@@ -248,7 +243,6 @@ export class Brain {
     this.skills = new SkillBook(store, this.shortcuts, o.log, o.teachMode ?? "hybrid");
     // A taught skill is a new line in the router's catalogue.
     this.skills.onChange = () => {
-      this.prematch = null;
       this.routerSys = this.buildRouterSys();
     };
     void this.memory.loaded.then(() => {
@@ -622,8 +616,9 @@ export class Brain {
 
   /**
    * `heard {partial:true}`: the user is still talking. Gets ready for what they will ask, read-only:
-   * the fast connection, the screen (for the router), the address book when it is stale, and the
-   * shortcut match. Never acts, launches or calls a model to answer.
+   * the fast connection, the screen (for the router) and the address book when it is stale. Never
+   * acts, launches or calls a model to answer. (The shortcut match itself is not prefetched: it
+   * takes microseconds, and a plan made from the partial words or an earlier clock could be stale.)
    */
   private prefetch(text: string) {
     if (this.stopped) return;
@@ -641,19 +636,6 @@ export class Brain {
         if (this.contactsAskedAt === -1) this.contactsAskedAt = 0;
       });
     }
-    if (!this.teaching && this.prematch?.text !== text) this.prematch = { text, book: this.phoneBook, at: Date.now(), result: this.shortcuts.matchUtterance(text, this.contactsCtx()) };
-  }
-
-  /** The shortcut match for `text`, from the prefetch when it was made on these same words just now. */
-  private matchShortcut(text: string, ctx: ReturnType<Brain["contactsCtx"]>) {
-    const pre = this.prematch;
-    this.prematch = null;
-    // Only for exactly these words, against the same address book (a new list is a new array).
-    if (pre && pre.text === text && pre.book === this.phoneBook && Date.now() - pre.at < PREMATCH_MS) {
-      this.o.log(`mind: shortcut match from the prefetch (${pre.result ? "a match" : "no match"})`);
-      return pre.result;
-    }
-    return this.shortcuts.matchUtterance(text, ctx);
   }
 
   // ---------- v1 listening windows: one command per press ----------
@@ -841,7 +823,7 @@ export class Brain {
     const epoch = this.epoch;
     if (!amend && !clar) {
       const ctx = this.contactsCtx();
-      let local = this.matchShortcut(text, ctx);
+      let local = this.shortcuts.matchUtterance(text, ctx);
       // A shortcut is about to act on a first name two contacts share: settled in code, with no
       // model call. (Anything else that mentions the name is the router's to judge.)
       // Who each matched command is for, in the order said (one plan per command).
@@ -1182,20 +1164,20 @@ export class Brain {
     const plan = task.plan;
     const steps = plan.subgoals.map((s) => s.goal);
     // The task's own goal: one request can hold several tasks, each graded on its own.
-    const text = [`Task: ${plan.goal}`, `Steps:`, ...steps.map((g, i) => `${i + 1}. ${g}`), "", "Current screen:", describeCompact(fresh)].join("\n");
+    const text = (s: Msg) => [`Task: ${plan.goal}`, `Steps:`, ...steps.map((g, i) => `${i + 1}. ${g}`), "", "Current screen:", describeCompact(s)].join("\n");
     const json = { task: plan.goal, steps: plan.subgoals.map((s) => ({ goal: s.goal, done_when: s.done_when.describe })) };
-    const ask = async (image?: string) => {
+    const ask = async (s: Msg, image?: string) => {
       this.stats.grade += 1;
-      const r = await Promise.race([decide({ purpose: "grade", questions: gradeQuestions(steps), text, json, ...(image ? { image } : {}) }), task.cancelSignal.then(() => null)]);
-      return r ? gradeOf(r.answers) : ("cancelled" as const);
+      const r = await Promise.race([decide({ purpose: "grade", questions: gradeQuestions(steps), text: text(s), json, ...(image ? { image } : {}) }), task.cancelSignal.then(() => null)]);
+      return r ? gradeOf(r.answers, steps) : ("cancelled" as const);
     };
-    let g = await ask();
+    let g = await ask(fresh);
     if (g === "cancelled" || task.cancelled) return "cancelled";
     if (g?.verdict === "unsure") {
       const shot = await this.readScreen({ image: true });
       if (task.cancelled) return "cancelled";
       if (typeof shot?.image === "string" && shot.image) {
-        const g2 = await ask(shot.image);
+        const g2 = await ask(shot, shot.image);
         if (g2 === "cancelled" || task.cancelled) return "cancelled";
         if (g2) g = g2;
       }
@@ -1216,6 +1198,8 @@ export class Brain {
 
   private async runTask(task: Task) {
     const plan = task.plan;
+    // Its spend counts from here, so a queued task isn't charged for the ones ahead of it.
+    task.spentAt = this.spent();
     if ((plan as any).failSay) return this.finishTask(task, "failed", (plan as any).failSay);
     if (plan.kind === "call") return this.runCall(task);
     if (!this.peers.hands) {
@@ -1223,8 +1207,6 @@ export class Brain {
       return this.finishTask(task, "failed", "The phone isn't ready yet, so I can't do that right now.", false);
     }
     this.o.log(`mind: task ${task.id} "${plan.title}": ${plan.goal}`);
-    // Its spend counts from here, so a queued task isn't charged for the ones ahead of it.
-    task.spentAt = this.spent();
     this.watch({ type: "task", task: task.id, title: plan.title, status: "started" });
     this.publishPlan(task);
     this.taskUpdate(task, "running");

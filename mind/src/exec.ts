@@ -111,7 +111,8 @@ export class Executor {
       const v = await this.decideDone(dw, screen, lines);
       if (v === "cancelled") return "cancelled";
       if (v !== "none") return "done" in v ? null : v.why;
-      // Decisions failed, or stayed unsure with no screenshot to look at: the check model decides.
+      // Decisions failed, or stayed unsure: the check model decides, on the newest screen read.
+      screen = this.lastSettled ?? screen;
     }
     this.d.counters.check += 1;
     const r = await this.d.race(this.d.model({
@@ -276,7 +277,7 @@ export class Executor {
 
       // Many actions in and still not done: a cheap check whether this is going anywhere, so a
       // sub-goal going in circles escalates now rather than after its whole budget.
-      if (this.d.decide && steps >= stuckAt && mismatches < 2 && this.d.escalations.left() > 0 && !unreadableNow(screen)) {
+      if (this.d.decide && steps >= stuckAt && mismatches < 2 && this.d.escalations.left() > 0 && !this.d.pricey?.() && !unreadableNow(screen)) {
         stuckAt = steps + STUCK_EVERY;
         if ((await this.isStuck(run, history, screen)) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
         if (history[history.length - 1]?.startsWith("a progress check")) mismatches = 2;

@@ -173,7 +173,8 @@ export function gradeQuestions(steps: string[]): DecisionQuestion[] {
       type: "choice",
       name: "left",
       instructions: "Which step is the first one the screen doesn't show as done?",
-      choices: [...steps.map((s) => ({ value: s.slice(0, 120) })), { value: "nothing", description: "Every step shows as done" }],
+      // Numbers as values: two steps may read the same, and choice values must differ.
+      choices: [...steps.map((s, i) => ({ value: String(i + 1), description: s.slice(0, 200) })), { value: "nothing", description: "Every step shows as done" }],
     });
   }
   return qs;
@@ -190,15 +191,18 @@ export const GRADE_COMPLETE = 3.5;
 
 export type Grade = { verdict: Verdict; met?: number; completion?: number; level?: string; left?: string };
 
-export function gradeOf(answers: Record<string, DecisionAnswer>): Grade | null {
+export function gradeOf(answers: Record<string, DecisionAnswer>, steps: string[] = []): Grade | null {
   const met = answers.goal_met?.probability;
   const completion = answers.completion?.score;
   if (typeof met !== "number" && typeof completion !== "number") return null;
   const level = typeof completion === "number" ? COMPLETION_LEVELS[Math.max(0, Math.min(4, Math.round(completion)))] : undefined;
-  const left = answers.left?.choice && answers.left.choice !== "nothing" ? answers.left.choice : undefined;
+  const left = steps[Number(answers.left?.choice) - 1];
   let verdict: Verdict;
   if (typeof met === "number" && met >= GRADE_PASS) verdict = "yes";
   else if (typeof met === "number" && met < GRADE_LOW && (typeof completion !== "number" || completion < GRADE_COMPLETE)) verdict = "no";
+  // Not a yes, not complete, and it names the step that's missing: all three agree it isn't done.
+  // (Real, 2026-12-05: an unsent reply draft scored goal_met 0.48, completion 2.99, left "Send".)
+  else if (typeof met === "number" && left && typeof completion === "number" && completion < GRADE_COMPLETE) verdict = "no";
   else if (typeof met !== "number" && typeof completion === "number") verdict = completion >= GRADE_COMPLETE ? "yes" : completion < 2 ? "no" : "unsure";
   else verdict = "unsure";
   return { verdict, met, completion, level, left };
