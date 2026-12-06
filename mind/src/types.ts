@@ -24,6 +24,14 @@ export type ModelRequest = {
   maxTokens?: number;
   /** Per-attempt timeout; a slow attempt is abandoned and retried once. */
   timeoutMs?: number;
+  /**
+   * Calls with the same chain key (one sub-goal's executor turns) continue the previous
+   * response on the Responses WebSocket (`previous_response_id`), sending only the new message.
+   * Over HTTP, or once the chain breaks, the full request goes as usual.
+   */
+  chain?: string;
+  /** "escalate": run this role on the escalation model (hard tasks). */
+  tier?: "escalate";
 };
 
 export type ModelReply = {
@@ -34,22 +42,39 @@ export type ModelReply = {
   error?: string;
   usage?: { input: number; cached: number; output: number };
   model?: string;
+  /** How the call went out: "ws", "ws+chain" (continued a response) or "http". */
+  via?: string;
+  /** Estimated cost in US dollars, when the model's price is known. */
+  usd?: number;
 };
 
-/** The one door to the model. Tests pass a stub with the same shape. */
-export type ModelFn = (req: ModelRequest) => Promise<ModelReply>;
+/** Running totals of model and Decisions calls, for the per-task cost line. */
+export type Spend = { calls: number; usd: number; ms: number };
+
+/** The one door to the model. Tests pass a stub with the same shape; the extras are optional. */
+export type ModelFn = ((req: ModelRequest) => Promise<ModelReply>) & {
+  /** Primes these prompt prefixes on the Responses WebSocket (`generate:false`). Never waits. */
+  warm?(reqs: Omit<ModelRequest, "user">[]): void;
+  /** Opens the fast connection if it is closed. No model call. */
+  ensure?(): void;
+  close?(): void;
+  spent?: Spend;
+};
 
 export type MindConfig = {
   hubUrl: string;
   token: string;
   /** OPENAI_API_KEY, MIND_ROUTER_MODEL, MIND_EXEC_MODEL, MIND_ESCALATE_MODEL, MIND_*_EFFORT,
-   *  MIND_CONFIRM, MIND_ASK_MAX, MIND_APPS, CONTACTS, plus optional MIND_* tuning knobs. */
+   *  MIND_CONFIRM, MIND_ASK_MAX, MIND_APPS, CONTACTS, MIND_RESPONSES_WS, MIND_DECISIONS,
+   *  plus optional MIND_* tuning knobs. */
   env: Record<string, string | undefined>;
   log: (line: string) => void;
   /** Per-app navigation notes. May be empty. */
   hints?: string[];
   /** Not in the contract: lets tests and the laptop runner replace the model door. */
   model?: ModelFn;
+  /** Not in the contract: replaces the Decisions client (tests). Built from the key otherwise, unless MIND_DECISIONS=off. */
+  decisions?: import("./decisions").DecideFn | null;
   /** Persistent key-value store for memory and recipes (AsyncStorage-shaped). In memory if absent. */
   storage?: import("./memory").KeyValueStore;
   /** Not in the contract: test-only speedups (timeouts in ms). */

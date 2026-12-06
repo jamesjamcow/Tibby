@@ -22,7 +22,8 @@
     "route:eval": "tsx scripts/route-eval.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "check": "bash check.sh"
+    "check": "bash check.sh",
+    "speed": "tsx scripts/speed.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

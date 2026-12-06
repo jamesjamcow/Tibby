@@ -3,16 +3,46 @@
 // router reads "The user just said", the executor reads the sub-goal and the screen lines.
 // Optional per-role latency simulates the network for `npm run story -- --sim`.
 // Tests can override any role with `override(role, (user, body) => json | null)`.
+// Also fakes the Responses WebSocket (`connect`, with previous_response_id kept per connection and
+// `generate:false` warm-ups) and standalone Decisions (POST /decisions, `decide(name, rule)`).
 
 export type FakeCall = { role: string; model: string; user: string; system: string; images: number; at: number; ms: number };
 
 type Rule = (user: string, body: any) => any | null;
+
+export type FakeDecision = { purpose: string; names: string[]; text: string; json: any; image: boolean; body: any };
+/** Answers one Decisions question: a probability (predicate), a score (0..4) or a choice; null = default. */
+type DecideRule = (text: string, q: any, body: any) => number | string | null;
+
+/** The fake Responses WebSocket: what was sent, and switches to make it misbehave. */
+export type FakeSocketCtl = {
+  /** Every `response.create` sent, in order, with the connection it went on. */
+  sent: { conn: number; body: any }[];
+  /** Connections opened so far. */
+  opened: number;
+  /** "open": connecting fails. "error": the next create gets an `error` event. "drop": the next create closes the socket. "silent": no reply. */
+  fail: "" | "open" | "error" | "drop" | "silent";
+  /** Milliseconds before a reply. */
+  delayMs: number;
+  /** Headers and URL the last connection was opened with. */
+  headers: Record<string, string>;
+  url: string;
+};
 
 export type FakeOpenAI = {
   fetch: typeof fetch;
   calls: FakeCall[];
   override(role: string, rule: Rule): void;
   count(role: string): number;
+  /** HTTP requests to /responses, in order (the WebSocket's aren't in here). */
+  http: any[];
+  /** Opens a fake Responses WebSocket (pass as makeModel's ws.connect). */
+  connect: (url: string, headers: Record<string, string>) => any;
+  ws: FakeSocketCtl;
+  /** Decisions requests, in order. */
+  decisions: FakeDecision[];
+  /** Overrides the answer to a Decisions question by name ("subgoal_done", "goal_met", "completion", "left", "stuck"). */
+  decide(name: string, rule: DecideRule): void;
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -20,8 +50,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } = {}): FakeOpenAI {
   const calls: FakeCall[] = [];
   const overrides: Record<string, Rule[]> = {};
-  const fn = async (_url: any, init: any) => {
-    const body = JSON.parse(String(init?.body ?? "{}"));
+  const http: any[] = [];
+  const decisions: FakeDecision[] = [];
+  const decideRules: Record<string, DecideRule[]> = {};
+  let responseSeq = 0;
+  /** One Responses API reply (the same for HTTP and the WebSocket). */
+  const respond = async (body: any) => {
     const role = String(body?.text?.format?.name ?? "exec");
     const userParts: any[] = body?.input?.[1]?.content ?? [];
     const user = String(userParts.find((p) => p.type === "input_text")?.text ?? "");
@@ -37,24 +71,140 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
     }
     if (!json) json = role === "route" ? route(user, system) : role === "escalate" ? escalate(user, images) : role === "check" ? check(user) : role === "teach" ? teach(user) : exec(user);
     const text = JSON.stringify(json);
-    const out = {
+    return {
+      id: `resp_${++responseSeq}`,
       status: "completed",
       model: body.model,
       output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
-      usage: { input_tokens: 1500 + user.length / 4, output_tokens: text.length / 4, input_tokens_details: { cached_tokens: 1280 } },
+      usage: { input_tokens: Math.round(1500 + user.length / 4), output_tokens: Math.round(text.length / 4), input_tokens_details: { cached_tokens: 1280 } },
     };
+  };
+  const decide = (body: any) => {
+    const content: any[] = body?.input?.[1]?.content ?? [];
+    const text = String(content.find((p) => p.type === "input_text")?.text ?? "");
+    const json = content.find((p) => p.type === "input_json")?.data;
+    const qs: any[] = body?.questions ?? [];
+    const purpose = qs.some((q) => q.name === "subgoal_done") ? "done" : qs.some((q) => q.name === "goal_met") ? "grade" : qs.some((q) => q.name === "stuck") ? "stuck" : "other";
+    decisions.push({ purpose, names: qs.map((q) => q.name), text, json, image: content.some((p) => p.type === "input_image"), body });
+    return { purpose, qs, text };
+  };
+  /** Answers a Decisions request (after `latency.decide` ms, when set). */
+  const answer = async (body: any) => {
+    const { purpose, qs, text } = decide(body);
+    const ms = opts.latency?.[`decide:${purpose}`] ?? opts.latency?.decide ?? 0;
+    if (ms) await sleep(ms);
+    const answers = qs.map((q) => {
+      let v: number | string | null = null;
+      for (const r of decideRules[q.name] ?? []) {
+        v = r(text, q, body);
+        if (v !== null) break;
+      }
+      if (v === null) v = defaultDecision(q, text);
+      if (q.type === "predicate") return { type: "predicate", name: q.name, probability: Number(v) };
+      if (q.type === "score") return { type: "score", name: q.name, score: Number(v), confidence: 0.9 };
+      return { type: "choice", name: q.name, choice: String(v), confidence: 0.9 };
+    });
+    return { model: body.model, answers, usage: { input_tokens: Math.round(400 + text.length / 4), input_tokens_details: { cached_tokens: 0 }, output_tokens: 0 } };
+  };
+  const fn = async (url: any, init: any) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (/\/decisions$/.test(String(url))) {
+      const out = await answer(body);
+      return { ok: true, status: 200, text: async () => JSON.stringify(out) } as any;
+    }
+    http.push(body);
+    const out = await respond(body);
     return { ok: true, status: 200, text: async () => JSON.stringify(out) } as any;
   };
+
+  const ws: FakeSocketCtl = { sent: [], opened: 0, fail: "", delayMs: 0, headers: {}, url: "" };
+  const connect = (url: string, headers: Record<string, string>) => {
+    const conn = ++ws.opened;
+    ws.headers = headers;
+    ws.url = url;
+    /** Responses made on this connection: previous_response_id finds only these. */
+    const kept = new Map<string, any[]>();
+    let closed = false;
+    const sock: any = { onopen: null, onmessage: null, onclose: null, onerror: null };
+    const emit = (e: any) => setTimeout(() => !closed && sock.onmessage?.({ data: JSON.stringify(e) }), ws.delayMs);
+    sock.close = () => {
+      if (closed) return;
+      closed = true;
+      setTimeout(() => sock.onclose?.({ code: 1000 }), 0);
+    };
+    sock.send = (data: string) => {
+      const f = JSON.parse(data);
+      const { type: _t, generate, previous_response_id, ...body } = f;
+      ws.sent.push({ conn, body: f });
+      const fail = ws.fail;
+      if (fail === "error" || fail === "drop" || fail === "silent") ws.fail = "";
+      if (fail === "silent") return;
+      if (fail === "drop") return void sock.close();
+      if (fail === "error") return emit({ type: "error", error: { type: "server_error", code: "server_error", message: "boom" } });
+      let input: any[] = body.input ?? [];
+      if (previous_response_id) {
+        const before = kept.get(previous_response_id);
+        if (!before) return emit({ type: "error", error: { type: "invalid_request_error", code: "previous_response_not_found", message: "not found" } });
+        input = [...before, ...input];
+      }
+      if (generate === false) {
+        const id = `resp_${++responseSeq}`;
+        kept.set(id, input);
+        return emit({ type: "response.completed", response: { id, status: "completed", model: body.model, output: [], usage: { input_tokens: 3000, output_tokens: 0, input_tokens_details: { cached_tokens: 0 } } } });
+      }
+      // The pretend model reads the developer message first and the newest user message second.
+      const full = { ...body, input: [input.find((m) => m.role === "developer"), [...input].reverse().find((m) => m.role === "user")] };
+      void respond(full).then((out) => {
+        kept.set(out.id, [...input, { role: "assistant", content: out.output[0].content }]);
+        emit({ type: "response.completed", response: out });
+      });
+    };
+    setTimeout(() => {
+      if (ws.fail === "open") {
+        ws.fail = "";
+        sock.onerror?.({});
+        return;
+      }
+      sock.onopen?.({});
+    }, 0);
+    return sock;
+  };
+
   return {
     fetch: fn as unknown as typeof fetch,
     calls,
+    http,
+    connect,
+    ws,
+    decisions,
     override(role, rule) {
       (overrides[role] ??= []).unshift(rule);
     },
     count(role) {
       return calls.filter((c) => c.role === role).length;
     },
+    decide(name, rule) {
+      (decideRules[name] ??= []).unshift(rule);
+    },
   };
+}
+
+/** The fake Decisions model: done when the check model's rules say so, tasks graded complete, nothing stuck. */
+function defaultDecision(q: any, text: string): number | string {
+  switch (q.name) {
+    case "subgoal_done":
+      return check(text).done ? 0.95 : 0.05;
+    case "goal_met":
+      return 0.95;
+    case "completion":
+      return 4;
+    case "left":
+      return "nothing";
+    case "stuck":
+      return 0.1;
+    default:
+      return q.type === "predicate" ? 0.5 : q.type === "score" ? 2 : String(q.choices?.[0]?.value ?? "");
+  }
 }
 
 // ---------- router ----------

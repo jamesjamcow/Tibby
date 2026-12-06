@@ -3,6 +3,7 @@
 
 import { startMind } from "../src/index";
 import { makeModel } from "../src/model";
+import { makeDecisions } from "../src/decisions";
 import { InMemoryStore } from "../src/memory";
 import { startFakeHub } from "../fakes/hub";
 import { startFakeMouth } from "../fakes/mouth";
@@ -56,6 +57,10 @@ export async function setup(
     storage?: InMemoryStore;
     /** The clock the Mind plans by; the pretend phone's "today" follows it. */
     now?: () => Date;
+    /** Standalone Decisions on (done checks, grades, stuck checks), answered by the fake. */
+    decisions?: boolean;
+    /** Model calls go over the fake Responses WebSocket (HTTP stays as the fallback). */
+    ws?: boolean;
   } = {},
 ) {
   const lines: string[] = [];
@@ -67,7 +72,8 @@ export async function setup(
   if (opts.now) hub.phone.today = opts.now;
   const port = hub.port;
   const ai: FakeOpenAI = fakeOpenAI({ latency: opts.latency });
-  const door = makeModel({ apiKey: "sk-fake", log, fetch: ai.fetch });
+  const door = makeModel({ apiKey: "sk-fake", log, fetch: ai.fetch, ...(opts.ws ? { ws: { connect: ai.connect } } : {}) });
+  const decisions = opts.decisions ? makeDecisions({ apiKey: "sk-fake", log, fetch: ai.fetch }) : null;
   const storage = opts.storage ?? new InMemoryStore();
   const mind = startMind({
     hubUrl: `ws://localhost:${port}`,
@@ -76,6 +82,7 @@ export async function setup(
     log,
     hints: [],
     model: opts.model ? opts.model(hub, door) : door,
+    decisions,
     storage,
     ...(opts.now ? { now: opts.now } : {}),
     timing: { actMs: 2000, sayMs: 2000, callMs: 5000, sleepMs: opts.sleepMs ?? 60_000, commandMs: 40, listenMs: 300, confirmMs: 3000, askMs: 3000, bargeMs: 1500, ...(opts.timing ?? {}) },
@@ -107,6 +114,7 @@ export async function setup(
       mouth?.close();
       caller?.close();
       mind.stop();
+      door.close?.();
       await hub.close();
     },
   };

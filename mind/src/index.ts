@@ -4,12 +4,16 @@
 import { Brain, type ConfirmPolicy } from "./brain";
 import { parseContactBook } from "./contacts";
 import { HubClient } from "./hub";
-import { DEFAULT_MODELS, makeModel, modelOptionsFromEnv } from "./model";
+import { DEFAULT_MODELS, isOff, makeModel, modelOptionsFromEnv } from "./model";
+import { makeDecisions, type DecideFn } from "./decisions";
 import { DEFAULT_TIMING, type MindConfig, type ModelFn } from "./types";
 import type { TeachMode } from "./teach";
 
 export type { MindConfig, ModelFn, ModelRequest, ModelReply } from "./types";
-export { makeModel, modelOptionsFromEnv, DEFAULT_MODELS, DEFAULT_EFFORTS } from "./model";
+export { makeModel, modelOptionsFromEnv, DEFAULT_MODELS, DEFAULT_EFFORTS, costOf } from "./model";
+export { makeDecisions, type DecideFn } from "./decisions";
+export { ResponsesSocket } from "./responses-ws";
+export { profileFor } from "./difficulty";
 export { describeScreen, describeCompact } from "./screen";
 export { InMemoryStore, type KeyValueStore } from "./memory";
 export { ShortcutIndex } from "./shortcuts";
@@ -54,10 +58,18 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
   const log = config.log ?? (() => {});
   const env = config.env ?? {};
   const timing = { ...DEFAULT_TIMING, ...(config.timing ?? {}) };
+  // The Responses WebSocket is on unless MIND_RESPONSES_WS=off; HTTP stays as the fallback.
   const model: ModelFn =
     config.model ??
-    makeModel({ ...modelOptionsFromEnv(env), log });
+    makeModel({ ...modelOptionsFromEnv(env), log, ws: isOff(env.MIND_RESPONSES_WS) ? false : {} });
   if (!config.model && !env.OPENAI_API_KEY) log("mind: OPENAI_API_KEY is missing; model calls will fail");
+  // Decisions (done checks, the end-of-task grade) are on unless MIND_DECISIONS=off.
+  const decisions: DecideFn | undefined =
+    config.decisions !== undefined
+      ? config.decisions ?? undefined
+      : config.model || isOff(env.MIND_DECISIONS) || !env.OPENAI_API_KEY
+        ? undefined
+        : makeDecisions({ apiKey: env.OPENAI_API_KEY, log, baseUrl: modelOptionsFromEnv(env).baseUrl });
   const mo = modelOptionsFromEnv(env).models ?? {};
 
   let brain: Brain | null = null;
@@ -83,17 +95,19 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
     storage: config.storage,
     teachMode: teachMode(env.MIND_TEACH_MODE, log),
     apps: env.MIND_APPS,
+    decisions,
     ...(config.now ? { now: config.now } : {}),
   });
   hub.start();
   log(
-    `mind: started (router ${mo.router || DEFAULT_MODELS.router}, exec ${mo.exec || DEFAULT_MODELS.exec}, escalate ${mo.escalate || DEFAULT_MODELS.escalate}, ${config.hints?.length ?? 0} hints)`,
+    `mind: started (router ${mo.router || DEFAULT_MODELS.router}, exec ${mo.exec || DEFAULT_MODELS.exec}, escalate ${mo.escalate || DEFAULT_MODELS.escalate}, ${config.model ? "model door given" : isOff(env.MIND_RESPONSES_WS) ? "HTTP only" : "Responses WebSocket + HTTP"}, Decisions ${decisions ? "on" : "off"}, ${config.hints?.length ?? 0} hints)`,
   );
   return {
     brain: brain!,
     stop() {
       brain?.stop();
       hub.stop();
+      model.close?.();
       log("mind: stopped");
     },
   };

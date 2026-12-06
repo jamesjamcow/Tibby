@@ -183,6 +183,11 @@ export function startFakeMouth(opts: FakeMouthOptions) {
       conn.send({ type: "heard", text: heard });
       conn.send({ type: "request", text, heard });
     },
+    /** Any frame as is (a GPT Live Mouth's `request` with `difficulty`, a partial `heard`). */
+    raw(m: Record<string, unknown>) {
+      if (m.type === "request") awake = true;
+      conn.send(m as any);
+    },
     amend(text: string) {
       log(`USER (amend): ${text}`);
       conn.send({ type: "heard", text });
