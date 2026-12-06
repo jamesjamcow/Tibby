@@ -35,7 +35,7 @@ test("risk classes: a model's impact decides; saving, drafting, archiving and un
   const send = subgoalFromModel({ goal: "Send it", done_when: dw, impact: "email" });
   assert.equal(send.risk, "irreversible");
   assert.deepEqual(send.confirm, { impact: "email" });
-  for (const l of ["Send", "Send SMS", "Send details", "Call Mom", "Post", "Publish", "Pay now", "Buy now", "Place order", "Book now", "Delete forever", "Empty trash", "Call"]) assert.ok(IRREVERSIBLE_LABEL.test(l), l);
+  for (const l of ["Send", "Send SMS", "Send details", "Call Mom", "Call Waiting Room", "Purchase history pass", "Post", "Publish", "Pay now", "Buy now", "Place order", "Book now", "Delete forever", "Empty trash", "Call"]) assert.ok(IRREVERSIBLE_LABEL.test(l), l);
   for (const l of ["Save", "Done", "Create", "New note", "Archive", "Delete", "Remove", "Undo", "Submit", "Share", "Order history", "Purchase history", "Call settings", "Call log", "Bookmarks", "Settings"]) assert.ok(!IRREVERSIBLE_LABEL.test(l), l);
   assert.equal(impactOfLabel("Send SMS"), "message");
   assert.equal(impactOfLabel("Delete forever"), "delete");
