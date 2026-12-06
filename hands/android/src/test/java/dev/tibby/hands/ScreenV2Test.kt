@@ -75,6 +75,27 @@ class ScreenV2Test {
     for (i in 1..6) assertTrue(all.contains("word$i"))
   }
 
+  @Test fun calendarGridDoesNotFoldCellsIntoOneNode() {
+    // Like Samsung Clock's SeslSimpleMonthView: a clickable View with virtual day cells in a 7-col grid.
+    val days = (0 until 14).map { i ->
+      val col = i % 7
+      val row = i / 7
+      RawNode(
+        desc = "Day ${i + 1}, December 2026",
+        cls = "android.view.View",
+        bounds = b(col * 140, 400 + row * 100, (col + 1) * 140, 500 + row * 100),
+      )
+    }
+    val month = RawNode(clickable = true, cls = "android.view.View", bounds = b(0, 400, 980, 600), children = days)
+    val out = flat(month)
+    assertEquals(14, out.size)
+    assertEquals("Day 1, December 2026", out[0].desc)
+    assertEquals("Day 2, December 2026", out[1].desc)
+    assertTrue(out.all { it.tap })
+    assertEquals(70, out[0].centerX)
+    assertEquals(210, out[1].centerX)
+  }
+
   @Test fun hugeTappableContainerDoesNotSwallowTheScreen() {
     val out = flat(RawNode(clickable = true, bounds = b(0, 0, W, H), children = listOf(
       RawNode(text = "A", bounds = b(0, 0, 100, 100)), RawNode(text = "B", bounds = b(0, 200, 100, 300)))))

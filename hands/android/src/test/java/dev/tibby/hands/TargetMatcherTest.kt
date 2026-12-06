@@ -78,15 +78,15 @@ class TargetMatcherTest {
 
   @Test fun glideWithinRange() {
     val w = 1080; val h = 2400
-    assertEquals(400L, TargetMatcher.glideMs(100f, 100f, 100f, 100f, w, h))
+    assertEquals(80L, TargetMatcher.glideMs(100f, 100f, 100f, 100f, w, h))
     val far = TargetMatcher.glideMs(0f, 0f, w.toFloat(), h.toFloat(), w, h)
-    assertEquals(900L, far)
+    assertEquals(170L, far)
     for (i in 0..50) {
       val g = TargetMatcher.glideMs(0f, 0f, i * 50f, i * 70f, w, h)
-      assertTrue("glide $g out of range", g in 400..900)
+      assertTrue("glide $g out of range", g in 80..170)
     }
     // Degenerate screen size doesn't blow up.
-    assertTrue(TargetMatcher.glideMs(0f, 0f, 10f, 10f, 0, 0) in 400..900)
+    assertTrue(TargetMatcher.glideMs(0f, 0f, 10f, 10f, 0, 0) in 80..170)
   }
 
   @Test fun glideMonotonicInDistance() {

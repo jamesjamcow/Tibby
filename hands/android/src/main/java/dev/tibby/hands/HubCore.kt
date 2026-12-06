@@ -16,7 +16,7 @@ interface HubConn {
  */
 class HubCore(
   @Volatile var token: String?,
-  private val toHands: (String) -> Unit,
+  @Volatile var toHands: (String) -> Unit,
   private val clock: () -> Long = { System.currentTimeMillis() },
   private val log: (String) -> Unit = {},
 ) {

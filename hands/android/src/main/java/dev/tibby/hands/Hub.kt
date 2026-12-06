@@ -43,6 +43,7 @@ object Hub {
     wanted = true
     if (server != null) return
     val c = core ?: HubCore(HandsPrefs.token(ctx), toHands, log = { log("hub: $it") }).also { core = it }
+    c.toHands = toHands
     c.token = HandsPrefs.token(ctx)
     c.handsOn = true
     c.observer = { from, to, msg ->

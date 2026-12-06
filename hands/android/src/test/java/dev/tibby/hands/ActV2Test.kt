@@ -152,9 +152,9 @@ class ActV2Test {
   @Test fun fastGlide() {
     for (d in listOf(0f, 300f, 3000f)) {
       val f = TargetMatcher.glideMs(0f, 0f, d, 0f, 1080, 2400, fast = true)
-      assertTrue("$f", f in 120..250)
+      assertTrue("$f", f in 45..95)
       val s = TargetMatcher.glideMs(0f, 0f, d, 0f, 1080, 2400)
-      assertTrue("$s", s in 400..900)
+      assertTrue("$s", s in 80..170)
     }
   }
 

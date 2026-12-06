@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
   android:description="@string/tibby_hands_service_description"
+  android:isAccessibilityTool="true"
   android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
   android:accessibilityFeedbackType="feedbackGeneric"
   android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor"
   android:canRetrieveWindowContent="true"
   android:canPerformGestures="true"
   android:canTakeScreenshot="true"
-  android:notificationTimeout="50" />
+  android:notificationTimeout="20" />
