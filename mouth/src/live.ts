@@ -763,12 +763,26 @@ export class LiveMouth {
   }
 
   private finishChatTurn(): void {
-    const t = joinDeltas(this.deltas);
+    const words = this.deltas;
+    const t = joinDeltas(words);
     this.deltas = [];
     this.resetTurn();
     if (!t) return;
     this.d.send({ type: "heard", text: t });
     this.remember(`User: ${t}`);
+    // If Live didn't delegate a plain yes/no to an open confirmation (for instance because speech
+    // overlapped), promote it once the transcript settles — still respecting audio timing so words
+    // spoken before Tibby started asking never answer the confirmation.
+    const confirmId = words[0] ? this.confirmAt(words[0].start) : undefined;
+    if (confirmId && this.pendingConfirm?.id === confirmId) {
+      const fb = typedFallback(t, true);
+      if (fb === "confirm_yes" || fb === "confirm_no") {
+        const ok = fb === "confirm_yes";
+        this.d.log(`live: undelegated confirm reply -> ${fb}: ${t}`);
+        this.pendingConfirm = null;
+        this.d.send({ type: "confirm_reply", re: confirmId, ok, heard: t });
+      }
+    }
     this.endCommand();
   }
 
@@ -810,10 +824,10 @@ export class LiveMouth {
       return;
     }
     const f = text ? routeFrame(route, { text, dg, difficulty: a.difficulty, confirmId, askId: this.pendingAsk?.id, statusId }) : null;
-    this.endCommand();
     // Words that never caught up ("stop" heard, "the alarm one" not yet): nothing acts on a part of
     // a command. A stop still stops the task in progress, never more.
     if (incomplete && f && f.type !== "status") {
+      this.endCommand();
       this.d.log(`live: turn ${dg} incomplete ("${text}"): not acted on`);
       if (f.type === "cancel") {
         if (!stopHere) this.d.send({ type: "cancel", scope: "current", dg });
@@ -824,6 +838,7 @@ export class LiveMouth {
     }
     if (!(incomplete && !f)) hear(); // a part of a chat turn isn't final either
     if (!f) {
+      this.endCommand();
       // Nothing for the Mind: Live answers this itself (chat), or there was nothing to answer.
       const live = liveDg(dg);
       if (route === "chat" && text) this.link?.send(liveEv.thinking(live, "Nothing to do on the phone. Answer the user yourself, in a sentence."));
@@ -851,7 +866,10 @@ export class LiveMouth {
         this.pendingAsk = null;
         break;
       case "cancel":
-        if (stopHere && f.scope === "current") return void this.d.log("live: cancel already sent by stop_now");
+        if (stopHere && f.scope === "current") {
+          this.endCommand();
+          return void this.d.log("live: cancel already sent by stop_now");
+        }
         break;
       case "status": {
         const timer = setTimeout(() => this.statusCalls.delete(statusId), 2_000);
@@ -859,6 +877,7 @@ export class LiveMouth {
         break;
       }
     }
+    this.endCommand();
     this.d.send(f);
   }
 
@@ -897,9 +916,9 @@ export class LiveMouth {
     this.micCap = setTimeout(() => this.closeMic(), this.d.micMaxMs ?? 12_000);
   }
 
-  /** The command is over: the mic closes shortly unless the user keeps talking. */
+  /** The command is over: the mic closes shortly unless the user keeps talking or an answer is still owed. */
   private endCommand(): void {
-    if (!this.listening) return;
+    if (!this.listening || this.pendingConfirm || this.pendingAsk) return;
     if (this.micTimer) clearTimeout(this.micTimer);
     this.micTimer = setTimeout(() => this.closeMic(), this.d.micCloseMs ?? 1_500);
   }
@@ -1058,11 +1077,11 @@ function answerLike(text: string): boolean {
 }
 
 function typedFallback(text: string, confirming: boolean): Route {
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().trim();
   if (/^(stop|cancel|never ?mind)\b/.test(t)) return "cancel";
   if (confirming) {
-    if (/^(yes|yeah|yep|sure|ok|okay|go ahead|send it|do it)\b/.test(t) && !/\b(but|change|add)\b/.test(t)) return "confirm_yes";
-    if (/^(no|nah|nope|don'?t)\b/.test(t) && !/\b(change|add|instead|make it)\b/.test(t)) return "confirm_no";
+    if (/^(yes|yeah|yep|yup|sure|ok|okay|go ahead|send it|do it|please do|go for it)\b/.test(t) && !/\b(but|change|add|wait|hold on|not yet|don'?t|stop|cancel|no|nope|nah)\b/.test(t)) return "confirm_yes";
+    if (/^(no|nah|nope|don'?t|not yet)\b/.test(t) && !/\b(change|add|instead|make it|say)\b/.test(t)) return "confirm_no";
     return "confirm_edit";
   }
   return "new_task";

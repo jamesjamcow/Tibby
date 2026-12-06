@@ -1439,7 +1439,11 @@ export class Brain {
     const reply = new Promise<ConfirmReply>((r) => (resolve = r));
     this.pendingConfirm = { id, task, resolve };
     this.o.log(`mind: confirm ${id}: ${summary}`);
-    if (this.mouthV2) this.send({ type: "confirm_request", to: "mouth", id, task: task.id, summary, risk: "irreversible", ...(task.dg ? { dg: task.dg } : {}) });
+    if (this.mouthV2) {
+      this.recentSays.push({ text: summary, at: Date.now() });
+      this.pushConvo("tibby", summary);
+      this.send({ type: "confirm_request", to: "mouth", id, task: task.id, summary, risk: "irreversible", ...(task.dg ? { dg: task.dg } : {}) });
+    }
     else {
       await this.quiet(this.o.timing.sayWaitMs);
       void this.say(summary);
@@ -1864,7 +1868,16 @@ export class Brain {
     }
     this.pushConvo("tibby", text);
     const t = this.current;
-    if (t && !t.correctedOnce && t.plan.kind === "phone" && DONE_RE.test(text) && !/\b(not|n't|almost|until|once|when|soon)\b/i.test(text)) {
+    const waitingOnUser = Boolean(this.pendingConfirm || this.pendingAsk || (t && (t.status === "waiting_confirm" || t.status === "waiting_answer")));
+    if (
+      t &&
+      !t.correctedOnce &&
+      !waitingOnUser &&
+      t.plan.kind === "phone" &&
+      !/\?\s*$/.test(text) &&
+      DONE_RE.test(text) &&
+      !/\b(not|n't|almost|until|once|when|soon)\b/i.test(text)
+    ) {
       t.correctedOnce = true;
       this.correct(`That isn't finished yet; I'm still working on: ${t.plan.title}.`);
       return;

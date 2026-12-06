@@ -821,3 +821,35 @@ test("push-to-talk: the mic closes after the command; a confirmation reopens it"
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Am I good to post it?" });
   assert.deepEqual(s.v.mic, [true, false, true]);
 });
+
+test("an undelegated yes/no after Tibby asks still sends confirm_reply; words before asking or unrelated chat keep the mic open", async () => {
+  const s = await live({ chatSettleMs: 20, micCloseMs: 15 });
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the email to yourself. Am I good to send?" });
+  // Spoken BEFORE Tibby started asking: must not approve and must not close the mic.
+  s.v.user("Yeah");
+  await sleep(50);
+  assert.equal(s.of("confirm_reply").length, 0);
+  assert.equal(s.v.mic.at(-1), true, "mic stays open while confirmation is still pending");
+
+  // Tibby asks; unrelated chat does not answer or close the mic.
+  s.v.tibby("All set — send it?");
+  s.v.user("hmm wait a second");
+  await sleep(50);
+  assert.equal(s.of("confirm_reply").length, 0);
+  assert.equal(s.v.mic.at(-1), true, "mic stays open after unrelated speech during confirmation");
+
+  // Plain "Yeah" without a Decisions delegation settles into confirm_reply ok:true and then closes mic.
+  s.v.user("Yeah");
+  await sleep(50);
+  assert.deepEqual(s.of("confirm_reply")[0], { type: "confirm_reply", re: "m7", ok: true, heard: "Yeah" });
+  assert.equal(s.v.mic.at(-1), false, "mic closes once confirmation is answered");
+
+  // Plain "No" without a Decisions delegation settles into confirm_reply ok:false.
+  s.m.onHub({ type: "confirm_request", id: "m8", task: "t1", summary: "Am I good to send?" });
+  assert.equal(s.v.mic.at(-1), true);
+  s.v.tibby("Ready to send?");
+  s.v.user("No");
+  await sleep(50);
+  assert.deepEqual(s.of("confirm_reply")[1], { type: "confirm_reply", re: "m8", ok: false, heard: "No" });
+});

@@ -267,3 +267,19 @@ test("a grounded message names the person the router says it goes to, not one me
     await t.close();
   }
 });
+
+test("paraphrasing the confirmation prompt as 'All set — send it?' does not trigger a 'still working' correction", async () => {
+  const t = await setup({ v2: true, decisions: true, autoConfirm: null });
+  try {
+    t.mouth!.request(EMAIL, EMAIL, { dg: "dg1" });
+    assert.ok(await until(() => !!t.mouth!.pendingConfirm, 4000));
+    t.mouth!.spoke("All set — send it?");
+    t.mouth!.spoke("All set, ready to send.");
+    await sleep(150);
+    assert.deepEqual(t.fromMind("correct"), [], "no premature-done correction while waiting for confirmation");
+    t.mouth!.confirm(true, "Yeah", { dg: "dg2" });
+    assert.ok(await until(() => t.hub.phone.mails.length === 1, 4000), "email sends on yes");
+  } finally {
+    await t.close();
+  }
+});
