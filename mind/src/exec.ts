@@ -1,11 +1,14 @@
 // Runs one sub-goal: direct shortcut acts first, then grounded multi-action batches from the exec
 // model with every action's `expect` checked in code, escalation to the vision model when stuck,
-// and a `done_when` check (code first, cheap model second) before anything counts as done.
+// and a `done_when` check (code first; then a Decisions predicate, or the cheap check model when
+// Decisions isn't there or fails) before anything counts as done.
 
 import type { Check, DoneWhen, HandsAct, ModelFn, Msg, Risk, SubgoalSpec, Target } from "./types";
 import { CHECK_SCHEMA, ESCALATE_SCHEMA, EXEC_SCHEMA } from "./prompts";
 import { checkScreen, describeCompact, doneInCode, findNode, fingerprint, nodeLabel, opensOnly, settling, stableTarget, unreadable, type DoneCtx } from "./screen";
 import { cleanQuestion, type Question } from "./ask";
+import { DONE_QUESTION, STUCK_AFTER, STUCK_AT, STUCK_EVERY, STUCK_QUESTION, doneVerdict, type DecideFn } from "./decisions";
+import type { Profile } from "./difficulty";
 
 export type ActResult = { ok: boolean; error?: string; why?: string; app?: string; screen: Msg | null };
 
@@ -32,7 +35,9 @@ export type ExecDeps = {
   canAsk(): boolean;
   /** Escalations left for this task; take() uses one. */
   escalations: { left(): number; take(): void };
-  counters: { exec: number; escalate: number; check: number };
+  counters: { exec: number; escalate: number; check: number; decide?: number };
+  /** Standalone Decisions: the done check and the stuck check. Absent: the check model, no stuck check. */
+  decide?: DecideFn;
   /** Races a wait against the task being cancelled (null when cancelled first). */
   race<T>(p: Promise<T>): Promise<T | null>;
 };
@@ -52,6 +57,10 @@ export type SubgoalRun = {
   known?: string[];
   /** Text Bobby itself put on the screen during this task: replacing that loses nothing of the user's. */
   wrote?: string[];
+  /** From the request's difficulty score: the executor's effort and model. Absent: the defaults. */
+  profile?: Profile | null;
+  /** The executor's first turn here also sees a screenshot (a hard task's first grounded step). */
+  shotFirst?: boolean;
 };
 
 export type SubgoalResult =
@@ -69,6 +78,8 @@ const CHANGE_RE = /\b(change|replace|edit|update|rewrite|overwrite|rename|delete
 export const IRREVERSIBLE_LABEL = /^\s*(send|send sms|send message|post|publish|pay|buy|purchase|place order|delete|remove|call|submit|confirm purchase)\b/i;
 
 export class Executor {
+  /** Numbers each grounded run, for its chain key on the Responses WebSocket. */
+  private runs = 0;
   /** The screen the last done check looked at, after waiting for it to load. */
   private lastSettled: Msg | null = null;
   /** The screen the last settle ended on: already waited for, so not waited for again. */
@@ -86,7 +97,6 @@ export class Executor {
     const why = doneInCode(dw, screen, actApp, ctx);
     if (why !== "unknown" && why !== "weak") return why;
     if (!screen) return "no screen";
-    this.d.counters.check += 1;
     const lines = [`Step: ${dw.describe}`];
     if (ctx.goal && ctx.goal !== dw.describe) lines.push(`Sub-goal: ${ctx.goal}`);
     if (ctx.task) lines.push(`Whole task: ${ctx.task}`);
@@ -95,6 +105,13 @@ export class Executor {
       const found = [dw.app && `${dw.app} in front`, dw.text_present?.length && `"${dw.text_present.join('" or "')}" visible`, dw.text_absent?.filter(Boolean).length && `"${dw.text_absent.join('", "')}" gone`, dw.field && `a field holding "${dw.field.value}"`].filter(Boolean);
       lines.push(`What a simple check found on screen: ${found.join(", ")}. That alone may not prove the step is finished.`);
     }
+    if (this.d.decide) {
+      const v = await this.decideDone(dw, screen, lines);
+      if (v === "cancelled") return "cancelled";
+      if (v !== "none") return "done" in v ? null : v.why;
+      // Decisions failed, or stayed unsure with no screenshot to look at: the check model decides.
+    }
+    this.d.counters.check += 1;
     const r = await this.d.race(this.d.model({
       purpose: "check",
       role: "check",
@@ -107,6 +124,37 @@ export class Executor {
     if (!r) return "cancelled";
     if (r.json?.done === true) return null;
     return r.json ? `not done: ${r.json.why}` : "check failed";
+  }
+
+  /**
+   * The done check as a Decisions predicate over the step and the compact screen; a screenshot is
+   * added once only when the text leaves it unsure. "done", a reason it isn't, "cancelled", or
+   * "none" when Decisions gave no usable answer (the check model decides then).
+   */
+  private async decideDone(dw: DoneWhen, screen: Msg, lines: string[]): Promise<{ done: true } | { why: string } | "cancelled" | "none"> {
+    const decide = this.d.decide!;
+    const json = { step: dw.describe, ...(dw.app ? { app: dw.app } : {}), ...(dw.text_present?.length ? { text_present: dw.text_present } : {}), ...(dw.text_absent?.filter(Boolean).length ? { text_absent: dw.text_absent } : {}), ...(dw.field ? { field: dw.field } : {}) };
+    const ask = async (s: Msg, image?: string): Promise<number | undefined | "cancelled"> => {
+      this.d.counters.decide = (this.d.counters.decide ?? 0) + 1;
+      const r = await this.d.race(decide({ purpose: "done", questions: [DONE_QUESTION], text: `${lines.join("\n")}\n\nCurrent screen:\n${describeCompact(s)}`, json, ...(image ? { image } : {}) }));
+      if (!r) return "cancelled";
+      return r.answers.subgoal_done?.probability;
+    };
+    const p = await ask(screen);
+    if (p === "cancelled") return "cancelled";
+    const v = doneVerdict(p);
+    if (v === null) return "none";
+    if (v === "yes") return { done: true };
+    if (v === "no") return { why: `not done (Decisions ${p!.toFixed(2)})` };
+    // Unsure from the text alone: one look at the screen itself.
+    const shot = await this.d.readScreen({ image: true });
+    const image = typeof shot?.image === "string" ? shot.image : "";
+    if (!shot || !image) return "none";
+    this.lastSettled = shot;
+    const p2 = await ask(shot, image);
+    if (p2 === "cancelled") return "cancelled";
+    if (typeof p2 !== "number") return "none";
+    return p2 >= 0.5 ? { done: true } : { why: `not done (Decisions ${p2.toFixed(2)} with a screenshot)` };
   }
 
   /** Waits (on the phone) while the screen looks like it is still loading; returns the screen after. */
@@ -184,6 +232,10 @@ export class Executor {
     const ctx: DoneCtx = { goal: spec.goal, task: run.taskGoal, strict: !!spec.guide };
     // The screen the model check last said isn't finished: not asked again until the screen changes.
     let refuted = "";
+    // This run's executor turns continue one response on the Responses WebSocket.
+    const chain = `exec-${++this.runs}`;
+    let shotFirst = !!run.shotFirst;
+    let stuckAt = STUCK_AFTER;
     /** Done in code, or (when code's check holds but proves too little) by the model check. */
     const finished = async (s: Msg): Promise<{ done: boolean; screen: Msg }> => {
       const code = doneInCode(spec.done_when, s, undefined, ctx);
@@ -216,6 +268,14 @@ export class Executor {
         screen = f.screen;
       }
       if ((await this.d.gate()) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
+
+      // Many actions in and still not done: a cheap check whether this is going anywhere, so a
+      // sub-goal going in circles escalates now rather than after its whole budget.
+      if (this.d.decide && steps >= stuckAt && mismatches < 2 && this.d.escalations.left() > 0 && !unreadableNow(screen)) {
+        stuckAt = steps + STUCK_EVERY;
+        if ((await this.isStuck(run, history, screen)) === "cancelled") return { ok: false, cancelled: true, reason: "cancelled", say: "" };
+        if (history[history.length - 1]?.startsWith("a progress check")) mismatches = 2;
+      }
 
       const stuck = mismatches >= 2 || unreadableNow(screen);
       let reply: any = null;
@@ -250,7 +310,18 @@ export class Executor {
         }
         if (reply?.status === "failed") return { ok: false, reason: "escalation gave up", say: String(reply.say || "I couldn't find a way to do that, so I've stopped.") };
       } else {
+        // A hard task's first turn also sees the screen itself, instead of failing to read it first.
+        let image: string | undefined;
+        if (shotFirst) {
+          shotFirst = false;
+          const shot = await this.d.readScreen({ image: true });
+          if (shot && typeof shot.image === "string" && shot.image) {
+            image = shot.image;
+            screen = shot;
+          }
+        }
         this.d.counters.exec += 1;
+        const p = run.profile;
         const r = await this.d.race(this.d.model({
           purpose: "exec",
           role: "exec",
@@ -258,7 +329,11 @@ export class Executor {
           user: this.input(run, history, screen, ""),
           schema: EXEC_SCHEMA,
           maxTokens: 1500,
-          timeoutMs: 15_000,
+          timeoutMs: p?.execTier ? 25_000 : 15_000,
+          chain,
+          ...(p ? { effort: p.execEffort } : {}),
+          ...(p?.execTier ? { tier: p.execTier } : {}),
+          ...(image ? { images: [image] } : {}),
         }));
         if (!r) return { ok: false, cancelled: true, reason: "cancelled", say: "" };
         reply = r.json;
@@ -361,6 +436,20 @@ export class Executor {
       void escalatedHere;
     }
     return { ok: false, reason: "budget", say: "This is taking too many steps, so I've stopped. Sorry about that." };
+  }
+
+  /** Decisions: is this sub-goal going in circles? Adds a line to the history when it is. */
+  private async isStuck(run: SubgoalRun, history: string[], screen: Msg): Promise<"cancelled" | void> {
+    this.d.counters.decide = (this.d.counters.decide ?? 0) + 1;
+    const dw = run.spec.done_when;
+    const text = [`Task: ${run.taskGoal}`, `Step: ${run.spec.goal}`, `Done when: ${dw.describe}`, `Tried so far:`, ...history.slice(-8).map((h) => `- ${h}`), "", "Current screen:", describeCompact(screen)].join("\n");
+    const r = await this.d.race(this.d.decide!({ purpose: "stuck", questions: [STUCK_QUESTION], text }));
+    if (!r) return "cancelled";
+    const p = r.answers.stuck?.probability;
+    if (typeof p === "number" && p >= STUCK_AT) {
+      this.d.log(`exec: "${run.spec.goal}" looks stuck (${p.toFixed(2)}); escalating early`);
+      history.push("a progress check says this is going in circles: try a different way");
+    }
   }
 
   private input(run: SubgoalRun, history: string[], screen: Msg, note: string): string {
