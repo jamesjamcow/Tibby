@@ -293,6 +293,7 @@ test("a turn whose words are still coming after holdMs is incomplete: a stop sto
 test("a short answer that ends well before the delegation offset (\"Nah\") routes at once when the transcript is settled", async () => {
   const s = await live({ settledMs: 20 });
   s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
+  s.v.bobby("Am I good to send?");
   s.v.user("Nah");
   await sleep(30); // the real gap: last delta ~0.9 s before the decision
   const dg = s.v.delegate(s.v.t + 600);
@@ -337,6 +338,35 @@ test("a later turn doesn't wait forever for an earlier one that's never decided"
   s.v.decide(d2, "new_task");
   await sleep(100);
   assert.deepEqual(s.of("request").map((f) => [f.dg, f.text]), [[d2, "set a timer"]]);
+});
+
+test("an earlier turn dropped for never deciding stays dropped when its decision comes late", async () => {
+  const s = await live({ orderMs: 30 });
+  s.m.onHub({ type: "task_update", task: "t0", status: "running" });
+  s.v.user("Open Spotify");
+  const d1 = s.v.delegate();
+  s.v.user("Stop");
+  const d2 = s.v.delegate();
+  s.v.decide(d2, "cancel");
+  await sleep(100);
+  s.v.decide(d1, "new_task");
+  await sleep(60);
+  assert.equal(s.of("request").length, 0);
+  assert.deepEqual(s.of("cancel").map((f) => f.dg), [d2]);
+});
+
+test("\"Open Spotify. Stop the Spotify one.\": no early cancel while the earlier turn hasn't gone out", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t0", status: "running" });
+  s.v.user("Open Spotify");
+  const d1 = s.v.delegate();
+  const [stop] = s.v.user("Stop the Spotify one");
+  s.v.trigger(stop, "stop_now", 0.95);
+  assert.equal(s.of("cancel").length, 0);
+  const d2 = s.v.delegate();
+  s.v.decide(d1, "new_task");
+  s.v.decide(d2, "cancel");
+  assert.deepEqual(s.frames().filter((f) => f.type !== "barge_in").map((f) => [f.type, f.dg]), [["request", d1], ["cancel", d2]]);
 });
 
 test("partial transcripts go to the Mind debounced, marked partial", async () => {
@@ -465,6 +495,58 @@ test("an old yes whose words arrive after a newer confirmation opened isn't boun
   assert.equal(s.of("request").length, 0);
 });
 
+test("an old yes whose audio comes before Bobby asked the newer confirmation isn't bound to it, however late it arrives", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
+  s.v.bobby("Am I good to send?");
+  const yesAt = s.v.t; // the user says yes to m7 here; its events are late
+  s.v.t += 400;
+  s.m.onHub({ type: "task_update", task: "t1", status: "done" });
+  s.m.onHub({ type: "task_update", task: "t2", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the email to Hamza. Am I good to send?" });
+  s.v.bobby("Here's the email to Hamza");
+  const end = s.v.t;
+  s.v.t = yesAt;
+  s.v.user("yes");
+  const dg = s.v.delegate(yesAt + 200);
+  s.v.t = end;
+  s.v.decide(dg, "confirm_yes");
+  await sleep(60);
+  assert.equal(s.of("confirm_reply").length, 0);
+});
+
+test("a new request said while a confirmation is out still goes ahead; a stale short yes doesn't", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
+  const d1 = s.v.turn("Also set a timer for five minutes", "new_task"); // before Bobby asked
+  assert.equal(s.of("request")[0].dg, d1);
+  s.v.turn("yes", "new_task");
+  assert.equal(s.of("request").length, 1);
+});
+
+test("an incomplete turn's words don't reach the Mind as final heard", async () => {
+  const s = await live({ settledMs: 10_000 });
+  s.v.user("Set a timer for five");
+  const dg = s.v.delegate(s.v.t + 1000);
+  s.v.decide(dg, "new_task");
+  await sleep(80);
+  assert.equal(s.of("request").length, 0);
+  assert.equal(s.of("heard").filter((f) => !f.partial).length, 0);
+});
+
+test("a delegation arriving while the session is parked is ignored", async () => {
+  const s = await live({ chatSettleMs: 20 });
+  s.m.onHub({ type: "sleep" });
+  const dg = s.v.delegate();
+  s.v.decide(dg, "new_task");
+  await s.m.wake();
+  s.v.user("hello there");
+  await sleep(40);
+  assert.deepEqual(s.of("heard").filter((f) => !f.partial).map((f) => f.text), ["hello there"]);
+});
+
 test("a later delegation doesn't take late words from a turn already routed", async () => {
   const s = await live({ settledMs: 20 });
   s.v.user("Open");
@@ -505,6 +587,7 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   const say = s.v.of("session.commentary.append").pop();
   assert.deepEqual([say.delegation_id, say.content], [d1, "Here's the email to Hamza. Am I good to send?"]);
   assert.deepEqual(s.v.mic.slice(-1), [true], "the mic opens for the answer");
+  s.v.bobby("Am I good to send?"); // Live speaks it; answers come after
 
   // Edit: "Yeah, but add that I'll call her tomorrow" -> edit + ask again on the edit's delegation.
   const d2 = s.v.turn("Yeah but add that I'll call tomorrow", "confirm_edit");
@@ -512,6 +595,7 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   assert.equal(s.of("barge_in").length, 0, "answering a confirmation is not a barge-in");
   s.m.onHub({ type: "confirm_request", id: "m8", task: "t1", summary: "Here's the email to Hamza. Am I good to send?" });
   assert.equal(s.v.of("session.commentary.append").pop().delegation_id, d2);
+  s.v.bobby("Am I good to send?");
 
   // Yes -> ok:true with the yes's delegation; the outcome line goes there too.
   const d3 = s.v.turn("Yes", "confirm_yes");
@@ -538,6 +622,7 @@ test("confirm flow: request -> confirm_request spoken on the task's delegation -
   s.v.turn("Text Sarah I'm late", "new_task");
   s.m.onHub({ type: "task_update", task: "t2", status: "running" });
   s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the text to Sarah. Am I good to send?" });
+  s.v.bobby("Am I good to send?");
   const d5 = s.v.turn("Nah", "confirm_no");
   assert.deepEqual(s.of("confirm_reply")[2], { type: "confirm_reply", re: "m9", ok: false, heard: "Nah", dg: d5 });
 });

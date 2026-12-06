@@ -322,8 +322,9 @@ export class LiveMouth {
   private partialTimer: ReturnType<typeof setTimeout> | null = null;
   private chatTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPartial = "";
-  /** A stop_now trigger already cancelled (scope "current") during this turn. */
-  private stopSent = false;
+  /** The delta a stop_now trigger already cancelled on (scope "current"); its turn's routed cancel
+   *  isn't sent twice. */
+  private stopSrc: string | null = null;
   /** Audio spans [from, to) of turns already routed: words arriving late inside one are dropped. */
   private routedSpans: Array<[number, number]> = [];
   // ---- Bobby's words ----
@@ -335,7 +336,9 @@ export class LiveMouth {
   /** Tasks running / whether any were queued when the user started this turn (for stop_now). */
   private turnTasks = new Set<string>();
   private turnQueued = false;
-  private pendingConfirm: { id: string; task: string } | null = null;
+  /** `at`: audio time Bobby started speaking after the confirmation went to Live; words from before
+   *  it can't be its answer. */
+  private pendingConfirm: { id: string; task: string; at?: number } | null = null;
   private pendingAsk: { id: string; task: string } | null = null;
   /** task -> the delegation its lines go to. */
   private taskDg = new Map<string, string>();
@@ -345,6 +348,7 @@ export class LiveMouth {
   /** Delegation ids of the current Live session; an id echoed from an older session is dropped. */
   private sessionDgs = new Set<string>();
   private pumpTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakes = 0;
   private statusCalls = new Map<string, { dg: string; timer: ReturnType<typeof setTimeout> }>();
   private statusSeq = 0;
   private typedSeq = 0;
@@ -380,6 +384,7 @@ export class LiveMouth {
     if (this.link && this.parked) {
       this.unpark();
       this.state = "live";
+      this.wakes++;
       this.d.log("live: woke the warm session");
       return this.greet();
     }
@@ -393,6 +398,7 @@ export class LiveMouth {
       }
       this.link = link;
       this.state = "live";
+      this.wakes++;
       this.d.log(`live: session up in ${this.now() - t0} ms`);
       this.greet();
       const held = this.held;
@@ -551,13 +557,14 @@ export class LiveMouth {
         return this.onOutputDelta(e);
       case "session.delegation.created": {
         const dg = String(e.delegation?.id ?? "");
-        if (!dg) return;
+        if (!dg || this.state !== "live") return; // a late one while parked: that turn is over
         this.sessionDgs.add(dg);
-        this.pending.push({ dg, offset: Number(e.offset_ms ?? Infinity), confirm: this.pendingConfirm?.id });
+        this.pending.push({ dg, offset: Number(e.offset_ms ?? Infinity), confirm: this.confirmAt(Number(e.offset_ms ?? Infinity)) });
         this.pending.sort((a, b) => a.offset - b.offset);
         return;
       }
       case "decision.event":
+        if (this.state !== "live") return;
         return this.onDecision(e);
       case "session.closed":
         return this.onGone(String(e.reason ?? "closed"));
@@ -583,7 +590,7 @@ export class LiveMouth {
     if (this.routedSpans.some(([a, b]) => start >= a && start < b)) return void this.d.log(`live: late words for a routed turn dropped: ${text}`);
     this.flushOut();
     const first = !this.deltas.length;
-    this.deltas.push({ id: String(e.event_id ?? ""), text, start, end: Number(e.end_ms ?? 0), at: this.now(), confirm: this.pendingConfirm?.id });
+    this.deltas.push({ id: String(e.event_id ?? ""), text, start, end: Number(e.end_ms ?? 0), at: this.now(), confirm: this.confirmAt(start) });
     this.armBackstop();
     if (first) {
       // What a stop said now can mean: the tasks running as the user started talking.
@@ -622,6 +629,7 @@ export class LiveMouth {
   private onOutputDelta(e: any): void {
     const text = String(e.delta ?? "");
     if (!text || this.state !== "live") return;
+    if (this.pendingConfirm && this.pendingConfirm.at === undefined) this.pendingConfirm.at = Number(e.start_ms ?? 0);
     if (!this.firstSpeechLogged) {
       this.firstSpeechLogged = true;
       this.d.log(`live: first speech ${this.now() - this.turnEndAt} ms after the turn was routed`);
@@ -659,20 +667,30 @@ export class LiveMouth {
 
   /** stop_now on the user's words: cancel at once, before the delegation's own decision. */
   private onStopScore(src: string, p: number): void {
-    if (p < STOP_AT || this.stopSent || this.state !== "live") return;
+    if (p < STOP_AT || this.stopSrc || this.state !== "live") return;
     // Only for words still in this turn: a late score for a turn already routed is stale.
-    if (!this.deltas.some((d) => d.id === src)) return;
+    const d = this.deltas.find((x) => x.id === src);
+    if (!d) return;
+    // An earlier turn not yet sent ("Open Spotify. Stop the Spotify one."): the stop may be about it.
+    if (this.pending.some((x) => x.offset <= d.start)) return;
     if (!this.activeTasks.size && !this.pendingConfirm) return; // nothing to stop
     // With tasks queued, cancelling the current one starts the next before a bare "stop" can clear
     // the queue: the barge-in pause holds it until the routed turn says which scope.
     if (this.turnQueued || this.queuedTasks.size) return;
     // A task that started after the user began talking isn't the one they meant.
     if ([...this.activeTasks].some((t) => !this.turnTasks.has(t))) return;
-    this.stopSent = true;
+    this.stopSrc = src;
     // Only the task in progress: the rest of the words ("stop the alarm one") aren't in yet. A bare
     // "stop" also drops the queue once the turn is routed.
     this.d.log(`live: stop_now ${p} -> cancel now`);
     this.d.send({ type: "cancel", scope: "current" });
+  }
+
+  /** The confirmation that words at audio time `t` can answer: the one out, once Bobby has started
+   *  asking it and the words come after that. */
+  private confirmAt(t: number): string | undefined {
+    const c = this.pendingConfirm;
+    return c && c.at !== undefined && t >= c.at ? c.id : undefined;
   }
 
   /** The transcript has reached the delegation's end of speech: a delta reaches its offset, the
@@ -696,7 +714,12 @@ export class LiveMouth {
       if (!p.answers) {
         const later = this.pending.filter((q) => q.offset > p.offset && q.answers);
         if (!later.length) break;
-        if (later.some((q) => now - (q.decidedAt ?? now) >= (this.d.orderMs ?? 1_500))) continue;
+        if (later.some((q) => now - (q.decidedAt ?? now) >= (this.d.orderMs ?? 1_500))) {
+          // Never decided: it's dropped for good (its words with it), so it can't act after the later one.
+          const words = this.take(p);
+          this.d.log(`live: turn ${p.dg} never decided; dropped: ${joinDeltas(words)}`);
+          continue;
+        }
         wait = true;
         break;
       }
@@ -713,6 +736,18 @@ export class LiveMouth {
   /** A routed turn: its words (deltas before the delegation's offset) go to the Mind as a frame. */
   private route(p: Pending, incomplete: boolean): void {
     if (!this.pending.includes(p)) return;
+    const words = this.take(p);
+    const stopHere = !!this.stopSrc && words.some((d) => d.id === this.stopSrc);
+    if (stopHere) this.stopSrc = null;
+    // The confirmation these words answer: the same one when they started and when Live delegated,
+    // or none for sure (a stale or uncertain answer is never bound to a newer question).
+    const confirm = words[0] && words[0].confirm === p.confirm ? p.confirm : "?";
+    this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, confirm, incomplete, stopHere);
+  }
+
+  /** Takes a delegation off the queue with its words (deltas before its offset); later-arriving
+   *  words in that span are dropped. */
+  private take(p: Pending): Delta[] {
     this.pending = this.pending.filter((x) => x !== p);
     // An earlier delegation still waiting on its decision keeps the words before its own offset.
     const from = Math.max(-Infinity, ...this.pending.filter((x) => x.offset < p.offset).map((x) => x.offset));
@@ -720,10 +755,7 @@ export class LiveMouth {
     const words = this.deltas.filter(mine);
     this.deltas = this.deltas.filter((d) => !mine(d));
     this.routedSpans = [...this.routedSpans.slice(-7), [from, p.offset]];
-    // The confirmation these words answer: the same one when they started and when Live delegated,
-    // or none for sure (a stale or uncertain answer is never bound to a newer question).
-    const confirm = words[0] && words[0].confirm === p.confirm ? p.confirm : "?";
-    this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, confirm, incomplete);
+    return words;
   }
 
   private finishChatTurn(): void {
@@ -742,31 +774,32 @@ export class LiveMouth {
     if (!this.deltas.length && this.chatTimer) clearTimeout(this.chatTimer);
     if (!this.deltas.length) this.chatTimer = null;
     this.lastPartial = "";
-    if (!this.deltas.length) this.stopSent = false;
+    if (!this.deltas.length) this.stopSrc = null;
   }
 
   /** One user turn with its route: the frame to the Mind, and Live's side of it. */
   /** `confirm`: the confirmation that was out when the turn began; it answers that one only. */
-  private dispatch(dg: string, text: string, a: Answers, typed: boolean, confirm: string | undefined, incomplete = false): void {
-    const stopSent = this.stopSent;
+  /** `incomplete`: its words never caught up. `stopHere`: stop_now already cancelled on its words. */
+  private dispatch(dg: string, text: string, a: Answers, typed: boolean, confirm: string | undefined, incomplete = false, stopHere = false): void {
     this.resetTurn();
     const route: Route = a.route ?? "new_task";
     this.turnEndAt = this.now();
     this.firstSpeechLogged = false;
     this.lastDg = dg;
     this.d.log(`live: ${typed ? "typed " : ""}turn ${dg} -> ${route}${a.difficulty === undefined ? "" : ` (difficulty ${a.difficulty})`}: ${text}`);
-    if (text) {
-      this.d.send({ type: "heard", text });
-      this.remember(`User: ${text}`);
-    }
+    if (text) this.remember(`User: ${text}`);
+    // The Mind hears the words (as final) only for a turn that goes ahead: it may take them as the
+    // answer to an open question.
+    const hear = () => text && this.d.send({ type: "heard", text });
     const statusId = `st${++this.statusSeq}`;
     // A delegation with no words of the user's (Live acting on a typed turn's note, or noise) is
     // never a command.
     // A late answer never goes to a newer confirmation than the one the user heard.
     const confirmId = confirm && confirm === this.pendingConfirm?.id ? confirm : undefined;
-    // Words begun before the confirmation now out can't answer it, under any route (the Mind takes
-    // a short yes/no request as the answer too). Live asks again.
-    if (text && this.pendingConfirm && !confirmId && !["cancel", "status", "chat"].includes(route)) {
+    // Words begun before the confirmation now out can't answer it, whatever the route: a confirm or
+    // amend route, or a request that reads like an answer (the Mind takes a short yes/no request as
+    // the answer too). Live asks again. A real new request goes ahead.
+    if (text && this.pendingConfirm && !confirmId && (route.startsWith("confirm_") || route === "amend" || answerLike(text))) {
       this.d.log(`live: "${text}" was said before confirmation ${this.pendingConfirm.id}; not sent`);
       this.endCommand();
       this.link?.send(liveEv.thinking(liveDg(dg), "That was said before your latest question. Nothing was done; ask the user that question again."));
@@ -779,12 +812,13 @@ export class LiveMouth {
     if (incomplete && f && f.type !== "status") {
       this.d.log(`live: turn ${dg} incomplete ("${text}"): not acted on`);
       if (f.type === "cancel") {
-        if (!stopSent) this.d.send({ type: "cancel", scope: "current", dg });
+        if (!stopHere) this.d.send({ type: "cancel", scope: "current", dg });
         return;
       }
       this.link?.send(liveEv.thinking(liveDg(dg), "You didn't catch all of that and nothing was done. Ask the user to say it again."));
       return;
     }
+    hear();
     if (!f) {
       // Nothing for the Mind: Live answers this itself (chat), or there was nothing to answer.
       const live = liveDg(dg);
@@ -813,7 +847,7 @@ export class LiveMouth {
         this.pendingAsk = null;
         break;
       case "cancel":
-        if (stopSent && f.scope === "current") return void this.d.log("live: cancel already sent by stop_now");
+        if (stopHere && f.scope === "current") return void this.d.log("live: cancel already sent by stop_now");
         break;
       case "status": {
         const timer = setTimeout(() => this.statusCalls.delete(statusId), 2_000);
@@ -827,6 +861,7 @@ export class LiveMouth {
   /** test_user_turn: typed text becomes the turn (Live never hears it). Standalone Decisions
    *  routes it; Live still speaks Bobby's lines. */
   private async typedTurn(text: string): Promise<void> {
+    const wake = this.wakes;
     this.flushOut();
     this.bargeIn();
     const dg = `typed_${++this.typedSeq}`;
@@ -838,7 +873,7 @@ export class LiveMouth {
     } catch (e) {
       this.d.log(`live: typed turn decision failed: ${String(e)}`);
     }
-    if (this.state !== "live") return;
+    if (this.state !== "live" || wake !== this.wakes) return; // Bobby slept meanwhile
     const a = readAnswers(answers);
     if (!a.route) a.route = typedFallback(text, !!this.pendingConfirm);
     this.dispatch(dg, text, a, true, confirm);
@@ -956,7 +991,7 @@ export class LiveMouth {
     this.clearBackstop();
     this.resetTurn();
     this.deltas = [];
-    this.stopSent = false;
+    this.stopSrc = null;
     this.routedSpans = [];
     if (this.pumpTimer) clearTimeout(this.pumpTimer);
     this.pumpTimer = null;
@@ -1012,6 +1047,12 @@ export function cancelScope(text: string): "all" | "current" {
 }
 
 /** A typed turn's route when standalone Decisions isn't available. */
+/** A short yes/no, which the Mind would take as a confirmation's answer even sent as a request. */
+function answerLike(text: string): boolean {
+  const t = text.toLowerCase().trim();
+  return t.split(/\s+/).length <= 6 && /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|send it|please do|no|nope|nah|don'?t|not yet)\b/.test(t);
+}
+
 function typedFallback(text: string, confirming: boolean): Route {
   const t = text.toLowerCase();
   if (/^(stop|cancel|never ?mind)\b/.test(t)) return "cancel";

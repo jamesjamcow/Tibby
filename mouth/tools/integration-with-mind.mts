@@ -140,7 +140,12 @@ async function livePass(port: number) {
   const spoken = (dg?: string) => toLive.filter((e) => e.type === "session.commentary.append" && (dg === undefined || e.delegation_id === dg)).map((e) => e.content);
   const connect = Object.assign(async (c: any) => {
     cb = c;
-    return { send: (e: object) => void toLive.push(e), setMic: (o: boolean) => lines.push(`live: (mic ${o ? "open" : "closed"})`), park: () => {}, close: async () => {} };
+    // Live speaks commentary: its words come back as output transcript deltas.
+    const send = (e: any) => {
+      toLive.push(e);
+      if (e.type === "session.commentary.append" && e.content) queueMicrotask(() => { ev({ type: "session.output_transcript.delta", start_ms: t, end_ms: t + 500, delta: ` ${e.content}` }); t += 500; });
+    };
+    return { send, setMic: (o: boolean) => lines.push(`live: (mic ${o ? "open" : "closed"})`), park: () => {}, close: async () => {} };
   }, { prepare: () => {} });
   let mouth: any;
   const mouthHub = connectHub({ hubUrl: url, token: "t", role: "mouth", log: log("mouth"), onMessage: (m: any) => mouth.onHub(m) });
