@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup, until, sleep } from "./helpers";
 import { fakeOpenAI, actReply, action } from "../fakes/openai";
-import { MAX_CHAIN, costOf, makeModel } from "../src/model";
+import { MAX_CHAIN, costOf, makeModel, modelOptionsFromEnv } from "../src/model";
 import { DONE_NO, DONE_YES, RUBRIC, gradeOf, gradeQuestions, makeDecisions, notDoneLine } from "../src/decisions";
 import { BANDS, profileFor } from "../src/difficulty";
 import { Executor, type ExecDeps } from "../src/exec";
@@ -15,10 +15,10 @@ import type { Msg } from "../src/types";
 const SCHEMA = { type: "object", properties: { status: { type: "string" } }, required: ["status"], additionalProperties: false };
 const req = (purpose: string, user: string, extra: Record<string, unknown> = {}) => ({ purpose, role: purpose === "route" ? ("router" as const) : ("exec" as const), system: `SYSTEM ${purpose}`, user, schema: SCHEMA, ...extra });
 
-function door(opts: { ws?: Record<string, unknown>; lines?: string[] } = {}) {
+function door(opts: { ws?: Record<string, unknown>; lines?: string[]; baseUrl?: string } = {}) {
   const ai = fakeOpenAI();
   const lines = opts.lines ?? [];
-  const model = makeModel({ apiKey: "sk-test", log: (l) => lines.push(l), fetch: ai.fetch, ws: { connect: ai.connect, ...(opts.ws ?? {}) } });
+  const model = makeModel({ apiKey: "sk-test", log: (l) => lines.push(l), fetch: ai.fetch, baseUrl: opts.baseUrl, ws: { connect: ai.connect, ...(opts.ws ?? {}) } });
   return { ai, model, lines };
 }
 
@@ -40,6 +40,7 @@ test("websocket: the first call goes over HTTP while it opens, then calls go ove
     assert.equal(ai.http.length, 1, "no second HTTP call");
     assert.equal(ai.ws.sent.length, 1);
     assert.equal(ai.ws.headers.Authorization, "Bearer sk-test");
+    assert.equal(ai.ws.url, "wss://api.openai.com/v1/responses");
     const sent = ai.ws.sent[0].body;
     assert.equal(sent.type, "response.create");
     assert.equal(sent.service_tier, "default", "normal tier only");
@@ -163,6 +164,18 @@ test("websocket: rotated before the connection limit, while idle; chains don't c
   }
 });
 
+test("websocket: the socket goes where MIND_OPENAI_BASE_URL points, and only startMind turns it on", async () => {
+  const { ai, model } = door({ baseUrl: "https://proxy.example/v1/" });
+  try {
+    model.ensure?.();
+    await opened(ai);
+    assert.equal(ai.ws.url, "wss://proxy.example/v1/responses", "the key goes only where HTTP calls go");
+  } finally {
+    model.close?.();
+  }
+  assert.equal(modelOptionsFromEnv({ OPENAI_API_KEY: "k" }).ws, undefined, "scripts building a door from env stay on HTTP");
+});
+
 test("websocket: warm-up sends generate:false for each prefix, once while it is fresh", async () => {
   const { ai, model, lines } = door();
   try {
@@ -170,8 +183,13 @@ test("websocket: warm-up sends generate:false for each prefix, once while it is 
       { purpose: "route", role: "router" as const, system: "ROUTER PREFIX", schema: SCHEMA },
       { purpose: "exec", role: "exec" as const, system: "EXEC PREFIX", schema: SCHEMA },
     ];
+    // A wake and two partial transcripts at once: each prefix is warmed once.
     model.warm!(prefixes);
-    assert.ok(await until(() => ai.ws.sent.length === 2, 2000), "two warm-ups");
+    model.warm!(prefixes);
+    model.warm!(prefixes);
+    assert.ok(await until(() => ai.ws.sent.length >= 2, 2000), "two warm-ups");
+    await sleep(100);
+    assert.equal(ai.ws.sent.length, 2, "not one per caller");
     for (const s of ai.ws.sent) {
       assert.equal(s.body.generate, false);
       assert.equal(s.body.input.length, 1, "the prefix only");
@@ -268,9 +286,14 @@ test("done check: Decisions decides at the thresholds; unsure adds one screensho
   assert.match((await c.ex.isDone(c.dw, c.screen))!, /not done \(Decisions 0\.10\)/);
   assert.equal(c.ai.count("check"), 0);
 
-  c = checker({ p: [0.55, 0.7] });
+  c = checker({ p: [0.55, 0.9] });
   assert.equal(await c.ex.isDone(c.dw, c.screen), null, "unsure, then yes with the screenshot");
   assert.deepEqual(c.asked, [{ image: false }, { image: true }]);
+  assert.equal(c.ai.count("check"), 0);
+
+  c = checker({ p: [0.55, 0.65], checkSays: false });
+  assert.match((await c.ex.isDone(c.dw, c.screen))!, /the check model looked/, "the screenshot doesn't lower the bar: still unsure goes to the check model");
+  assert.equal(c.ai.count("check"), 1);
 
   c = checker({ p: [0.55, 0.2] });
   assert.match((await c.ex.isDone(c.dw, c.screen))!, /with a screenshot/);
@@ -299,8 +322,10 @@ test("grade: goal_met decides; a low grade names what's left and never says done
   const line = notDoneLine("Reply to Sarah", low);
   assert.equal(line, "I got partway with reply to Sarah, but it doesn't look done. Send the reply still needs doing.");
   assert.doesNotMatch(line, /^(Done|Sent)|I did it/);
-  // goal_met low but the screen looks nearly complete: unsure (a screenshot decides), not a fail.
-  assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.2 }, completion: { type: "score", name: "completion", score: 3.4 } })!.verdict, "unsure");
+  // "Nearly" with a clear no is the case the grade is for: a last Send or Save is missing.
+  assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.06 }, completion: { type: "score", name: "completion", score: 3 }, left: { type: "choice", name: "left", choice: "Send the reply" } })!.verdict, "no");
+  // goal_met low but the screen looks complete: the two disagree, so a screenshot decides.
+  assert.equal(gradeOf({ goal_met: { type: "predicate", name: "goal_met", probability: 0.2 }, completion: { type: "score", name: "completion", score: 3.8 } })!.verdict, "unsure");
   assert.equal(gradeOf({}), null);
   assert.deepEqual(gradeQuestions(["one step"]).map((q) => q.name), ["goal_met", "completion"], "no 'left' choice for one step");
 });
@@ -332,7 +357,15 @@ test("a low end-of-task grade: Bobby says what's left instead of done, and no re
     assert.equal(ended(ok)[0].status, "done");
     assert.equal(ok.brain.recipes.all().length, 3);
     assert.ok(ok.lines.some((l) => /task t1 grade: yes/.test(l)));
-    assert.ok(ok.lines.some((l) => /task t1 spend: \d+ calls, ~\$0\.\d+/.test(l)), "one cost line per task");
+    assert.ok(ok.lines.some((l) => /task t1 spend since it started: \d+ calls, ~\$0\.\d+/.test(l)), "one cost line per task");
+    // Replayed from those recipes, with no executor turn: nothing to grade.
+    ok.hub.phone.reset();
+    const grades = ok.ai.decisions.filter((d) => d.purpose === "grade").length;
+    ok.mouth!.request("reply to Sarah and tell her 4 works");
+    assert.ok(await until(() => ended(ok).length > 1, 8000));
+    assert.equal(ended(ok)[1].status, "done");
+    assert.equal(ok.brain.stats.recipe, 3);
+    assert.equal(ok.ai.decisions.filter((d) => d.purpose === "grade").length, grades, "a replay isn't graded");
   } finally {
     await ok.close();
   }
@@ -414,6 +447,32 @@ test("a hard request: the router thinks a little, the executor runs on the escal
   }
 });
 
+test("a hard task leaves the escalation model once it has spent 5 cents", async () => {
+  const spent = { calls: 0, usd: 0, ms: 0 };
+  const t = await setup({
+    v2: true,
+    model: (_hub, inner) => {
+      const f: any = async (r: any) => {
+        const rep = await inner(r);
+        // Pretend the first executor turn was expensive.
+        if (r.purpose === "exec") spent.usd += 0.06;
+        return rep;
+      };
+      f.spent = spent;
+      return f;
+    },
+  });
+  try {
+    t.mouth!.raw({ type: "request", text: "reply to Sarah and tell her 3 works", heard: "reply to sarah", difficulty: 3.46 });
+    assert.ok(await until(() => ended(t).length > 0, 8000));
+    const models = t.ai.http.filter((b) => b.text.format.name === "exec").map((b) => b.model);
+    assert.equal(models[0], "gpt-6.1-terra");
+    assert.ok(models.length > 1 && models.slice(1).every((m) => m === "gpt-6-luna"), `then the cheap model: ${models}`);
+  } finally {
+    await t.close();
+  }
+});
+
 test("an easy request thinks less; no difficulty (the Realtime Mouth) keeps today's efforts and models", async () => {
   const t = await setup({ v2: true });
   try {
@@ -472,6 +531,20 @@ test("a partial transcript prefetches (screen, shortcut match, socket) and never
     assert.ok(await until(() => ended(t).length > 0, 8000));
     assert.ok(t.lines.some((l) => /shortcut match from the prefetch \(a match\)/.test(l)));
     assert.equal(ended(t)[0].status, "done");
+  } finally {
+    await t.close();
+  }
+});
+
+test("a prefetched match is reused only for exactly the same words", async () => {
+  const t = await setup({ v2: true });
+  try {
+    t.mouth!.raw({ type: "heard", text: "text Alex are you coming", partial: true });
+    await sleep(100);
+    t.mouth!.request("text Alex are you coming?");
+    assert.ok(await until(() => ended(t).length > 0, 8000));
+    assert.ok(!t.lines.some((l) => /from the prefetch/.test(l)), "the final words differ: matched afresh");
+    assert.ok(t.acts().some((a) => /are%20you%20coming%3F|are you coming\?/.test(String(a.uri ?? "")) || a.extras?.sms_body === "are you coming?"), "the question mark survives");
   } finally {
     await t.close();
   }

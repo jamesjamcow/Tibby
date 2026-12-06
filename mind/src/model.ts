@@ -66,8 +66,9 @@ export type ModelOptions = {
   /** Retries after a timeout, 429 or 5xx. */
   retries?: number;
   /**
-   * The Responses WebSocket (MIND_RESPONSES_WS, on unless "off"). Off when absent or false, so a
-   * model door built in a test never opens a real connection.
+   * The Responses WebSocket. Off when absent or false, so a model door built in a test or a laptop
+   * script never opens a real connection; startMind turns it on (MIND_RESPONSES_WS, on unless "off").
+   * Its URL follows baseUrl (https -> wss), so the key only goes where HTTP calls go.
    */
   ws?: false | { connect?: Connect; url?: string; maxAgeMs?: number; coolMs?: number; openMs?: number };
 };
@@ -91,7 +92,6 @@ export function modelOptionsFromEnv(env: Record<string, string | undefined>): Om
       teach: pick("MIND_TEACH_EFFORT"),
     },
     baseUrl: pick("MIND_OPENAI_BASE_URL"),
-    ws: isOff(env.MIND_RESPONSES_WS) ? false : {},
   };
 }
 
@@ -111,7 +111,7 @@ export function makeModel(opts: ModelOptions): ModelFn {
   const models: Record<"router" | "exec" | "escalate", string> & { teach?: string } = { ...DEFAULT_MODELS, ...stripUndef(opts.models ?? {}) };
   const efforts = { ...DEFAULT_EFFORTS, ...stripUndef(opts.efforts ?? {}) };
   const retries = opts.retries ?? 1;
-  const sock = opts.ws ? new ResponsesSocket({ apiKey: opts.apiKey, log: opts.log, ...opts.ws }) : null;
+  const sock = opts.ws ? new ResponsesSocket({ apiKey: opts.apiKey, log: opts.log, url: `${base.replace(/^http/, "ws")}/responses`, ...opts.ws }) : null;
   /** chain key -> the response to continue, and the connection it lives on. */
   const chains = new Map<string, { id: string; conn: number; links: number }>();
   const warmedAt = new Map<string, number>();
@@ -239,13 +239,16 @@ export function makeModel(opts: ModelOptions): ModelFn {
       for (const req of reqs) {
         const key = `${roleOf(req)}|${pickModel(req)}|${req.system.length}`;
         if (Date.now() - (warmedAt.get(key) ?? 0) < WARM_FRESH_MS) continue;
+        // Claimed now, so a wake and the partial transcripts after it warm each prefix once.
+        warmedAt.set(key, Date.now());
         // Wait briefly for the socket to open or come free; a busy socket means a real call is on.
         for (let i = 0; i < 60 && !sock.ready; i++) await new Promise((r) => setTimeout(r, 50));
-        if (!sock.ready) return;
+        if (!sock.ready) return void warmedAt.delete(key);
         const t0 = Date.now();
         const r = await sock.create({ ...bodyOf(req), generate: false }, 5000);
         const ms = Date.now() - t0;
         if (!r.ok) {
+          warmedAt.delete(key);
           opts.log(`model warm ${req.purpose}: ${r.error} after ${ms} ms`);
           return;
         }
@@ -253,7 +256,6 @@ export function makeModel(opts: ModelOptions): ModelFn {
         const u = r.response?.usage ?? {};
         const usage = { input: u.input_tokens ?? 0, cached: u.input_tokens_details?.cached_tokens ?? 0, output: u.output_tokens ?? 0 };
         const usd = costOf(String(r.response?.model ?? pickModel(req)), usage);
-        count({ json: null, stopReason: null, ms, usd });
         opts.log(`model warm ${req.purpose} [${roleOf(req)} ${pickModel(req)}] ${ms} ms in=${usage.input} cached=${usage.cached}${usd !== undefined ? ` ${usdStr(usd)}` : ""}`);
       }
     })();

@@ -179,11 +179,14 @@ export function gradeQuestions(steps: string[]): DecisionQuestion[] {
   return qs;
 }
 
-/** goal_met at or above passes; below GRADE_LOW with completion under GRADE_SCORE fails; else unsure. */
+/**
+ * goal_met at or above GRADE_PASS passes; below GRADE_LOW fails unless the screen looks complete
+ * (completion at GRADE_COMPLETE or more: the two disagree, so a screenshot decides); else unsure.
+ * "Nearly" (a last Save or Send missing) fails: that is the case the grade is for.
+ */
 export const GRADE_PASS = 0.6;
 export const GRADE_LOW = 0.35;
-/** "nearly" is 3 on the 0..4 scale. */
-export const GRADE_SCORE = 3;
+export const GRADE_COMPLETE = 3.5;
 
 export type Grade = { verdict: Verdict; met?: number; completion?: number; level?: string; left?: string };
 
@@ -195,8 +198,8 @@ export function gradeOf(answers: Record<string, DecisionAnswer>): Grade | null {
   const left = answers.left?.choice && answers.left.choice !== "nothing" ? answers.left.choice : undefined;
   let verdict: Verdict;
   if (typeof met === "number" && met >= GRADE_PASS) verdict = "yes";
-  else if (typeof met === "number" && met < GRADE_LOW && (typeof completion !== "number" || completion < GRADE_SCORE)) verdict = "no";
-  else if (typeof met !== "number" && typeof completion === "number") verdict = completion >= 3.5 ? "yes" : completion < 2 ? "no" : "unsure";
+  else if (typeof met === "number" && met < GRADE_LOW && (typeof completion !== "number" || completion < GRADE_COMPLETE)) verdict = "no";
+  else if (typeof met !== "number" && typeof completion === "number") verdict = completion >= GRADE_COMPLETE ? "yes" : completion < 2 ? "no" : "unsure";
   else verdict = "unsure";
   return { verdict, met, completion, level, left };
 }

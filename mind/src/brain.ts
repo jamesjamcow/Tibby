@@ -136,6 +136,8 @@ const SCREEN_FRESH_MS = 3000;
 const ROUTER_SCREEN_MS = 800;
 /** A screen read this recent (a prefetch while the user was talking) isn't read again for routing. */
 const PREFETCH_FRESH_MS = 1000;
+/** A hard task's executor leaves the escalation model once the task has spent this much (James's 5-10 cent rule). */
+const TIER_CEILING_USD = 0.05;
 /** A shortcut match made on a partial transcript is reused for the same words this long. */
 const PREMATCH_MS = 5000;
 
@@ -224,7 +226,7 @@ export class Brain {
   /** Model calls by role, for the story's numbers. */
   stats = { route: 0, exec: 0, escalate: 0, check: 0, decide: 0, grade: 0, local: 0, recipe: 0, acts: 0, script: 0, teach: 0 };
   /** The last shortcut match made on a partial transcript (read-only prefetch). */
-  private prematch: { key: string; at: number; result: ReturnType<ShortcutIndex["matchUtterance"]> } | null = null;
+  private prematch: { text: string; book: Contact[]; at: number; result: ReturnType<ShortcutIndex["matchUtterance"]> } | null = null;
   private prefetching = false;
   /** The screen object the prefetch read (the router skips its own read while it is current). */
   private prefetched: Msg | null = null;
@@ -236,6 +238,7 @@ export class Brain {
     this.routerSys = this.buildRouterSys();
     // The app list is the last part of the router's instructions: when it changes, the rest stays cached.
     this.apps.onChange = () => {
+      this.prematch = null;
       this.routerSys = this.buildRouterSys();
     };
     this.systems = { exec: execSystem(o.hints), escalate: escalateSystem(o.hints), check: checkSystem() };
@@ -245,6 +248,7 @@ export class Brain {
     this.skills = new SkillBook(store, this.shortcuts, o.log, o.teachMode ?? "hybrid");
     // A taught skill is a new line in the router's catalogue.
     this.skills.onChange = () => {
+      this.prematch = null;
       this.routerSys = this.buildRouterSys();
     };
     void this.memory.loaded.then(() => {
@@ -270,6 +274,7 @@ export class Brain {
       },
       counters: this.stats,
       decide: o.decisions,
+      pricey: () => (this.current ? this.spent().usd - this.current.spentAt.usd >= TIER_CEILING_USD : false),
       race: <T,>(p: Promise<T>) => {
         const t = this.current;
         if (!t) return p;
@@ -636,21 +641,15 @@ export class Brain {
         if (this.contactsAskedAt === -1) this.contactsAskedAt = 0;
       });
     }
-    if (!this.teaching) {
-      const key = this.prematchKey(text);
-      if (this.prematch?.key !== key) this.prematch = { key, at: Date.now(), result: this.shortcuts.matchUtterance(text, this.contactsCtx()) };
-    }
-  }
-
-  private prematchKey(text: string): string {
-    return `${text.trim().toLowerCase().replace(/[.!?,]+$/, "")}|${this.book.length}|${this.phoneBook.length}`;
+    if (!this.teaching && this.prematch?.text !== text) this.prematch = { text, book: this.phoneBook, at: Date.now(), result: this.shortcuts.matchUtterance(text, this.contactsCtx()) };
   }
 
   /** The shortcut match for `text`, from the prefetch when it was made on these same words just now. */
   private matchShortcut(text: string, ctx: ReturnType<Brain["contactsCtx"]>) {
     const pre = this.prematch;
     this.prematch = null;
-    if (pre && pre.key === this.prematchKey(text) && Date.now() - pre.at < PREMATCH_MS) {
+    // Only for exactly these words, against the same address book (a new list is a new array).
+    if (pre && pre.text === text && pre.book === this.phoneBook && Date.now() - pre.at < PREMATCH_MS) {
       this.o.log(`mind: shortcut match from the prefetch (${pre.result ? "a match" : "no match"})`);
       return pre.result;
     }
@@ -1160,7 +1159,7 @@ export class Brain {
     const now = this.spent();
     const calls = now.calls - task.spentAt.calls;
     if (!calls) return;
-    this.o.log(`mind: task ${task.id} spend: ${calls} call${calls > 1 ? "s" : ""}, ~${usdStr(now.usd - task.spentAt.usd)}, ${((now.ms - task.spentAt.ms) / 1000).toFixed(1)} s in calls`);
+    this.o.log(`mind: task ${task.id} spend since it started: ${calls} call${calls > 1 ? "s" : ""}, ~${usdStr(now.usd - task.spentAt.usd)}, ${((now.ms - task.spentAt.ms) / 1000).toFixed(1)} s in calls`);
   }
 
   /** Saves (or, after a low grade, drops) the recipes this task's grounded runs earned. */
@@ -1182,7 +1181,8 @@ export class Brain {
     if (!fresh) return null;
     const plan = task.plan;
     const steps = plan.subgoals.map((s) => s.goal);
-    const text = [`The user asked: "${plan.said || plan.goal}"`, `Task: ${plan.goal}`, `Steps:`, ...steps.map((g, i) => `${i + 1}. ${g}`), "", "Current screen:", describeCompact(fresh)].join("\n");
+    // The task's own goal: one request can hold several tasks, each graded on its own.
+    const text = [`Task: ${plan.goal}`, `Steps:`, ...steps.map((g, i) => `${i + 1}. ${g}`), "", "Current screen:", describeCompact(fresh)].join("\n");
     const json = { task: plan.goal, steps: plan.subgoals.map((s) => ({ goal: s.goal, done_when: s.done_when.describe })) };
     const ask = async (image?: string) => {
       this.stats.grade += 1;
@@ -1223,6 +1223,8 @@ export class Brain {
       return this.finishTask(task, "failed", "The phone isn't ready yet, so I can't do that right now.", false);
     }
     this.o.log(`mind: task ${task.id} "${plan.title}": ${plan.goal}`);
+    // Its spend counts from here, so a queued task isn't charged for the ones ahead of it.
+    task.spentAt = this.spent();
     this.watch({ type: "task", task: task.id, title: plan.title, status: "started" });
     this.publishPlan(task);
     this.taskUpdate(task, "running");
@@ -1312,8 +1314,6 @@ export class Brain {
       const r = await this.exec.runDirect(run);
       if (r.ok || !r.degrade || task.cancelled) return r;
     }
-    // Past the shortcut acts: the model (or a replay of what it did before) drives from here.
-    task.modelDriven = true;
     if (sg.script?.length) {
       const r = await this.runTaught(task, sg, run);
       if (r.ok || r.cancelled || task.cancelled || sg.scriptOnly) return r;
@@ -1330,6 +1330,8 @@ export class Brain {
       if (r.cancelled) return r;
     }
     if (task.profile?.shotFirst && !task.shotTaken) run.shotFirst = task.shotTaken = true;
+    // The model drives from here: the task is graded at the end.
+    task.modelDriven = true;
     const r = await this.exec.runGrounded(run, task.history);
     // Saved when the task ends, unless its grade says it didn't get done.
     if (r.ok && r.trace.length && !sg.noRecipe) {

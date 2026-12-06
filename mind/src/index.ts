@@ -61,7 +61,7 @@ export function startMind(config: MindConfig): { stop(): void; brain: Brain } {
   // The Responses WebSocket is on unless MIND_RESPONSES_WS=off; HTTP stays as the fallback.
   const model: ModelFn =
     config.model ??
-    makeModel({ ...modelOptionsFromEnv(env), log });
+    makeModel({ ...modelOptionsFromEnv(env), log, ws: isOff(env.MIND_RESPONSES_WS) ? false : {} });
   if (!config.model && !env.OPENAI_API_KEY) log("mind: OPENAI_API_KEY is missing; model calls will fail");
   // Decisions (done checks, the end-of-task grade) are on unless MIND_DECISIONS=off.
   const decisions: DecideFn | undefined =

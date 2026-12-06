@@ -24,8 +24,9 @@ export type FakeSocketCtl = {
   fail: "" | "open" | "error" | "drop" | "silent";
   /** Milliseconds before a reply. */
   delayMs: number;
-  /** Headers the last connection was opened with. */
+  /** Headers and URL the last connection was opened with. */
   headers: Record<string, string>;
+  url: string;
 };
 
 export type FakeOpenAI = {
@@ -109,10 +110,11 @@ export function fakeOpenAI(opts: { latency?: Partial<Record<string, number>> } =
     return { ok: true, status: 200, text: async () => JSON.stringify(out) } as any;
   };
 
-  const ws: FakeSocketCtl = { sent: [], opened: 0, fail: "", delayMs: 0, headers: {} };
-  const connect = (_url: string, headers: Record<string, string>) => {
+  const ws: FakeSocketCtl = { sent: [], opened: 0, fail: "", delayMs: 0, headers: {}, url: "" };
+  const connect = (url: string, headers: Record<string, string>) => {
     const conn = ++ws.opened;
     ws.headers = headers;
+    ws.url = url;
     /** Responses made on this connection: previous_response_id finds only these. */
     const kept = new Map<string, any[]>();
     let closed = false;

@@ -38,6 +38,8 @@ export type ExecDeps = {
   counters: { exec: number; escalate: number; check: number; decide?: number };
   /** Standalone Decisions: the done check and the stuck check. Absent: the check model, no stuck check. */
   decide?: DecideFn;
+  /** True once this task has spent enough that a hard task's executor goes back to the cheap model. */
+  pricey?: () => boolean;
   /** Races a wait against the task being cancelled (null when cancelled first). */
   race<T>(p: Promise<T>): Promise<T | null>;
 };
@@ -153,8 +155,11 @@ export class Executor {
     this.lastSettled = shot;
     const p2 = await ask(shot, image);
     if (p2 === "cancelled") return "cancelled";
-    if (typeof p2 !== "number") return "none";
-    return p2 >= 0.5 ? { done: true } : { why: `not done (Decisions ${p2.toFixed(2)} with a screenshot)` };
+    // The same bar with the screenshot; still unsure: the check model decides.
+    const v2 = doneVerdict(p2);
+    if (v2 === "yes") return { done: true };
+    if (v2 === "no") return { why: `not done (Decisions ${p2!.toFixed(2)} with a screenshot)` };
+    return "none";
   }
 
   /** Waits (on the phone) while the screen looks like it is still loading; returns the screen after. */
@@ -322,6 +327,8 @@ export class Executor {
         }
         this.d.counters.exec += 1;
         const p = run.profile;
+        // A hard task runs on the escalation model only while it stays inside the cost ceiling.
+        const tier = p?.execTier && !this.d.pricey?.() ? p.execTier : undefined;
         const r = await this.d.race(this.d.model({
           purpose: "exec",
           role: "exec",
@@ -329,10 +336,10 @@ export class Executor {
           user: this.input(run, history, screen, ""),
           schema: EXEC_SCHEMA,
           maxTokens: 1500,
-          timeoutMs: p?.execTier ? 25_000 : 15_000,
+          timeoutMs: tier ? 25_000 : 15_000,
           chain,
           ...(p ? { effort: p.execEffort } : {}),
-          ...(p?.execTier ? { tier: p.execTier } : {}),
+          ...(tier ? { tier } : {}),
           ...(image ? { images: [image] } : {}),
         }));
         if (!r) return { ok: false, cancelled: true, reason: "cancelled", say: "" };
