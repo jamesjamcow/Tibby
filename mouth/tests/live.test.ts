@@ -336,6 +336,19 @@ test("a stop trigger on \"Stop\" doesn't clear the queue before \"the alarm one\
   assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "current" }]);
 });
 
+test("with tasks queued, a stop score waits for the routed turn (cancelling the current one would start the next)", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "task_update", task: "t2", status: "queued" });
+  const [id] = s.v.user("Stop");
+  s.v.trigger(id, "stop_now", 0.95);
+  assert.equal(s.of("cancel").length, 0);
+  assert.deepEqual(s.of("barge_in"), [{ type: "barge_in" }]); // the Mind pauses t1 meanwhile
+  const dg = s.v.delegate();
+  s.v.decide(dg, "cancel");
+  assert.deepEqual(s.of("cancel"), [{ type: "cancel", scope: "all", dg }]);
+});
+
 test("out-of-order trigger results: low and stale scores do nothing; a late score for a routed turn is ignored", async () => {
   const s = await live();
   s.m.onHub({ type: "task_update", task: "t1", status: "running" });
@@ -368,6 +381,36 @@ test("a yes said to one confirmation never approves the next one", async () => {
   s.v.decide(dg, "confirm_yes");
   await sleep(60);
   assert.equal(s.of("confirm_reply").length, 0);
+});
+
+test("a yes begun before a newer confirmation isn't sent even as a request (the Mind would take it as the answer)", async () => {
+  const s = await live();
+  s.m.onHub({ type: "task_update", task: "t1", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m7", task: "t1", summary: "Here's the text to Sarah. Am I good to send?" });
+  s.v.user("yes");
+  const dg = s.v.delegate(s.v.t + 400);
+  s.m.onHub({ type: "task_update", task: "t1", status: "done" });
+  s.m.onHub({ type: "task_update", task: "t2", status: "running" });
+  s.m.onHub({ type: "confirm_request", id: "m9", task: "t2", summary: "Here's the email to Hamza. Am I good to send?" });
+  s.v.decide(dg, "new_task");
+  await sleep(60);
+  assert.deepEqual(s.frames().filter((f) => f.type !== "barge_in"), []);
+  assert.match(s.v.of("session.thinking.append").pop().content, /ask the user that question again/);
+});
+
+test("a later delegation doesn't take late words from a turn already routed", async () => {
+  const s = await live();
+  s.v.user("Open");
+  const d1 = s.v.delegate(s.v.t + 400);
+  s.v.decide(d1, "new_task");
+  await sleep(60); // past holdMs
+  s.v.t += 400;
+  s.v.user("set a timer");
+  const d2 = s.v.delegate();
+  s.v.t = 1000;
+  s.v.user("Spotify"); // late, from the routed turn
+  s.v.decide(d2, "new_task");
+  assert.deepEqual(s.of("request").map((f) => f.text), ["Open", "set a timer"]);
 });
 
 test("late words for a turn already routed after holdMs are dropped, not glued onto the next turn", async () => {
@@ -439,6 +482,22 @@ test("a Mind line carrying its own dg goes to that delegation", async () => {
   assert.equal(s.v.of("session.commentary.append").pop().delegation_id, "item_x");
   s.m.onHub({ type: "progress", task: "t1", text: "Done.", priority: "when_idle" });
   assert.equal(s.v.of("session.commentary.append").pop().delegation_id, "item_x");
+});
+
+test("a task line we can't place gets no delegation, not another turn's; a new session forgets the old ids", async () => {
+  const s = await live();
+  const d1 = s.v.turn("Open Spotify", "new_task");
+  s.m.onHub({ type: "progress", task: "t1", text: "Opening Spotify.", priority: "when_idle" });
+  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, d1);
+  s.v.turn("what's going on", "status");
+  s.m.onHub({ type: "progress", task: "t2", text: "Timer set.", priority: "when_idle" });
+  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, null);
+  // Live ends the session; the next one doesn't know the old delegation ids.
+  s.v.ev({ type: "session.closed", reason: "expired" });
+  await sleep(1);
+  await s.m.wake();
+  s.m.onHub({ type: "progress", task: "t1", text: "Still playing.", priority: "when_idle" });
+  assert.equal(s.v.of("session.commentary.append").pop().delegation_id, null);
 });
 
 test("status: the Mind's answer is spoken on the status turn's delegation", async () => {

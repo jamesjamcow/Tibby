@@ -38,6 +38,8 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
   let prepared: Prepared | null = null;
   let preparing: Promise<Prepared> | null = null;
   let disposed = false;
+  /** Teardowns of sessions starting or running, so dispose() can end one mid-start. */
+  const live = new Set<() => Promise<void>>();
 
   const build = async (): Promise<Prepared> => {
     const pc: any = new RTCPeerConnection({});
@@ -45,8 +47,13 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     const tx = pc.addTransceiver("audio", { direction: "sendrecv" });
     const dc: any = pc.createDataChannel("oai-events", { negotiated: true, id: LIVE_DCID });
     const open = new Promise<void>((resolve) => dc.addEventListener("open", () => resolve()));
-    const offer = await pc.createOffer({});
-    await pc.setLocalDescription(offer);
+    try {
+      const offer = await pc.createOffer({});
+      await pc.setLocalDescription(offer);
+    } catch (e) {
+      drop({ pc, dc, tx, at: 0, open });
+      throw e;
+    }
     return { pc, dc, tx, at: Date.now(), open };
   };
 
@@ -78,6 +85,7 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     disposed = true;
     drop(prepared);
     prepared = null;
+    for (const end of live) void end().catch(() => {});
   };
 
   /** A fresh pre-built offer, or one built now. */
@@ -91,11 +99,13 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
   };
 
   const connect = async (cb: Parameters<LiveConnector>[0]): Promise<LiveLink> => {
+    if (disposed) throw new Error("the Mouth stopped");
     const f = (globalThis as any).fetch;
     const t0 = Date.now();
     const { pc, dc, tx, open } = await take();
     const tOffer = Date.now();
     let track: any = null;
+    const abort = new AbortController();
     let audio = false; // the phone's call audio mode is ours
     let ending = false;
 
@@ -103,6 +113,8 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     const cleanup = async () => {
       if (ending) return;
       ending = true;
+      live.delete(cleanup);
+      abort.abort();
       try {
         dc.close();
         track?.stop();
@@ -126,6 +138,7 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
     const startedP = new Promise<void>((resolve, reject) => {
       started = (ok, why) => (ok ? resolve() : reject(new Error(why ?? "no session.started")));
     });
+    startedP.catch(() => {}); // a failure before the wait below is still seen there
     dc.addEventListener("message", (m: any) => {
       let e: any;
       try {
@@ -151,22 +164,37 @@ export function liveVoice(apiKey: string, opts: LiveOptions, log: (l: string) =>
 
     let id = "";
     let tAnswer = 0;
+    live.add(cleanup);
+    const check = () => {
+      if (ending || disposed) throw new Error(disposed ? "the Mouth stopped" : "the session ended while starting");
+    };
     try {
       await AudioSession.configureAudio({ android: { preferredOutputList: ["bluetooth", "headset", "speaker"], audioTypeOptions: AndroidAudioTypePresets.communication } });
       await AudioSession.startAudioSession();
       audio = true;
+      check();
       const mic: any = await mediaDevices.getUserMedia({ audio: true });
       track = mic.getAudioTracks()[0];
+      if (ending || disposed) track.stop();
+      check();
       await tx.sender.replaceTrack(track);
       const sdp = pc.localDescription?.sdp ?? "";
-      const answer = await deadline(createLiveSession(apiKey, liveCreateBody(liveSession(opts), sdp), f), START_TIMEOUT_MS, "live/sessions");
+      // Abortable, so a timeout or a stop doesn't leave the request running.
+      const post = (url: string, init: any) => f(url, { ...init, signal: abort.signal });
+      const answer = await deadline(createLiveSession(apiKey, liveCreateBody(liveSession(opts), sdp), post), START_TIMEOUT_MS, "live/sessions");
+      check();
       id = answer.id;
       tAnswer = Date.now();
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       await deadline(startedP, START_TIMEOUT_MS, "session.started");
     } catch (e) {
       await cleanup().catch(() => {});
-      prepare();
+      if (audio) {
+        // A stop that landed while the call audio mode was being turned on.
+        audio = false;
+        await AudioSession.stopAudioSession().catch(() => {});
+      }
+      prepare(); // no-op once disposed
       throw e;
     }
     log(`live: ${opts.model ?? "gpt-live"} session ${id} started in ${Date.now() - t0} ms (offer ${tOffer - t0} ms, create ${tAnswer - tOffer} ms, start ${Date.now() - tAnswer} ms)`);

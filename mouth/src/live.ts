@@ -321,13 +321,14 @@ export class LiveMouth {
   private lastPartial = "";
   /** A stop_now trigger already cancelled (scope "current") during this turn. */
   private stopSent = false;
-  /** Audio offset up to which turns have been routed: later-arriving words from before it are dropped. */
-  private routedTo = -Infinity;
+  /** Audio spans [from, to) of turns already routed: words arriving late inside one are dropped. */
+  private routedSpans: Array<[number, number]> = [];
   // ---- Bobby's words ----
   private out = "";
   private outTimer: ReturnType<typeof setTimeout> | null = null;
   // ---- the Mind's state, as far as the Mouth needs it ----
   private activeTasks = new Set<string>();
+  private queuedTasks = new Set<string>();
   private pendingConfirm: { id: string; task: string } | null = null;
   private pendingAsk: { id: string; task: string } | null = null;
   /** task -> the delegation its lines go to. */
@@ -462,6 +463,8 @@ export class LiveMouth {
         const dg = this.dgFor(msg);
         if (["running", "paused", "waiting_confirm", "waiting_answer"].includes(st)) this.activeTasks.add(task);
         else if (st !== "queued") this.activeTasks.delete(task);
+        if (st === "queued") this.queuedTasks.add(task);
+        else this.queuedTasks.delete(task);
         if (["done", "failed", "cancelled"].includes(st) && this.pendingConfirm && (!this.pendingConfirm.task || this.pendingConfirm.task === task)) this.pendingConfirm = null;
         if (this.pendingAsk?.task && this.pendingAsk.task === task && st !== "waiting_answer") this.pendingAsk = null;
         return this.toLive(msg, dg);
@@ -481,7 +484,8 @@ export class LiveMouth {
     }
   }
 
-  /** The delegation a Mind frame's line goes to: its own `dg`, its task's, or the newest request's. */
+  /** The delegation a Mind frame's line goes to: its own `dg`, its task's, or the newest request's.
+   *  A task we can't place gets none (Live still speaks it) rather than another turn's. */
   private dgFor(msg: Frame): string | null {
     const task = String(msg.task ?? "");
     if (typeof msg.dg === "string" && msg.dg) {
@@ -495,7 +499,7 @@ export class LiveMouth {
       this.taskDg.set(task, dg);
       return dg;
     }
-    return this.lastDg;
+    return task ? null : this.lastDg;
   }
 
   private toLive(msg: Frame, dg: string | null): void {
@@ -564,7 +568,7 @@ export class LiveMouth {
     if (this.state !== "live") return;
     const start = Number(e.start_ms ?? 0);
     // Words from a turn already routed (they came after its hold ran out) aren't the next turn's.
-    if (start < this.routedTo && !this.pending.some((x) => x.offset > start)) return void this.d.log(`live: late words for a routed turn dropped: ${text}`);
+    if (this.routedSpans.some(([a, b]) => start >= a && start < b)) return void this.d.log(`live: late words for a routed turn dropped: ${text}`);
     this.flushOut();
     const first = !this.deltas.length;
     this.deltas.push({ id: String(e.event_id ?? ""), text, start, end: Number(e.end_ms ?? 0), at: this.now(), confirm: this.pendingConfirm?.id });
@@ -646,6 +650,9 @@ export class LiveMouth {
     // Only for words still in this turn: a late score for a turn already routed is stale.
     if (!this.deltas.some((d) => d.id === src)) return;
     if (!this.activeTasks.size && !this.pendingConfirm) return; // nothing to stop
+    // With tasks queued, cancelling the current one starts the next before a bare "stop" can clear
+    // the queue: the barge-in pause holds it until the routed turn says which scope.
+    if (this.queuedTasks.size) return;
     this.stopSent = true;
     // Only the task in progress: the rest of the words ("stop the alarm one") aren't in yet. A bare
     // "stop" also drops the queue once the turn is routed.
@@ -672,7 +679,7 @@ export class LiveMouth {
     const mine = (d: Delta) => d.start >= from && d.start < p.offset;
     const words = this.deltas.filter(mine);
     this.deltas = this.deltas.filter((d) => !mine(d));
-    this.routedTo = Math.max(this.routedTo, p.offset);
+    this.routedSpans = [...this.routedSpans.slice(-7), [from, p.offset]];
     this.dispatch(p.dg, joinDeltas(words), p.answers ?? {}, false, words[0]?.confirm);
   }
 
@@ -714,6 +721,14 @@ export class LiveMouth {
     // never a command.
     // A late answer never goes to a newer confirmation than the one the user heard.
     const confirmId = confirm && confirm === this.pendingConfirm?.id ? confirm : undefined;
+    // Words begun before the confirmation now out can't answer it, under any route (the Mind takes
+    // a short yes/no request as the answer too). Live asks again.
+    if (text && this.pendingConfirm && !confirmId && !["cancel", "status", "chat"].includes(route)) {
+      this.d.log(`live: "${text}" was said before confirmation ${this.pendingConfirm.id}; not sent`);
+      this.endCommand();
+      this.link?.send(liveEv.thinking(liveDg(dg), "That was said before your latest question. Nothing was done; ask the user that question again."));
+      return;
+    }
     const f = text ? routeFrame(route, { text, dg, difficulty: a.difficulty, confirmId, askId: this.pendingAsk?.id, statusId }) : null;
     this.endCommand();
     if (!f) {
@@ -849,6 +864,7 @@ export class LiveMouth {
     const l = this.link;
     this.link = null;
     this.parked = false;
+    this.forgetDelegations();
     if (!l) return;
     this.d.log(`live: closing the session (${why})`);
     try {
@@ -865,6 +881,7 @@ export class LiveMouth {
     if (!l) return; // our own close
     this.d.log(`live: session ended by the other side: ${reason}`);
     this.link = null;
+    this.forgetDelegations();
     l.close().catch((e) => this.d.log(`live: close failed: ${String(e)}`)); // mic, peer, call audio
     this.parked = false;
     if (this.parkTimer) clearTimeout(this.parkTimer);
@@ -873,12 +890,19 @@ export class LiveMouth {
     this.d.connect.prepare?.();
   }
 
+  /** Delegation ids belong to one Live session; a new session starts with none. */
+  private forgetDelegations(): void {
+    this.taskDg.clear();
+    this.unclaimed = null;
+    this.lastDg = null;
+  }
+
   private clearTurnState(): void {
     this.clearBackstop();
     this.resetTurn();
     this.deltas = [];
     this.stopSent = false;
-    this.routedTo = -Infinity;
+    this.routedSpans = [];
     for (const p of this.pending) if (p.hold) clearTimeout(p.hold);
     this.pending = [];
     this.flushOut();
