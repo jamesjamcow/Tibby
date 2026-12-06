@@ -48,7 +48,8 @@
         }
       ],
       "./plugins/with-bobby-art.js",
-      "./plugins/with-new-intent.js"
+      "./plugins/with-new-intent.js",
+      "./plugins/with-webrtc-field-trials.js"
     ]
   }
 }

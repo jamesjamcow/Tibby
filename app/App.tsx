@@ -216,6 +216,16 @@ export default function App() {
           </View>
         ))}
 
+        <View style={styles.row}>
+          <Text style={styles.label}>
+            Voice: {st.env.MOUTH_ENGINE?.trim().toLowerCase() === 'realtime' ? 'OpenAI Realtime (fallback)' : 'GPT Live'}
+          </Text>
+          <Switch
+            value={st.env.MOUTH_ENGINE?.trim().toLowerCase() !== 'realtime'}
+            onValueChange={async (v) => setNote((await setSetting('MOUTH_ENGINE', v ? '' : 'realtime')) ?? `Voice: ${v ? 'GPT Live' : 'OpenAI Realtime'}.`)}
+          />
+        </View>
+
         <Text style={styles.h}>Status</Text>
         <View style={styles.lights}>
           {lights.map((l) => (

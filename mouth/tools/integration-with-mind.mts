@@ -1,7 +1,8 @@
 // End-to-end on the laptop: the real Mind (scripted fake OpenAI behind its real model door, no
 // API key) + the Mind's fake hub and phone + the REAL Mouth and Caller code, with the voice
-// session simulated as an OpenAI Realtime session with Bobby's tools (request/confirm/answer)
-// and progress lines from the Mind (protocol v2).
+// session simulated two ways: an OpenAI Realtime session with Bobby's tools (request/confirm/answer)
+// and progress lines from the Mind (protocol v2), and a GPT Live session with built-in Decisions
+// (scripted transcript deltas, delegations and decisions; LiveMouth in src/live.ts).
 // Checks the contract between the parts, not the AI. Needs mind/node_modules:
 //   cd mind && npm ci && npx tsx ../mouth/tools/integration-with-mind.mts
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ const { startFakeHub } = await import(`${R}/mind/fakes/hub.ts`);
 const { fakeOpenAI } = await import(`${R}/mind/fakes/openai.ts`);
 const { connectHub } = await import(`${R}/mouth/src/hub.ts`);
 const { Mouth } = await import(`${R}/mouth/src/mouth.ts`);
+const { LiveMouth } = await import(`${R}/mouth/src/live.ts`);
 const { startCallerWith } = await import(`${R}/mouth/src/caller.ts`);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -112,7 +114,84 @@ async function pass(port: number) {
   await hub.close();
 }
 
+
+async function livePass(port: number) {
+  console.log("\n== GPT Live: built-in Decisions delegation (scripted Live events)");
+  const hub = startFakeHub({ port, log: log("hub"), speed: 0 });
+  await hub.ready;
+  const url = `ws://localhost:${port}`;
+  const ai = fakeOpenAI();
+  const mind = startMind({ hubUrl: url, token: "t", env: { CONTACTS: "Hamza=+14155550111|hamza@example.com,Sarah=+14155550122" }, log: log("mind"), hints: [], model: makeModel({ apiKey: "fake", log: log("model"), fetch: ai.fetch }) });
+  const toLive: any[] = [];
+  let cb: any;
+  let n = 0;
+  let t = 1000;
+  let dgN = 0;
+  const ev = (e: object) => cb.onEvent({ event_id: `ev_${++n}`, ...e });
+  /** The user says `text` and Live routes it. Returns the delegation id. */
+  const say = (text: string, route: string, difficulty = 1) => {
+    for (const w of text.split(" ")) { ev({ type: "session.input_transcript.delta", start_ms: t, end_ms: t + 200, delta: ` ${w}` }); t += 200; }
+    const dg = `item_${++dgN}`;
+    ev({ type: "session.delegation.created", delegation: { id: dg, type: "delegation", target: "decisions" }, offset_ms: t });
+    ev({ type: "decision.event", delegation_id: dg, event: { type: "decision.completed", decision: { answers: [{ name: "route", choice: route }, { name: "difficulty", score: difficulty }] } } });
+    t += 2000;
+    return dg;
+  };
+  const spoken = (dg?: string) => toLive.filter((e) => e.type === "session.commentary.append" && (dg === undefined || e.delegation_id === dg)).map((e) => e.content);
+  const connect = Object.assign(async (c: any) => {
+    cb = c;
+    // Live speaks commentary: its words come back as output transcript deltas.
+    const send = (e: any) => {
+      toLive.push(e);
+      if (e.type === "session.commentary.append" && e.content) queueMicrotask(() => { ev({ type: "session.output_transcript.delta", start_ms: t, end_ms: t + 500, delta: ` ${e.content}` }); t += 500; });
+    };
+    return { send, setMic: (o: boolean) => lines.push(`live: (mic ${o ? "open" : "closed"})`), park: () => {}, close: async () => {} };
+  }, { prepare: () => {} });
+  let mouth: any;
+  const mouthHub = connectHub({ hubUrl: url, token: "t", role: "mouth", log: log("mouth"), onMessage: (m: any) => mouth.onHub(m) });
+  mouth = new LiveMouth({ send: (m: any) => mouthHub.send(m), connect, log: log("mouth"), ackDelayMs: 0 });
+  const wire = () => hub.wire.map((w: any) => `${w.from}->${w.to} ${w.msg.type}`);
+  const tag = "live";
+
+  await until(() => mouthHub.state === "live");
+  await mouth.wake();
+  check(`${tag}: voice_caps says decisions, then wake`, await until(() => wire().includes("mouth->mind wake")) && hub.wire.some((w: any) => w.msg.type === "voice_caps" && w.msg.decisions === true));
+
+  // Request -> confirm on the request's delegation -> yes -> sent, outcome spoken.
+  const d1 = say("Send an email to Hamza saying I'm late", "new_task", 1.64);
+  check(`${tag}: new_task -> request with dg and difficulty`, await until(() => hub.wire.some((w: any) => w.msg.type === "request" && w.msg.dg === d1 && w.msg.difficulty === 1.64), 2000));
+  check(`${tag}: the confirmation is spoken on the request's delegation`, await until(() => spoken(d1).some((s) => /Hamza/.test(s) && /\?$/.test(s)), 5000));
+  const d2 = say("Yes", "confirm_yes");
+  check(`${tag}: confirm_yes -> confirm_reply ok with the yes's dg`, await until(() => hub.wire.some((w: any) => w.msg.type === "confirm_reply" && w.msg.ok === true && w.msg.dg === d2), 2000));
+  check(`${tag}: email sent on the phone`, await until(() => hub.phone.mails.length === 1, 5000));
+  check(`${tag}: the outcome is spoken (commentary)`, await until(() => spoken().some((s) => /Sent it to Hamza/.test(s)), 5000));
+
+  // Request -> no -> nothing sent.
+  await mouth.wake();
+  const d3 = say("Text Sarah that I'm late", "new_task");
+  await until(() => spoken(d3).some((s) => /\?$/.test(s)), 5000);
+  say("Nah", "confirm_no");
+  check(`${tag}: confirm_no -> confirm_reply ok:false`, await until(() => hub.wire.some((w: any) => w.msg.type === "confirm_reply" && w.msg.ok === false), 2000));
+  await sleep(500);
+  check(`${tag}: nothing sent after a no`, hub.phone.texts.length === 0);
+
+  // Chat: nothing for the Mind; Live answers itself.
+  const before = hub.wire.filter((w: any) => w.from === "mouth" && ["request", "amend", "cancel", "confirm_reply"].includes(w.msg.type)).length;
+  say("How's your day going", "chat");
+  await sleep(300);
+  check(`${tag}: chat sends no task frame`, hub.wire.filter((w: any) => w.from === "mouth" && ["request", "amend", "cancel", "confirm_reply"].includes(w.msg.type)).length === before);
+
+  // Status: the Mind answers on the status turn's delegation.
+  const d5 = say("How's it going", "status");
+  check(`${tag}: status -> status_result spoken on its delegation`, await until(() => spoken(d5).length > 0, 3000));
+
+  console.log(`Live was given ${spoken().length} lines, e.g.: ${spoken().slice(0, 4).join(" | ")}`);
+  mind.stop(); mouthHub.stop(); await mouth.stop();
+  await hub.close();
+}
+
 await pass(18791);
+await livePass(18792);
 const failed = results.filter(([, ok]) => !ok).length;
 console.log(`\n${failed ? "FAIL" : "PASS"}: ${results.length - failed}/${results.length}`);
 if (failed) for (const l of lines.slice(-40)) console.log(l);
